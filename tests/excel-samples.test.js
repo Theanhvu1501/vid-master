@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import XLSX from "xlsx";
-import { buildSample, writeSample, SAMPLE_FILES } from "../sheet/excel-samples.js";
-import { readLoginAccounts, readChannelPlans } from "../sheet/excel-import.js";
+import JSZip from "jszip";
+import { buildSample, writeSample, SAMPLE_FILES, uniquePath } from "../sheet/excel-samples.js";
+import { readLoginAccounts, readChannelPlans, readSheetRows } from "../sheet/excel-import.js";
 import { COLUMN_LABELS, COLUMN_GROUPS, orderCreatable, planColumnFormat, createMissingColumns, readChannelRows, describeTask } from "../sheet/channel-sheet.js";
 import { planSheetAutomation } from "../sheet/sheet-automation.js";
 
@@ -97,7 +98,7 @@ test("dữ liệu mẫu là dữ liệu giả an toàn: không có proxy/tài kh
 test("writeSample: tự thêm .xlsx, tên file mặc định đúng, loại lạ bị từ chối", () => {
   const d = tmp();
   assert.ok(writeSample("login", path.join(d, "ten")).endsWith("ten.xlsx"));
-  assert.deepEqual(Object.keys(SAMPLE_FILES).sort(), ["changega", "channel", "chromakey", "fullsheet", "login", "sheet", "urls"]);
+  assert.deepEqual(Object.keys(SAMPLE_FILES).sort(), ["changega", "channel", "channelcfg", "chromakey", "fullsheet", "login", "sheet", "urls"]);
   assert.throws(() => buildSample("khong-co"), /Không có file mẫu/);
   rm(d);
 });
@@ -228,4 +229,110 @@ test("mẫu đầy đủ: không chứa mail hay proxy thật", () => {
   const all = wb.SheetNames.flatMap((n) => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "" }).flat()).join("\n");
   assert.ok(!/@gmail\.com|@yahoo|@outlook/i.test(all), "không có mail thật");
   assert.ok(!/socks5:\/\/\d|(\d{1,3}\.){3}\d{1,3}:\d{2,5}:\w+:\w+/.test(all), "không có proxy thật");
+});
+
+// ---------- mẫu đầy đủ để NHẬP vào app (nút "📄 Excel mẫu" ở tab Kênh) ----------
+const SCHEMA = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "license-server", "public", "js", "channel-schema.js");
+const MODES = ["topTransparent", "chromaKey", "chromaKeyAuto", "keepColor", "crop", "blurFrame", "dualFrame", "composer"];
+const importSample = async (d) => writeSample("channelcfg", path.join(d, "mau"), { fullSheetSource: FULL });
+
+test("mẫu nhập: là file đầy đủ — có dòng mẫu cho CẢ 8 kiểu render", async () => {
+  const d = tmp();
+  const wb = XLSX.readFile(await importSample(d));
+  assert.equal(wb.SheetNames[0], "⚙config", "app chỉ đọc tab đầu nên tab dữ liệu phải đứng đầu");
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets["⚙config"], { header: 1, defval: "" }).map((r) => r.map(String));
+  const iMode = rows[1].indexOf("Kiểu render");
+  const used = rows.slice(2).filter((r) => r[0].trim()).map((r) => r[iMode]);
+  for (const m of MODES) assert.ok(used.includes(m), `thiếu dòng mẫu cho kiểu render ${m}`);
+  rm(d);
+});
+
+test("mẫu nhập: thêm đúng cột web nhận mà file gốc thiếu (Kênh BKT + 3 cột AI), mỗi nhóm một màu riêng", async () => {
+  const d = tmp();
+  const out = await importSample(d);
+  const wb = XLSX.readFile(out);
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets["⚙config"], { header: 1, defval: "" }).map((r) => r.map(String));
+  for (const c of ["Kênh BKT", "AI tối ưu title + thumbnail", "Rule viết title", "Rule vẽ thumbnail"]) assert.ok(rows[1].includes(c), c);
+  assert.ok(rows[0].includes("KIẾM TIỀN") && rows[0].some((x) => /^AI —/.test(x)), "dải nhóm mới ở hàng 1");
+  // màu: mỗi nhóm mới có fill RIÊNG khác nhau và khác fill của các nhóm cũ
+  const z = await JSZip.loadAsync(fs.readFileSync(out));
+  const st = await z.file("xl/styles.xml").async("string");
+  assert.ok(/9CCC65/i.test(st) && /8D6E63/i.test(st), "màu đậm của hai nhóm mới có trong styles");
+  assert.ok(/E3F1CF/i.test(st) && /E6DAD5/i.test(st), "màu nhạt của tiêu đề hai nhóm mới");
+  rm(d);
+});
+
+test("mẫu nhập: KHÔNG có cột tự động hoá/tài khoản của luồng Google Sheet cũ", async () => {
+  const d = tmp();
+  const rows = XLSX.utils.sheet_to_json(XLSX.readFile(await importSample(d)).Sheets["⚙config"], { header: 1, defval: "" }).map((r) => r.map(String));
+  for (const c of ["Tạo profile", "Tạo channel", "tk", "Proxy profile", "Phiên bản Chrome", "Trạng thái tự động hóa", "Mô tả kênh", "Handle kênh"]) assert.ok(!rows[1].includes(c), "không được có cột " + c);
+  rm(d);
+});
+
+test("mẫu nhập: Bật/Upload của mọi dòng mẫu = FALSE (nhập nguyên mẫu cũng không chạy/đăng gì)", async () => {
+  const d = tmp();
+  const rows = XLSX.utils.sheet_to_json(XLSX.readFile(await importSample(d)).Sheets["⚙config"], { header: 1, defval: "" }).map((r) => r.map(String));
+  const iB = rows[1].indexOf("Bật"), iU = rows[1].indexOf("Upload");
+  const data = rows.slice(2).filter((r) => r[0].trim());
+  assert.ok(data.length >= 8);
+  for (const r of data) { assert.equal(r[iB].toUpperCase(), "FALSE"); assert.equal(r[iU].toUpperCase(), "FALSE"); }
+  rm(d);
+});
+
+test("mẫu nhập: tab Hướng dẫn không còn lời về service-account/Google Sheet, có mô tả nhóm màu mới", async () => {
+  const d = tmp();
+  const g = XLSX.utils.sheet_to_json(XLSX.readFile(await importSample(d)).Sheets["Hướng dẫn"], { header: 1, defval: "" }).map((r) => r.filter(Boolean).join(" || "));
+  assert.ok(!g.some((x) => /service-account/i.test(x)));
+  assert.ok(g.some((x) => /^KIẾM TIỀN/.test(x)) && g.some((x) => /^AI —/.test(x)));
+  rm(d);
+});
+
+test("mẫu nhập: mọi file XML trong xlsx đều hợp lệ (nếu hỏng Excel báo file lỗi)", async () => {
+  const d = tmp();
+  const { DOMParser } = await import("@xmldom/xmldom");
+  const z = await JSZip.loadAsync(fs.readFileSync(await importSample(d)));
+  const names = Object.keys(z.files).filter((n) => /\.(xml|rels|vml)$/.test(n));
+  assert.ok(names.length >= 10);
+  for (const n of names) {
+    const errs = [];
+    new DOMParser({ onError: (lvl, msg) => { if (lvl !== "warning") errs.push(msg); } }).parseFromString(await z.file(n).async("string"), "text/xml");
+    assert.deepEqual(errs, [], "XML hỏng: " + n);
+  }
+  rm(d);
+});
+
+test("mẫu nhập: khớp bước nhập thật của web (đủ 8 dòng, không lỗi, không cột lạ) — nếu có checkout license-server", { skip: !fs.existsSync(SCHEMA) }, async () => {
+  const d = tmp();
+  const { createRequire } = await import("module");
+  const S = createRequire(import.meta.url)(SCHEMA);
+  const rows = XLSX.utils.sheet_to_json(XLSX.readFile(await importSample(d)).Sheets["⚙config"], { header: 1, defval: "" }).map((r) => r.map(String));
+  const san = S.sanitizeRows(rows);
+  assert.ok(san.ok);
+  assert.deepEqual(san.dropped, [], "không có cột bí mật");
+  const map = S.mapColumns(san.rows, S.findHeaderRow(san.rows));
+  assert.deepEqual(map.unknown, [], "web nhận ra mọi cột");
+  const inp = S.rowsToInputs(san.rows, san.firstRowNo);
+  assert.equal(inp.items.length, 8);
+  for (const it of inp.items) for (const [k, v] of Object.entries(it.raw)) {
+    const fd = S.fieldByKey(k); assert.ok(fd, "cột " + k);
+    const r = S.parseField(fd, v); assert.ok(!r.error, `dòng ${it.rowNo} ${fd.label}: ${r.error}`);
+  }
+  rm(d);
+});
+
+test("mẫu nhập: thiếu file gốc đi kèm thì báo lỗi rõ, không tạo file rỗng", async () => {
+  const d = tmp();
+  await assert.rejects(writeSample("channelcfg", path.join(d, "x"), { fullSheetSource: path.join(d, "khong-co.xlsx") }), /Không tìm thấy file mẫu đầy đủ/);
+  assert.deepEqual(fs.readdirSync(d), []);
+  rm(d);
+});
+
+test("uniquePath: không đè file cũ trong Tải xuống — thêm (2), (3)...", () => {
+  const d = tmp();
+  assert.equal(uniquePath(d, "mau.xlsx"), path.join(d, "mau.xlsx"));
+  fs.writeFileSync(path.join(d, "mau.xlsx"), "x");
+  assert.equal(uniquePath(d, "mau.xlsx"), path.join(d, "mau (2).xlsx"));
+  fs.writeFileSync(path.join(d, "mau (2).xlsx"), "x");
+  assert.equal(uniquePath(d, "mau.xlsx"), path.join(d, "mau (3).xlsx"));
+  rm(d);
 });

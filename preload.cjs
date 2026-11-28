@@ -173,7 +173,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     previewRun: (opts) => ipcRenderer.invoke("automation:preview-run", opts),
     distributePreview: (opts) => ipcRenderer.invoke("automation:distribute-preview", opts),
     stop: () => ipcRenderer.invoke("automation:stop"),
-    saveSample: (kind) => ipcRenderer.invoke("excel-sample:save", { kind }),
+    saveSample: (kind, opts = {}) => ipcRenderer.invoke("excel-sample:save", { kind, direct: !!opts.direct }),
     onLog: (cb) => ipcRenderer.on("automation:log", (event, msg) => cb(msg)),
     removeLogListener: () => ipcRenderer.removeAllListeners("automation:log"),
   },

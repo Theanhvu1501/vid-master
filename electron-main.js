@@ -25,7 +25,7 @@ import { createTaskTracker, channelResultEvent, isTrackedTask, lastMeaningfulLin
 import { readLoginAccounts, readChannelPlans, attachProfileData, countNames } from "./sheet/excel-import.js";
 import { resolveThumbRun, resolveScheduleRun } from "./sheet/run-options.js";
 import { runCreateChannel, createChannelOne } from "./sheet/create-channel.js";
-import { writeSample, SAMPLE_FILES } from "./sheet/excel-samples.js";
+import { writeSample, SAMPLE_FILES, uniquePath } from "./sheet/excel-samples.js";
 import { createUploadQueue } from "./sheet/upload-queue.js";
 import * as veo3Adapter from "./sheet/veo3-adapter.js";
 import { createNoticeService } from "./sheet/notice-window.js";
@@ -3011,20 +3011,24 @@ ipcMain.handle("automation:preview-run", async (e, o = {}) => {
 // Tạo profile và đăng nhập kênh làm TRỰC TIẾP trong app (tab Tự động hóa, bằng file Excel): tài khoản và mật khẩu không bao giờ lên web.
 
 // Lưu file Excel mẫu: hộp thoại "Lưu thành", rồi ghi file. Windows tự hỏi nếu ghi đè file có sẵn.
-ipcMain.handle("excel-sample:save", async (e, { kind } = {}) => {
+ipcMain.handle("excel-sample:save", async (e, { kind, direct } = {}) => {
   try {
     if (!SAMPLE_FILES[kind]) throw new Error(`Không có file mẫu loại "${kind}"`);
     const isTxt = /\.txt$/i.test(SAMPLE_FILES[kind]);
     const win = BrowserWindow.fromWebContents(e.sender);
-    const r = await dialog.showSaveDialog(win, {
-      title: "Lưu file mẫu",
-      defaultPath: path.join(app.getPath("documents"), SAMPLE_FILES[kind]),
-      filters: isTxt ? [{ name: "Văn bản", extensions: ["txt"] }] : [{ name: "Excel", extensions: ["xlsx"] }],
-    });
+    // direct: lưu thẳng vào thư mục Downloads (không hỏi gì), tên không đè file cũ, rồi mở thư mục chứa file.
+    const r = direct
+      ? { canceled: false, filePath: uniquePath(app.getPath("downloads"), SAMPLE_FILES[kind]) }
+      : await dialog.showSaveDialog(win, {
+        title: "Lưu file mẫu",
+        defaultPath: path.join(app.getPath("documents"), SAMPLE_FILES[kind]),
+        filters: isTxt ? [{ name: "Văn bản", extensions: ["txt"] }] : [{ name: "Excel", extensions: ["xlsx"] }],
+      });
     if (r.canceled || !r.filePath) return { success: true, canceled: true };
     // Mẫu đầy đủ ⚙config là file có sẵn trong docs/sheet-mau (59 cột, màu theo mode, tab hướng dẫn).
     const fullSheetSource = path.join(getAppPath(), "docs", "sheet-mau", "Vid-Master-Template-3.xlsx");
     const outPath = await writeSample(kind, r.filePath, { fullSheetSource });
+    if (direct) { try { shell.showItemInFolder(outPath); } catch { /* không mở được thư mục thì thôi, file đã lưu */ } }
     return { success: true, path: outPath };
   } catch (err) { return { success: false, error: String(err?.message || err) }; }
 });

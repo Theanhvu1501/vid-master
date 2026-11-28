@@ -8,6 +8,7 @@
 // tài liệu, cờ bật/tắt để trống) để lỡ dùng nguyên mẫu cũng không tạo profile hay đăng nhập nhầm.
 
 import fs from "fs";
+import path from "path";
 import XLSX from "xlsx";
 import { COLUMN_LABELS, COLUMN_GROUPS } from "./channel-sheet.js";
 import { writeFullSheetSample } from "./full-template.js";
@@ -17,6 +18,7 @@ export const SAMPLE_FILES = {
   login: "mau-tai-khoan-dang-nhap.xlsx",
   channel: "mau-tao-channel.xlsx",
   changega: "mau-doi-ga.xlsx",
+  channelcfg: "mau-nhap-kenh.xlsx",
   sheet: "mau-tu-dong-hoa-sheet.xlsx",
   fullsheet: "mau-theo-doi-sheet-day-du.xlsx",
   urls: "urls.txt",
@@ -226,10 +228,11 @@ export function buildSample(kind) {
  * `fullSheetSource` (chỉ dùng cho "fullsheet"): đường dẫn file Excel mẫu đầy đủ có sẵn để sao chép.
  */
 export function writeSample(kind, filePath, { fullSheetSource } = {}) {
-  if (kind === "fullsheet") {
+  if (kind === "fullsheet" || kind === "channelcfg") {
     // Nhánh này LUÔN trả Promise (kể cả khi lỗi): các loại mẫu khác trả đường dẫn ngay, nên người gọi dùng `await`.
+    // channelcfg = cùng file đầy đủ nhưng để NHẬP vào app (không có cột tự động hoá/tài khoản, có thêm Kênh BKT + AI).
     if (!fullSheetSource || !fs.existsSync(fullSheetSource)) return Promise.reject(new Error("Không tìm thấy file mẫu đầy đủ đi kèm app (docs/sheet-mau)"));
-    return writeFullSheetSample(fullSheetSource, filePath);
+    return writeFullSheetSample(fullSheetSource, filePath, { forImport: kind === "channelcfg" });
   }
   const sheets = buildSample(kind);
   if (isText(kind)) {
@@ -247,4 +250,12 @@ export function writeSample(kind, filePath, { fullSheetSource } = {}) {
   const out = /\.xlsx$/i.test(filePath) ? filePath : `${filePath}.xlsx`;
   XLSX.writeFile(wb, out);
   return out;
+}
+
+/** Đường dẫn chưa có file trong `dir`: "ten.xlsx", nếu trùng thì "ten (2).xlsx", "ten (3).xlsx"... */
+export function uniquePath(dir, fileName) {
+  const ext = path.extname(fileName), base = fileName.slice(0, fileName.length - ext.length);
+  let p = path.join(dir, fileName);
+  for (let n = 2; fs.existsSync(p) && n < 1000; n++) p = path.join(dir, `${base} (${n})${ext}`);
+  return p;
 }

@@ -6014,6 +6014,30 @@ async function runConcat() {
   $("sw-templates")?.addEventListener("click", () => window.ChannelConfigUI?.openTemplates());
   $("sw-import-channels")?.addEventListener("click", () => window.ChannelConfigUI?.openImport());
 
+  // 📄 Excel mẫu: bấm là tải xuống luôn (thư mục Tải xuống, không hộp thoại chọn nơi lưu), xong mở thư mục chứa file.
+  const tplBtn = $("sw-template-excel");
+  tplBtn?.addEventListener("click", async () => {
+    if (tplBtn.disabled) return;
+    const label = tplBtn.textContent;
+    tplBtn.disabled = true; tplBtn.textContent = "⏳ Đang tạo…";
+    try {
+      const r = await window.electronAPI.automation.saveSample("channelcfg", { direct: true });
+      if (!r?.success) throw new Error(r?.error || "Không tạo được file mẫu");
+      appToast("Đã lưu: " + r.path, { kind: "success" });
+    } catch (e) { appToast(e?.message || "Không tạo được file mẫu", { kind: "error" }); }
+    finally { tplBtn.disabled = false; tplBtn.textContent = label; }
+  });
+
+  // Menu "⋯": đóng khi bấm ra ngoài / Esc / chọn một mục (các nút trong menu vẫn dùng handler cũ theo id).
+  const moreBtn = $("sw-more-btn"), moreMenu = $("sw-more-menu");
+  if (moreBtn && moreMenu) {
+    const setOpen = (open) => { moreMenu.hidden = !open; moreBtn.setAttribute("aria-expanded", String(open)); };
+    moreBtn.addEventListener("click", (e) => { e.stopPropagation(); setOpen(moreMenu.hidden); });
+    moreMenu.addEventListener("click", () => setOpen(false));
+    document.addEventListener("click", (e) => { if (!moreMenu.hidden && !moreMenu.contains(e.target) && e.target !== moreBtn) setOpen(false); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !moreMenu.hidden) { setOpen(false); moreBtn.focus(); } });
+  }
+
   // Nút "Tải lại": nạp ngay cấu hình từ server, không phụ thuộc socket. Dùng khi nghi app chưa ăn theo.
   const reloadBtn = $("sw-reload-web");
   reloadBtn?.addEventListener("click", async () => {
