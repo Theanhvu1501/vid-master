@@ -1731,3 +1731,43 @@ test("retryFailed: đang chạy một lượt thì từ chối và không đổi
   const bad = retryFailedSetup(rows); bad.deps.sheetsApi.readChannelUrls = async () => { throw new Error("mất mạng"); };
   assert.match((await createSheetRunner(bad.deps).retryFailed("Kênh A")).error, /Không đọc được/);
 });
+
+// ---- log nguồn proxy khi tải (để lỗi 407 nhìn log là biết dùng proxy nào, có mật khẩu hay không) ----
+test("tải: ghi log nguồn proxy (riêng/GPM/web), KHÔNG lộ mật khẩu; cảnh báo khi GPM không trả lời", async () => {
+  const logs = [];
+  const { deps } = makeDeps({
+    sheetsApi: {
+      readConfigSheet: async () => [
+        { sheetName: "K1", enabled: true, videosPerDay: 1, renderMode: "topTransparent", cfg: {}, proxy: "socks5://1.2.3.4:1080:bob:SECRETPW", proxySource: "own" },
+        { sheetName: "K2", enabled: true, videosPerDay: 1, renderMode: "topTransparent", cfg: {}, proxy: "socks5://5.6.7.8:1080", proxySource: "web", gpmProxyError: true },
+      ],
+      readChannelUrls: async () => [{ rowIndex: 2, url: "u1", status: "", uploadStatus: "" }],
+      setUrlStatus: async () => {},
+    },
+    emit: (e) => { logs.push(e); },
+  });
+  await createSheetRunner(deps).runNow();
+  const text = logs.filter((e) => e.type === "log").map((e) => e.message).join("\n");
+  assert.match(text, /\[K1\] proxy tải: socks5:\/\/1\.2\.3\.4:1080 \(có user\/mật khẩu\) — riêng của kênh/);
+  assert.match(text, /\[K2\] proxy tải: socks5:\/\/5\.6\.7\.8:1080 \(KHÔNG có user\/mật khẩu\) — địa chỉ trên web/);
+  assert.match(text, /\[K2\].*GPM không trả lời/);
+  assert.ok(!JSON.stringify(logs).includes("SECRETPW"), "mật khẩu không được vào log");
+});
+
+test("tải: kênh không có proxy thì không ghi dòng proxy; kênh lấy tại máy cũng không", async () => {
+  const logs = [];
+  const { deps } = makeDeps({
+    sheetsApi: {
+      readConfigSheet: async () => [
+        { sheetName: "K1", enabled: true, videosPerDay: 1, renderMode: "topTransparent", cfg: {}, proxy: "" },
+        { sheetName: "K2", enabled: true, videosPerDay: 0, renderMode: "topTransparent", cfg: {}, proxy: "socks5://1.1.1.1:80", videoSource: "local" },
+      ],
+      readChannelUrls: async () => [{ rowIndex: 2, url: "u1", status: "", uploadStatus: "" }],
+      setUrlStatus: async () => {},
+      appendUrls: async () => {},
+    },
+    emit: (e) => { logs.push(e); },
+  });
+  await createSheetRunner(deps).runNow();
+  assert.ok(!logs.some((e) => e.type === "log" && /proxy tải:/.test(e.message)));
+});

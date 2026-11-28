@@ -1,8 +1,9 @@
 // Đồng bộ ĐỊA CHỈ proxy (scheme://host:port) từ GPM profile lên web, để web tra hạn proxy.
 // User và mật khẩu proxy chỉ nằm trong GPM trên máy này, không bao giờ đi qua file này lên web.
 //
-// Nguyên tắc: kênh đã gắn GPM profile thì proxy của profile là nguồn sự thật cho địa chỉ proxy trên web.
-// Kênh chưa gắn profile, hoặc profile không còn trong GPM, thì KHÔNG đụng tới proxy đang có trên web.
+// Nguyên tắc (khớp thứ tự dùng khi tải, xem download-proxy.js): proxy TẢI RIÊNG của kênh (lưu trên máy) là nguồn sự thật cho địa
+// chỉ proxy trên web; không có thì dùng proxy của GPM profile. Kênh không có cả hai, hoặc profile không còn trong GPM, thì
+// KHÔNG đụng tới proxy đang có trên web.
 
 const SCHEMES = new Set(["http", "https", "socks4", "socks5", "socks5h"]);
 
@@ -35,14 +36,21 @@ export function addrOfProxy(raw) {
 /**
  * channels: danh sách cấu hình từ web [{ id, version, gpmProfileId, proxy }]
  * rawByProfileId: Map profileId -> proxy đầy đủ trong GPM ("" nếu profile không dùng proxy)
+ * ownByName: Map tên kênh -> proxy tải RIÊNG đã lưu trên máy (tùy chọn). Có thì thắng proxy của GPM.
  * Trả các lệnh cần gửi lên web: [{ id, version, proxy }] (proxy "" = bỏ proxy, kênh không còn hạn).
  */
-export function planProxySync(channels, rawByProfileId) {
+export function planProxySync(channels, rawByProfileId, ownByName = new Map()) {
   const out = [];
   for (const ch of channels || []) {
+    const own = String((ownByName && ownByName.get && ownByName.get(ch.name)) || "").trim();
     const pid = String(ch.gpmProfileId || "").trim();
-    if (!pid || !rawByProfileId.has(pid)) continue;
-    const want = addrOfProxy(rawByProfileId.get(pid));
+    let want;
+    if (own) {
+      want = addrOfProxy(own);
+    } else {
+      if (!pid || !rawByProfileId.has(pid)) continue;
+      want = addrOfProxy(rawByProfileId.get(pid));
+    }
     if (want === null) continue; // proxy trong GPM không đọc được: không đoán, giữ nguyên
     if (want === String(ch.proxy || "")) continue;
     out.push({ id: ch.id, version: ch.version, proxy: want });

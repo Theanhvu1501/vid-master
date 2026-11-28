@@ -223,15 +223,18 @@
           item.append(el("span", { class: "ccu-gpm-name", text: p.name }), el("span", { class: "ccu-gpm-id", text: p.id }));
           item.addEventListener("click", () => {
             setGpmDisplay(p);
-            // Tự động điền địa chỉ proxy của profile (proxyMasked chỉ có scheme://host:port, không có user/mật khẩu).
-            // Profile không dùng proxy thì để trống: kênh không có hạn proxy.
-            proxyAutoFilled = p.hasProxy ? (p.proxyMasked || "") : "";
-            proxyInput.value = proxyAutoFilled;
-            proxyInput.dispatchEvent(new Event("input", { bubbles: true }));
-            // Báo rõ kết quả: profile không có proxy thì ô để trống là đúng, không phải lỗi
-            proxyHelpEl.textContent = p.hasProxy
-              ? `Đã điền proxy của profile "${p.name}". Bấm Lưu để gửi địa chỉ lên web (user/mật khẩu ở lại trong GPM).`
-              : `Profile "${p.name}" không dùng proxy trong GPM nên ô này để trống (kênh sẽ không có hạn proxy).`;
+            // Chỉ GỢI Ý khi ô Proxy tải đang TRỐNG: không bao giờ ghi đè proxy người dùng đã nhập/đã lưu cho kênh.
+            // (proxyMasked chỉ có scheme://host:port; muốn có user/mật khẩu thì nhập trực tiếp vào ô.)
+            if (!String(proxyInput.value || "").trim()) {
+              proxyAutoFilled = p.hasProxy ? (p.proxyMasked || "") : "";
+              proxyInput.value = proxyAutoFilled;
+              proxyInput.dispatchEvent(new Event("input", { bubbles: true }));
+              proxyHelpEl.textContent = p.hasProxy
+                ? `Gợi ý từ profile "${p.name}" (chỉ có địa chỉ, chưa có user/mật khẩu). Nhập đủ ip:port:user:pass nếu proxy cần đăng nhập.`
+                : `Profile "${p.name}" không dùng proxy trong GPM. Nhập proxy tải riêng ở ô này nếu cần.`;
+            } else {
+              proxyHelpEl.textContent = "Giữ nguyên proxy tải đã nhập; không lấy từ GPM profile.";
+            }
             gpmDropdown.classList.remove("open");
           });
           gpmDropdown.append(item);
@@ -286,10 +289,27 @@
 
     // Proxy: web chỉ giữ địa chỉ (để tra hạn). Chọn GPM Profile thì tự điền địa chỉ proxy của profile đó.
     // Muốn đổi proxy: nhập đủ ip:port:user:pass, app ghi vào GPM profile (user/mật khẩu không lên web).
-    const pxHelp = "Tự điền khi chọn GPM Profile. Muốn đổi proxy: nhập ip:port:user:pass, app lưu vào GPM trên máy này, web chỉ nhận địa chỉ ip:port để tra hạn.";
-    const proxyInput = el("input", { id: "ccu-proxy", "data-k": "proxy", type: "text", autocomplete: "off", spellcheck: "false", class: "ccu-mono", value: raw.proxy || "", placeholder: "Chọn GPM Profile để tự điền, hoặc ip:port:user:pass" });
+    const pxHelp = "Proxy dùng để TẢI video của kênh này (có thể có user/mật khẩu: ip:port:user:pass). Lưu riêng, mã hóa trên máy này; web chỉ nhận địa chỉ ip:port để tra hạn. Để trống thì lấy từ GPM Profile (nếu có).";
+    const proxyInput = el("input", { id: "ccu-proxy", "data-k": "proxy", type: "text", autocomplete: "off", spellcheck: "false", class: "ccu-mono", value: raw.proxy || "", placeholder: "ip:port:user:pass  hoặc  socks5://user:pass@ip:port" });
     const proxyHelpEl = el("div", { class: "ccu-help", text: pxHelp });
     form.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-proxy", text: "Proxy tải" }), proxyInput, proxyHelpEl));
+    // ownProxyLoaded = giá trị ô lúc mở form. Không đổi so với lúc mở thì KHÔNG lưu gì (kênh đang dùng proxy của GPM vẫn dùng GPM);
+    // người dùng sửa/xóa/nhập mới thì mới lưu thành proxy tải riêng của kênh.
+    let ownProxyLoaded = String(raw.proxy || "");
+    if (!creating && api().dlProxyGet) {
+      api().dlProxyGet(c.name, { gpmProfileId: c.gpmProfileId, webProxy: c.proxy, videoSource: c.videoSource }).then((r) => {
+        if (!r || !r.ok || !r.value) return;
+        // Chỉ điền nếu người dùng chưa kịp gõ gì vào ô
+        if (String(proxyInput.value || "") !== String(raw.proxy || "")) return;
+        ownProxyLoaded = r.value; proxyInput.value = r.value; raw.proxy = r.value;
+        const NOTE = {
+          own: "Đang dùng proxy tải RIÊNG của kênh (lưu mã hóa trên máy này). Xóa trắng rồi Lưu để bỏ.",
+          gpm: "Đang lấy proxy từ GPM Profile (hiện đủ user/mật khẩu). Sửa ô này rồi Lưu để đặt proxy tải riêng cho kênh.",
+          web: r.gpmError ? "⚠️ GPM không trả lời nên chỉ có địa chỉ trên web (không có user/mật khẩu). Nhập đủ ip:port:user:pass rồi Lưu để dùng proxy riêng." : "Chỉ có địa chỉ trên web (không có user/mật khẩu). Nhập đủ ip:port:user:pass rồi Lưu nếu proxy cần đăng nhập.",
+        };
+        if (NOTE[r.source]) proxyHelpEl.textContent = NOTE[r.source];
+      }).catch(() => {});
+    }
     if (c.proxy) {
       const st2 = c.proxyExpiryState || "unknown";
       if (c.proxyExpiresAt) form.append(el("div", { class: "ccu-auto" }, `Hết hạn ${new Date(c.proxyExpiresAt).toLocaleDateString("vi-VN")} · còn ${c.proxyDaysLeft} ngày${c.proxyExpiryProvider ? " · theo " + c.proxyExpiryProvider : ""}`));
@@ -475,23 +495,22 @@
       for (const k of Object.keys(out)) if (!keep.has(k)) delete out[k];
       delete out.name; if (mode() !== "composer") delete out.presetName;
       if (creating) out.name = (nameInput.value || "").trim();
-      // Proxy: web chỉ nhận địa chỉ (scheme://host:port). Nếu người dùng gõ proxy đầy đủ có user/mật khẩu thì ghi vào
-      // GPM profile trên máy này (main process), phần gửi lên web đã bị cắt user/mật khẩu.
+      // Proxy tải: lưu ĐẦY ĐỦ (user/mật khẩu) mã hóa riêng trên máy này; web chỉ nhận địa chỉ scheme://host:port.
+      // Không còn ghi vào GPM profile (đó là proxy của trình duyệt upload, khác proxy tải).
       const typedProxy = String(out.proxy || "").trim();
-      let gpmWrite = null;
-      if (typedProxy === (c.proxy || "") || (proxyAutoFilled !== null && typedProxy === proxyAutoFilled)) delete out.proxy; // không đổi / app tự điền: không gửi lại
-      else if (typedProxy) {
-        const hasAuth = /@|^[^/]+:\d+:[^:]+:/.test(typedProxy.replace(/^[a-z0-9]+:\/\//i, ""));
-        if (hasAuth) gpmWrite = typedProxy;
-      }
+      let ownProxyToSave = null; // null = không đổi; "" = xóa; chuỗi = lưu
+      // Đổi so với lúc mở form thì lưu (rỗng = xóa). Mọi dạng đều lưu riêng để TẢI dùng đúng proxy này thay vì proxy của GPM;
+      // proxy sai định dạng bị kho từ chối ngay lúc lưu và báo lỗi ở dưới.
+      if (typedProxy !== ownProxyLoaded) ownProxyToSave = typedProxy;
+      delete out.proxy; // địa chỉ gửi lên web được tính lại bên dưới từ kết quả lưu
       if (!creating) out.version = c.version;
       save.disabled = true; save.textContent = creating ? "Đang tạo…" : "Đang lưu…"; msg.textContent = ""; msg.className = "ccu-msg";
-      if (gpmWrite) {
-        const pid = String(out.gpmProfileId || raw.gpmProfileId || "").trim();
-        if (!pid) { save.disabled = false; save.textContent = "Lưu thay đổi"; msg.className = "ccu-msg err"; msg.textContent = "Chọn GPM Profile trước khi nhập proxy có user/mật khẩu (proxy được lưu vào profile)."; return; }
-        const w = await api().gpmSetProfileProxy(pid, gpmWrite).catch((er) => ({ ok: false, error: er.message }));
-        if (!w || !w.ok) { save.disabled = false; save.textContent = "Lưu thay đổi"; msg.className = "ccu-msg err"; msg.textContent = "Không ghi được proxy vào GPM: " + ((w && w.error) || "lỗi"); return; }
-        out.proxy = w.addr; // chỉ scheme://host:port
+      if (ownProxyToSave !== null) {
+        const nm = creating ? out.name : c.name;
+        const w = await api().dlProxySet(nm, ownProxyToSave).catch((er) => ({ ok: false, error: er.message }));
+        if (!w || !w.ok) { save.disabled = false; save.textContent = creating ? "Tạo kênh" : "Lưu thay đổi"; msg.className = "ccu-msg err"; msg.textContent = "Không lưu được proxy tải: " + ((w && w.error) || "lỗi"); return; }
+        out.proxy = w.addr || ""; // chỉ scheme://host:port (rỗng = bỏ proxy, kênh không còn hạn proxy)
+        ownProxyLoaded = ownProxyToSave;
       }
       // Lưu khóa AI (nếu có đổi) trước; khóa sai/không lưu được thì dừng và báo ngay, không lưu kênh nửa vời.
       if (saveAiKey) {
@@ -501,6 +520,11 @@
       const r = creating
         ? await api().channelsCreate(out).catch((er) => ({ ok: false, error: er.message }))
         : await api().channelsUpdate(c.id, out).catch((er) => ({ ok: false, error: er.message }));
+      if (creating && !(r && r.ok) && ownProxyToSave && api().dlProxyClear) {
+        // Chỉ xóa khi tên này CHƯA có kênh nào (trùng tên = kênh khác đang dùng proxy này, không được đụng vào).
+        const fresh = await load().catch(() => null);
+        if (!(fresh && fresh.ok && st.byName.has(out.name))) await api().dlProxyClear(out.name).catch(() => {});
+      }
       if (r && r.ok && creating) { close(); await load(); listeners.forEach((cb) => { try { cb(r.channel); } catch { /* ignore */ } }); return; }
       if (r && r.ok) {
         msg.textContent = "Đã lưu"; msg.className = "ccu-msg ok";
@@ -538,6 +562,7 @@
   async function removeChannel(c) {
     if (!(await window.appConfirm({ title: "Xóa kênh?", message: "Xóa kênh “" + c.name + "” khỏi hệ thống?", detail: "Danh sách video của kênh cũng bị xóa. Không hoàn tác được.", confirmText: "Xóa kênh" }))) return { ok: false, canceled: true };
     const r = await api().channelsDelete(c.id).catch((e) => ({ ok: false, error: e.message }));
+    if (r && r.ok && api().dlProxyClear) await api().dlProxyClear(c.name).catch(() => {}); // dọn proxy tải riêng đã lưu trên máy
     if (r && r.ok) { close(); listeners.forEach((cb) => { try { cb(null); } catch { /* ignore */ } }); }
     return r;
   }

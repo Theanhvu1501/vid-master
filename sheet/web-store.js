@@ -17,6 +17,7 @@ const MAX_BATCH = 1500;
 const MAX_QUEUE = 20_000;
 
 import { countRenderedToday } from "./runner-state.js";
+import { resolveDownloadProxy } from "./download-proxy.js";
 
 export class WebStoreError extends Error {
   constructor(message, { status = 0, reason = "", offline = false, code = "" } = {}) { super(message); this.status = status; this.reason = reason; this.offline = offline; this.code = code; }
@@ -29,11 +30,12 @@ export class WebStoreError extends Error {
  * @param {() => string} o.getToken            token đăng nhập của app
  * @param {{ read(name:string):any, write(name:string, data:any):void }} o.disk   kho JSON cục bộ (cache + hàng đợi)
  * @param {(profileId:string) => Promise<string|null>} [o.getProfileProxy]  proxy đầy đủ (kể cả user/mật khẩu) của GPM profile, null nếu không có/không đọc được
+ * @param {(channelName:string) => string} [o.getOwnProxy]  proxy tải RIÊNG của kênh (lưu mã hóa trên máy, có user/mật khẩu); rỗng nếu chưa đặt
  * @param {() => number} [o.now]
  * @param {(e:Error)=>void} [o.onAuthLost]     server báo phiên không còn hợp lệ (gỡ máy, khóa tài khoản...)
  * @param {(m:string)=>void} [o.log]
  */
-export function createWebStore({ fetchImpl = fetch, getBase, getToken, disk, getProfileProxy = async () => null, now = () => Date.now(), onAuthLost = () => {}, log = () => {} }) {
+export function createWebStore({ fetchImpl = fetch, getBase, getToken, disk, getProfileProxy = async () => null, getOwnProxy = () => "", now = () => Date.now(), onAuthLost = () => {}, log = () => {} }) {
   const mem = {
     channels: null, revision: "", webIds: new Map(),   // tên kênh -> id trên web
     rows: new Map(),                                   // tên kênh -> { rev, rows: [{rowIndex,url,status,uploadStatus}] }
@@ -118,12 +120,20 @@ export function createWebStore({ fetchImpl = fetch, getBase, getToken, disk, get
   // ---------------------------------------------------------------- cấu hình kênh
   // Web chỉ giữ scheme://host:port. Proxy ĐẦY ĐỦ (có user/mật khẩu) nằm trong GPM profile của kênh trên máy này:
   // lấy từ đó khi runner cần dùng. GPM không chạy hoặc profile chưa có proxy thì giữ nguyên bản của web.
+  // Thứ tự: proxy RIÊNG của kênh (đặt trong app, lưu trên máy) > proxy của GPM profile > địa chỉ trên web.
+  // proxySource cho biết đang dùng cái nào (để log); gpmProxyError = GPM không trả lời nên có thể đang dùng proxy thiếu mật khẩu.
   async function withProfileProxy(ch) {
     const out = { ...ch, cfg: { ...(ch.cfg || {}) }, slotOverrides: { ...(ch.slotOverrides || {}) } };
-    if (!out.gpmProfileId || out.videoSource === "local") return out;
-    let raw = "";
-    try { raw = String((await getProfileProxy(out.gpmProfileId)) || "").trim(); } catch { /* GPM không trả lời: dùng bản của web */ }
-    if (raw) out.proxy = raw;
+    if (out.videoSource === "local") return out;
+    let own = "";
+    try { own = String(getOwnProxy(out.sheetName) || "").trim(); } catch { /* kho proxy lỗi: coi như chưa đặt */ }
+    let gpm = "";
+    if (!own && out.gpmProfileId) {
+      try { gpm = String((await getProfileProxy(out.gpmProfileId)) || "").trim(); } catch { out.gpmProxyError = true; /* GPM không trả lời: dùng bản của web */ }
+    }
+    const r = resolveDownloadProxy({ own, gpm, web: out.proxy, videoSource: out.videoSource });
+    if (r.proxy) out.proxy = r.proxy;
+    out.proxySource = r.source;
     return out;
   }
 

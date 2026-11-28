@@ -87,6 +87,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     channelsUpdate: (id, body) => ipcRenderer.invoke("channels:update", { id, body }),
     channelsCreate: (body) => ipcRenderer.invoke("channels:create", { body }),
     channelsDelete: (id) => ipcRenderer.invoke("channels:delete", { id }),
+    // Proxy tải riêng của kênh (lưu mã hóa trên máy; web chỉ nhận địa chỉ ip:port)
+    dlProxyGet: (name, info = {}) => ipcRenderer.invoke("dlproxy:get", { name, gpmProfileId: info.gpmProfileId, webProxy: info.webProxy, videoSource: info.videoSource }),
+    dlProxySet: (name, proxy) => ipcRenderer.invoke("dlproxy:set", { name, proxy }),
+    dlProxyClear: (name) => ipcRenderer.invoke("dlproxy:clear", { name }),
     channelsImportPick: () => ipcRenderer.invoke("channels:import-pick"),
     channelsImport: (rows, opts = {}) => ipcRenderer.invoke("channels:import", { rows, apply: !!opts.apply, removeMissing: !!opts.removeMissing }),
     batchesList: () => ipcRenderer.invoke("batches:list"),

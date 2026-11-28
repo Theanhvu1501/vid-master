@@ -4,6 +4,7 @@ import { decideAction, skipText, ST, MAX_ATTEMPTS } from "./resume-plan.js";
 import { describeDownloadError } from "./download-error.js";
 import { getEntry, setEntry, clearEntry } from "./resume-state.js";
 import { normalizeProxy } from "./proxy.js";
+import { describeProxy } from "./download-proxy.js";
 import { loadPreset, applySlotOverrides } from "./preset-store.js";
 import { validatePreset } from "./layer-compiler.js";
 import { resetGpuState } from "./render-core.js";
@@ -231,6 +232,10 @@ export function createSheetRunner(deps) {
           emit({ type: "error", channel: ch.sheetName, message: String(err?.message || err) });
           return;
         }
+        // Ghi rõ proxy tải lấy từ đâu và có user/mật khẩu hay không (KHÔNG in mật khẩu): lỗi 407 nhìn log là biết ngay nguyên nhân.
+        const SRC = { own: "riêng của kênh", gpm: "GPM profile", web: "địa chỉ trên web" };
+        emit({ type: "log", message: `[${ch.sheetName}] proxy tải: ${describeProxy(ch.proxy)} — ${SRC[ch.proxySource] || "không rõ nguồn"}` });
+        if (ch.gpmProxyError) emit({ type: "log", message: `[${ch.sheetName}] ⚠️ GPM không trả lời nên đang dùng proxy trên web (không có user/mật khẩu). Bật GPM hoặc đặt proxy tải riêng cho kênh.` });
       }
 
       const channelRoot = path.join(config.channelsRoot, ch.sheetName);

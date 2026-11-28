@@ -26,6 +26,7 @@ import { readLoginAccounts, readChannelPlans, attachProfileData, countNames } fr
 import { resolveThumbRun, resolveScheduleRun } from "./sheet/run-options.js";
 import { runCreateChannel, createChannelOne } from "./sheet/create-channel.js";
 import { writeSample, SAMPLE_FILES, uniquePath } from "./sheet/excel-samples.js";
+import { createDownloadProxyStore, describeProxy, initialProxyForForm } from "./sheet/download-proxy.js";
 import { createUploadQueue } from "./sheet/upload-queue.js";
 import * as veo3Adapter from "./sheet/veo3-adapter.js";
 import { createNoticeService } from "./sheet/notice-window.js";
@@ -1442,6 +1443,11 @@ ipcMain.handle("download-ytdlp", async () => {
 // ================= AI tối ưu title + thumbnail theo kênh =================
 // Khóa AI do người dùng tự nhập cho TỪNG kênh, lưu tại máy và mã hóa (safeStorage); không lên server, không trả lại giao diện.
 const aiKeyDisk = createDiskStore({ dir: getConfigDir(), fs, path });
+// Proxy TẢI riêng của từng kênh (có user/mật khẩu): lưu mã hóa tại máy, theo tên kênh. Web chỉ nhận địa chỉ scheme://host:port.
+const downloadProxies = createDownloadProxyStore({
+  io: { read: (n) => aiKeyDisk.read(n), write: (n, d) => aiKeyDisk.write(n, d) },
+  crypto: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t).toString("base64"), decrypt: (t) => safeStorage.decryptString(Buffer.from(t, "base64")) },
+});
 const channelKeys = createChannelKeyStore({
   io: { read: (n) => aiKeyDisk.read(n), write: (n, d) => aiKeyDisk.write(n, d) },
   crypto: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t).toString("base64"), decrypt: (t) => safeStorage.decryptString(Buffer.from(t, "base64")) },
@@ -1767,6 +1773,7 @@ function webStore() {
     getBase: appServerBase, getToken: () => sessionMgr.getToken(),
     disk: createDiskStore({ dir: webStoreDir(), fs, path }),
     getProfileProxy,
+    getOwnProxy: (name) => downloadProxies.get(name),
     // Server báo phiên không còn hợp lệ (gỡ máy, khóa tài khoản, đổi mật khẩu): không dùng tiếp dữ liệu trên web
     onAuthLost: (err) => { if (err?.reason && err.reason !== "token") console.log("[web] phiên không còn hợp lệ:", err.reason); },
     log: (m) => console.log(`[web] ${m}`),
@@ -2470,6 +2477,21 @@ ipcMain.handle("batches:delete", cfgCall(async ({ id }) => { await webStore().de
 ipcMain.handle("batches:add-channel", cfgCall(async ({ id, gpmProfileId, name }) => ({ batch: await webStore().addBatchChannel(Number(id), { gpmProfileId, name }) })));
 ipcMain.handle("batches:remove-channel", cfgCall(async ({ id, gpmProfileId }) => ({ batch: await webStore().removeBatchChannel(Number(id), gpmProfileId) })));
 
+// Proxy tải riêng của kênh: đọc (đầy đủ user/mật khẩu, để hiện cho chính người dùng trên máy này) / đặt / xóa.
+// Trả proxy ĐANG được dùng để tải của kênh (riêng > GPM profile > web) kèm nguồn, để ô Proxy tải hiện đúng cái app sẽ dùng.
+// Chỉ đi giữa tiến trình chính và giao diện trên máy này, không bao giờ lên web.
+ipcMain.handle("dlproxy:get", async (e, { name, gpmProfileId, webProxy, videoSource } = {}) => {
+  try {
+    const own = downloadProxies.get(name);
+    let gpm = "", gpmError = false;
+    if (!own && gpmProfileId && videoSource !== "local") {
+      try { gpm = String((await getProfileProxy(gpmProfileId)) || ""); } catch { gpmError = true; }
+    }
+    return { ok: true, ...initialProxyForForm({ own, gpm, web: webProxy, videoSource }), gpmError };
+  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+});
+ipcMain.handle("dlproxy:set", (e, { name, proxy } = {}) => downloadProxies.set(name, proxy));
+ipcMain.handle("dlproxy:clear", (e, { name } = {}) => downloadProxies.clear(name));
 ipcMain.handle("channels:update", async (e, { id, body } = {}) => {
   try {
     if (!webConfigured()) return { ok: false, error: "Chưa đăng nhập." };
@@ -2501,7 +2523,9 @@ async function syncProxyAddrToWeb() {
     const map = await gpmProxyMap();
     const list = await webStore().listChannelConfigs();
     if (list.offline) return { ok: true, changed: 0, offline: true };
-    const plan = planProxySync(list.channels, map);
+    // Proxy tải riêng của từng kênh (lưu trên máy) thắng proxy của GPM khi gửi địa chỉ lên web.
+    const ownByName = new Map(list.channels.map((c) => [c.name, downloadProxies.get(c.name)]).filter(([, v]) => v));
+    const plan = planProxySync(list.channels, map, ownByName);
     let changed = 0;
     for (const p of plan) {
       try { await webStore().updateChannelConfig(p.id, { proxy: p.proxy, version: p.version }); changed++; }
