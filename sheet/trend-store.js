@@ -6,6 +6,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import { outlierRatio, computeVelocity } from "./trend-metrics.js";
 
 // Lấy electron app nếu chạy trong main process.
 // Dùng dynamic import trong function để không throw khi chạy trong plain Node (tests).
@@ -190,34 +191,51 @@ export function saveVideos(profileId, videos) {
   fs.writeFileSync(getVideosFile(profileId), JSON.stringify(videos, null, 2));
 }
 
+// Nguồn "được YouTube đề xuất cho kênh trắng": trang chủ và cột gợi ý bên phải. Chỉ các nguồn này mới tính "số lần xuất hiện".
+const RECOMMENDED_SOURCES = new Set(["homepage", "suggested"]);
+const HISTORY_MIN_GAP_MS = 30 * 60 * 1000;
+const MAX_HISTORY = 40;
+const MAX_SEEN_DAYS = 60;
+
+/** Thêm 1 điểm đo view. Hai lần đo cách nhau dưới 30 phút thì ghi đè điểm cuối (quét dồn dập không làm lịch sử toàn điểm trùng, tốc độ tăng không bị nhiễu). */
+export function pushViewHistory(history, at, views) {
+  const h = Array.isArray(history) ? history.slice() : [];
+  const last = h[h.length - 1];
+  if (last && new Date(at).getTime() - new Date(last.at).getTime() < HISTORY_MIN_GAP_MS) h[h.length - 1] = { at, views };
+  else h.push({ at, views });
+  return h.slice(-MAX_HISTORY);
+}
+
 /**
- * Thêm hoặc cập nhật video. Nếu videoId đã tồn tại thì cập nhật stats.
+ * Thêm hoặc cập nhật video. Nếu videoId đã tồn tại thì cập nhật số liệu, giữ ngày thu thập đầu tiên.
+ * Mỗi video theo dõi thêm: seenCount (số lần YouTube đề xuất, cộng dồn qua mọi lần quét), seenDays (những ngày nào thấy),
+ * velocity (view/giờ), outlierRatio (cao gấp mấy lần mức thường ngày của kênh). v.seenCount là số lần thấy TRONG lần quét này (mặc định 1).
  */
 export function upsertVideos(profileId, newVideos) {
   const existing = loadVideos(profileId);
   const map = new Map(existing.map((v) => [v.videoId, v]));
 
   const now = new Date().toISOString();
+  const today = now.slice(0, 10);
   for (const v of newVideos) {
     const old = map.get(v.videoId);
-    if (old) {
-      // Cập nhật stats, giữ collectedAt cũ
-      map.set(v.videoId, {
-        ...old,
-        ...v,
-        collectedAt: old.collectedAt,
-        updatedAt: now,
-        // Lưu history view để tính tốc độ tăng
-        viewHistory: [...(old.viewHistory || []), { at: now, views: v.viewCount }].slice(-10),
-      });
-    } else {
-      map.set(v.videoId, {
-        ...v,
-        collectedAt: now,
-        updatedAt: now,
-        viewHistory: [{ at: now, views: v.viewCount }],
-      });
+    const rec = RECOMMENDED_SOURCES.has(v.sourceType);
+    const seenNow = rec ? Math.max(1, Math.floor(Number(v.seenCount)) || 1) : 0;
+    const base = old ? { ...old, ...v, collectedAt: old.collectedAt, updatedAt: now } : { ...v, collectedAt: now, updatedAt: now };
+
+    base.viewHistory = pushViewHistory(old && old.viewHistory, now, v.viewCount);
+    base.seenCount = (old && old.seenCount || 0) + seenNow;
+    base.seenDays = (old && Array.isArray(old.seenDays) ? old.seenDays : []).slice();
+    if (rec) {
+      if (!base.seenDays.includes(today)) base.seenDays.push(today);
+      base.lastSeenAt = now;
     }
+    base.seenDays = base.seenDays.slice(-MAX_SEEN_DAYS);
+    base.baselineViews = v.baselineViews ?? (old && old.baselineViews) ?? null;
+    base.baselineN = v.baselineN ?? (old && old.baselineN) ?? null;
+    base.outlierRatio = outlierRatio(base.viewCount, base.baselineViews);
+    base.velocity = computeVelocity(base.viewHistory);
+    map.set(v.videoId, base);
   }
 
   const all = Array.from(map.values());
@@ -228,6 +246,47 @@ export function upsertVideos(profileId, newVideos) {
 // ============================================================================
 // QUERY & ANALYSIS
 // ============================================================================
+
+// ---- Chủ đề: thống kê theo TAG và từ khóa trong tiêu đề của chính các video đã thu thập (không theo thể loại YouTube) ----
+const STOP = new Set(("the a an and or of to in on at for with from by is are was were be been it its this that these those my your our his her their " +
+  "i you he she we they me him them as but not no so if then than too very just about into over after before when what who why how all one two " +
+  "full part new video videos official youtube shorts story stories").split(" "));
+
+/** Các "thuật ngữ" mô tả chủ đề của 1 video: ưu tiên tag; thiếu tag thì lấy từ trong tiêu đề. Đã chuẩn hóa chữ thường, không trùng. */
+export function videoTerms(v) {
+  const out = new Set();
+  for (const t of Array.isArray(v?.tags) ? v.tags : []) {
+    const x = String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
+    if (x.length >= 3 && x.length <= 40) out.add(x);
+  }
+  if (out.size < 3) {
+    const words = String(v?.title || "").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/)
+      .filter((w) => w.length >= 4 && !STOP.has(w) && !/^\d+$/.test(w));
+    for (const w of words) out.add(w);
+  }
+  return [...out];
+}
+
+/** Gom chủ đề nổi bật từ danh sách video: [{ topic, count, avgScore }], nhiều video nhất trước. Bỏ chủ đề chỉ có 1 video khi đủ dữ liệu. */
+export function topicsFromVideos(videos, { limit = 15 } = {}) {
+  const map = new Map();
+  for (const v of videos || []) {
+    for (const t of videoTerms(v)) {
+      const e = map.get(t) || { topic: t, count: 0, totalScore: 0 };
+      e.count++; e.totalScore += v.potentialScore || 0; map.set(t, e);
+    }
+  }
+  let list = [...map.values()];
+  if ((videos || []).length >= 10) list = list.filter((e) => e.count >= 2);
+  return list.map((e) => ({ topic: e.topic, count: e.count, avgScore: Math.round((e.totalScore / e.count) * 100) / 100 }))
+    .sort((a, b) => b.count - a.count || b.avgScore - a.avgScore || a.topic.localeCompare(b.topic)).slice(0, limit);
+}
+
+/** Thống kê chủ đề của 1 profile theo bộ lọc (bỏ lọc "topic" để chip chủ đề không tự thu hẹp chính nó). */
+export function analyzeTopics(profileId, filters = {}) {
+  const { topic, ...rest } = filters;
+  return topicsFromVideos(queryVideos(profileId, { ...rest, limit: 1000 }));
+}
 
 /**
  * Lọc video theo tiêu chí
@@ -240,6 +299,9 @@ export function queryVideos(profileId, filters = {}) {
     maxSubs = null,        // Lọc kênh < X subscribers
     minViews = null,       // Lọc video >= X views
     categoryId = null,     // Lọc theo category
+    topic = null,          // Lọc theo chủ đề (tag/từ khóa)
+    minOutlier = null,     // Chỉ video cao gấp >= X lần mức thường ngày của kênh
+    minSeen = null,        // Chỉ video được đề xuất >= X lần
     sortBy = "potentialScore", // "potentialScore" | "viewSubRatio" | "viewsPerDay" | "viewCount"
     limit = 100,
   } = filters;
@@ -271,6 +333,16 @@ export function queryVideos(profileId, filters = {}) {
   // Filter by category
   if (categoryId) {
     videos = videos.filter((v) => v.categoryId === categoryId);
+  }
+
+  // Filter by outlier / số lần đề xuất
+  if (minOutlier !== null) videos = videos.filter((v) => (v.outlierRatio || 0) >= minOutlier);
+  if (minSeen !== null) videos = videos.filter((v) => (v.seenCount || 0) >= minSeen);
+
+  // Filter by topic
+  if (topic) {
+    const t = String(topic).toLowerCase();
+    videos = videos.filter((v) => videoTerms(v).includes(t));
   }
 
   // Sort

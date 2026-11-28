@@ -3131,6 +3131,78 @@ ipcMain.handle("trend:search", async (event, { profileId, keyword, options }) =>
   return await searchByKeyword(profileId, keyword, options);
 });
 
+ipcMain.handle("trend:related", async (event, { profileId, videoUrl, options }) => {
+  // Tìm video liên quan từ 1 video gốc (đối thủ)
+  const trendApi = await import("./sheet/trend-api.js");
+  const videoId = trendApi.extractVideoId(videoUrl);
+  if (!videoId) throw new Error("Link YouTube không hợp lệ. Hỗ trợ: youtube.com/watch?v=..., youtu.be/..., youtube.com/shorts/...");
+  const profile = trendStore.getProfile(profileId);
+  if (!profile || !profile.apiKey) throw new Error("Profile không có API key");
+  return await trendApi.getRelatedVideos(profile.apiKey, videoId, options);
+});
+
+// Gom video từ cột gợi ý bên phải trong lúc train/quét (đếm số lần thấy), rồi lưu một lượt khi xong
+function newSuggestedCollector() {
+  const m = new Map();
+  return {
+    add: (list) => { for (const v of list || []) if (v && v.videoId) m.set(v.videoId, { videoId: v.videoId, seenCount: ((m.get(v.videoId) || {}).seenCount || 0) + 1 }); },
+    list: () => [...m.values()],
+  };
+}
+
+// Train kênh trắng: xem video theo từ khóa để YouTube gợi ý
+ipcMain.handle("trend:train", async (event, { profileId, gpmProfileId, keywords, videosPerKeyword }) => {
+  const { trainProfile } = await import("./sheet/trend-train.js");
+  const { saveRecommendedVideos } = await import("./sheet/trend-research.js");
+  const send = (data) => mainWindow?.webContents?.send("trend:train-progress", data);
+  const col = newSuggestedCollector();
+  const r = await trainProfile({ gpmProfileId, keywords, videosPerKeyword, onProgress: send, onSuggested: col.add });
+  const sug = col.list();
+  if (profileId && sug.length) {
+    try {
+      send({ step: "save", message: "Đang lưu " + sug.length + " video từ cột gợi ý..." });
+      const saved = await saveRecommendedVideos(profileId, sug, { source: "suggested" });
+      return { ...r, suggestedFound: sug.length, suggestedSaved: saved.saved };
+    } catch (e) { return { ...r, suggestedFound: sug.length, suggestedSaved: 0, saveError: e.message }; }
+  }
+  return { ...r, suggestedFound: sug.length, suggestedSaved: 0 };
+});
+
+// Quét sâu trang chủ của kênh trắng, lưu video kèm số liệu
+ipcMain.handle("trend:homepage", async (event, { profileId, rounds } = {}) => {
+  const profile = trendStore.getProfile(profileId);
+  if (!profile) throw new Error("Profile không tồn tại");
+  if (!profile.gpmProfileId) throw new Error("Profile chưa chọn GPM profile");
+  const { getHomepageVideos } = await import("./sheet/trend-train.js");
+  const { saveRecommendedVideos } = await import("./sheet/trend-research.js");
+  const send = (data) => mainWindow?.webContents?.send("trend:train-progress", data);
+  const col = newSuggestedCollector();
+  const r = await getHomepageVideos({ gpmProfileId: profile.gpmProfileId, rounds: Math.min(Math.max(parseInt(rounds, 10) || 4, 1), 10), onProgress: send, onSuggested: col.add });
+  if (!r.ok) return r;
+  send({ step: "save", message: "Đang lấy view/sub và mức thường ngày của kênh cho " + r.videos.length + " video..." });
+  const home = await saveRecommendedVideos(profileId, r.videos, { source: "homepage" });
+  let sugSaved = 0;
+  const sug = col.list();
+  if (sug.length) { try { sugSaved = (await saveRecommendedVideos(profileId, sug, { source: "suggested" })).saved; } catch { /* trang chủ đã lưu rồi, phần gợi ý lỗi thì bỏ */ } }
+  trendStore.updateProfile(profileId, { lastScanAt: new Date().toISOString() });
+  return { ok: true, found: r.videos.length, saved: home.saved, withBaseline: home.withBaseline, suggestedSaved: sugSaved };
+});
+
+// Mở 1 video bằng đúng GPM profile của kênh trắng
+ipcMain.handle("trend:open-video", async (event, { profileId, videoId } = {}) => {
+  const profile = trendStore.getProfile(profileId);
+  if (!profile) throw new Error("Profile không tồn tại");
+  const { openVideoInProfile } = await import("./sheet/trend-train.js");
+  return await openVideoInProfile({ gpmProfileId: profile.gpmProfileId, videoId });
+});
+
+// Copy link video vào clipboard (chỉ nhận mã video hợp lệ, tự dựng link, không nhận chuỗi tùy ý)
+ipcMain.handle("trend:copy-link", (event, { videoId } = {}) => {
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(String(videoId || ""))) throw new Error("Mã video không hợp lệ");
+  clipboard.writeText("https://www.youtube.com/watch?v=" + videoId);
+  return { ok: true };
+});
+
 ipcMain.handle("trend:export", async (event, { profileId, filters }) => {
   // Validate profileId
   if (typeof profileId !== "string" || !profileId) {

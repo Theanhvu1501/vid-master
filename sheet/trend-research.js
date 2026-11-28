@@ -267,16 +267,65 @@ export async function searchByKeyword(profileId, keyword, options = {}) {
 }
 
 /**
+ * Lưu video mà YouTube ĐỀ XUẤT cho kênh trắng (trang chủ hoặc cột gợi ý bên phải): lấy view/tag/ngày đăng + số sub qua API,
+ * gắn "mức view thường ngày" của kênh (để tính độ đột biến), cộng dồn số lần được đề xuất, rồi tính điểm và lưu.
+ * rawVideos: [{ videoId, seenCount? }]. source: "homepage" | "suggested".
+ * Trả { saved, total, withBaseline }. Không có API key thì báo lỗi rõ ràng (không lưu video thiếu số liệu).
+ */
+export async function saveRecommendedVideos(profileId, rawVideos, { source = "homepage", log = () => {} } = {}) {
+  const profile = store.getProfile(profileId);
+  if (!profile) throw new Error("Profile không tồn tại");
+  if (!profile.apiKey) throw new Error("Profile chưa có YouTube API Key nên chưa lấy được view/sub của video đề xuất");
+
+  const seenBy = new Map();
+  for (const v of rawVideos || []) {
+    if (!v || !v.videoId) continue;
+    seenBy.set(v.videoId, (seenBy.get(v.videoId) || 0) + Math.max(1, Math.floor(Number(v.seenCount)) || 1));
+  }
+  const ids = [...seenBy.keys()];
+  const details = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    details.push(...(await api.getVideosDetails(profile.apiKey, ids.slice(i, i + 50))));
+    await sleep(300);
+  }
+  if (!details.length) return { saved: 0, total: ids.length, withBaseline: 0 };
+
+  const enriched = await api.enrichVideos(profile.apiKey, details);
+
+  // Mức thường ngày của từng kênh: chỉ hỏi kênh chưa có sẵn trong kho (kênh đã biết thì dùng lại, đỡ tốn quota)
+  const known = new Map();
+  for (const v of store.loadVideos(profileId)) if (v.channelId && v.baselineViews != null) known.set(v.channelId, { median: v.baselineViews, n: v.baselineN });
+  const need = [...new Set(enriched.map((v) => v.channelId).filter((c) => c && !known.has(c)))];
+  let fetched = {};
+  if (need.length) {
+    try { fetched = await api.getChannelBaselines(profile.apiKey, need); } catch (e) { log("Không lấy được mức thường ngày của kênh: " + e.message); }
+  }
+
+  const out = enriched.map((v) => {
+    const b = known.get(v.channelId) || fetched[v.channelId] || null;
+    return { ...v, sourceType: source, seenCount: seenBy.get(v.videoId) || 1, baselineViews: b ? b.median : null, baselineN: b ? b.n : null };
+  });
+  store.upsertVideos(profileId, out);
+  try { store.markHotVideos(profileId, out); } catch { /* huy hiệu hot không được làm hỏng việc lưu */ }
+  return { saved: out.length, total: ids.length, withBaseline: out.filter((v) => v.baselineViews != null).length };
+}
+
+// Tên cũ giữ lại để nơi gọi cũ không vỡ
+export const saveHomepageVideos = (profileId, rawVideos, opts) => saveRecommendedVideos(profileId, rawVideos, { source: "homepage", ...(opts || {}) });
+
+/**
  * Lấy dashboard data cho UI
  */
 export function getDashboardData(profileId, filters = {}) {
   const videos = store.queryVideos(profileId, filters);
   const niches = store.analyzeNiches(profileId, filters);
+  const topics = store.analyzeTopics(profileId, filters);
   const stats = store.getStats(profileId);
 
   return {
     videos,
     niches,
+    topics,
     stats,
     filters,
   };
@@ -321,6 +370,9 @@ export function buildExportRows(videos) {
     "Age (days)": v.ageInDays ?? "",
     "Category": sanitizeCell(v.categoryName),
     "URL": v.videoId ? `https://www.youtube.com/watch?v=${v.videoId}` : "",
+    "Outlier (x)": v.outlierRatio ?? "",
+    "Seen": v.seenCount ?? "",
+    "Views/hour": v.velocity ?? "",
   }));
 }
 
@@ -377,6 +429,11 @@ export function sanitizeExportFilters(filters) {
     result.categoryId = filters.categoryId;
   }
 
+  // topic: string (chủ đề theo tag/từ khóa)
+  if (typeof filters.topic === "string" && filters.topic) {
+    result.topic = filters.topic.slice(0, 80);
+  }
+
   // maxSubs: finite number or null
   if (typeof filters.maxSubs === "number" && Number.isFinite(filters.maxSubs)) {
     result.maxSubs = filters.maxSubs;
@@ -385,6 +442,14 @@ export function sanitizeExportFilters(filters) {
   // minViews: finite number or null
   if (typeof filters.minViews === "number" && Number.isFinite(filters.minViews)) {
     result.minViews = filters.minViews;
+  }
+
+  // minOutlier / minSeen: ngưỡng độ đột biến và số lần được đề xuất (dùng cho rule bắt trend sớm)
+  if (typeof filters.minOutlier === "number" && Number.isFinite(filters.minOutlier)) {
+    result.minOutlier = filters.minOutlier;
+  }
+  if (typeof filters.minSeen === "number" && Number.isFinite(filters.minSeen)) {
+    result.minSeen = filters.minSeen;
   }
 
   return result;

@@ -237,3 +237,56 @@ describe("trend-api calculatePotentialScore", () => {
     assert.ok(Number.isFinite(score), "Score phải là số hữu hạn, không phải Infinity");
   });
 });
+
+describe("trend-store upsertVideos: số lần được đề xuất, lịch sử view, đột biến", () => {
+  const pid = "rec-profile";
+  const base = (over = {}) => ({ videoId: "vid00000001", title: "T", channelId: "UCx", viewCount: 1000, sourceType: "homepage", ...over });
+  beforeEach(() => {
+    if (fs.existsSync(testDir)) for (const f of fs.readdirSync(testDir)) fs.unlinkSync(path.join(testDir, f));
+  });
+
+  it("video đề xuất: seenCount cộng dồn qua các lần quét, seenDays không trùng ngày", () => {
+    trendStore.upsertVideos(pid, [base({ seenCount: 3 })]);
+    const all = trendStore.upsertVideos(pid, [base({ seenCount: 2 })]);
+    assert.equal(all[0].seenCount, 5);
+    assert.equal(all[0].seenDays.length, 1);
+  });
+
+  it("video không phải nguồn đề xuất (tìm từ khóa) không tính số lần thấy", () => {
+    const all = trendStore.upsertVideos(pid, [base({ sourceType: "search" })]);
+    assert.equal(all[0].seenCount, 0);
+    assert.deepEqual(all[0].seenDays, []);
+  });
+
+  it("outlierRatio tính từ baselineViews; không có baseline thì null; baseline cũ được giữ khi lần sau không gửi", () => {
+    trendStore.upsertVideos(pid, [base({ viewCount: 50000, baselineViews: 5000, baselineN: 8 })]);
+    let all = trendStore.upsertVideos(pid, [base({ viewCount: 60000 })]);
+    assert.equal(all[0].baselineViews, 5000);
+    assert.equal(all[0].outlierRatio, 12);
+    all = trendStore.upsertVideos(pid, [base({ videoId: "vid00000002", viewCount: 10 })]);
+    assert.equal(all.find((v) => v.videoId === "vid00000002").outlierRatio, null);
+  });
+
+  it("pushViewHistory: lần đo sát nhau (<30 phút) ghi đè điểm cuối, không chồng thêm điểm", () => {
+    const t0 = "2026-11-28T00:00:00.000Z", t1 = "2026-11-28T00:10:00.000Z", t2 = "2026-11-28T02:00:00.000Z";
+    let h = trendStore.pushViewHistory([], t0, 100);
+    h = trendStore.pushViewHistory(h, t1, 150);
+    assert.equal(h.length, 1);
+    assert.equal(h[0].views, 150);
+    h = trendStore.pushViewHistory(h, t2, 400);
+    assert.equal(h.length, 2);
+  });
+
+  it("queryVideos: lọc minOutlier / minSeen và sắp theo outlierRatio", () => {
+    trendStore.upsertVideos(pid, [
+      base({ videoId: "vid00000001", viewCount: 90000, baselineViews: 3000, seenCount: 4, publishedAt: new Date().toISOString() }),
+      base({ videoId: "vid00000002", viewCount: 6000, baselineViews: 3000, seenCount: 1, publishedAt: new Date().toISOString() }),
+    ]);
+    const a = trendStore.queryVideos(pid, { timeRange: "all", minOutlier: 5 });
+    assert.deepEqual(a.map((v) => v.videoId), ["vid00000001"]);
+    const b = trendStore.queryVideos(pid, { timeRange: "all", minSeen: 3 });
+    assert.deepEqual(b.map((v) => v.videoId), ["vid00000001"]);
+    const c = trendStore.queryVideos(pid, { timeRange: "all", sortBy: "outlierRatio" });
+    assert.equal(c[0].videoId, "vid00000001");
+  });
+});

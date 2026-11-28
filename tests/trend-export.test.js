@@ -58,7 +58,8 @@ describe("trend-export", () => {
       assert.strictEqual(rows.length, 1);
       const keys = Object.keys(rows[0]);
       // Exact column headers/order as specified in the brief
-      assert.deepStrictEqual(keys, ["#", "Title", "Channel", "Views", "Subs", "Ratio", "Score", "Age (days)", "Category", "URL"]);
+      // 10 cột gốc giữ nguyên thứ tự; cột số đo mới (độ đột biến, số lần được đề xuất, tốc độ tăng view) thêm ở cuối
+      assert.deepStrictEqual(keys, ["#", "Title", "Channel", "Views", "Subs", "Ratio", "Score", "Age (days)", "Category", "URL", "Outlier (x)", "Seen", "Views/hour"]);
     });
 
     it("generates URL in youtube.com/watch?v= format", () => {

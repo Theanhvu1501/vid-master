@@ -4,6 +4,7 @@
  */
 
 import { google } from "googleapis";
+import { baselineFromUploads } from "./trend-metrics.js";
 
 // YouTube category names (phổ biến)
 export const CATEGORY_NAMES = {
@@ -202,6 +203,100 @@ export async function getCategories(apiKey, regionCode = "US") {
 }
 
 /**
+ * Trích video ID từ link YouTube (các dạng phổ biến)
+ * @param {string} url - Link YouTube
+ * @returns {string|null} - Video ID hoặc null nếu không hợp lệ
+ */
+export function extractVideoId(url) {
+  if (!url || typeof url !== "string") return null;
+  const s = url.trim();
+  // Các pattern phổ biến:
+  // https://www.youtube.com/watch?v=VIDEO_ID
+  // https://youtu.be/VIDEO_ID
+  // https://www.youtube.com/embed/VIDEO_ID
+  // https://www.youtube.com/v/VIDEO_ID
+  // https://www.youtube.com/shorts/VIDEO_ID
+  // Hoặc chỉ là ID (11 ký tự)
+  const patterns = [
+    /(?:youtube\.com\/watch\?.*v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/v\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/,
+    /^([a-zA-Z0-9_-]{11})$/,
+  ];
+  for (const p of patterns) {
+    const m = s.match(p);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/**
+ * Lấy video liên quan từ 1 video gốc (seed video)
+ * Dùng search API với title + tags của video gốc làm query
+ * @param {string} apiKey
+ * @param {string} seedVideoId - ID video gốc (video đối thủ)
+ * @param {object} options
+ * @returns {Promise<{seed: object, related: object[]}>}
+ */
+export async function getRelatedVideos(apiKey, seedVideoId, options = {}) {
+  const { maxResults = 50, maxSubs = null } = options;
+
+  // 1. Lấy thông tin video gốc
+  const seedDetails = await getVideosDetails(apiKey, [seedVideoId]);
+  if (!seedDetails.length) throw new Error("Không tìm thấy video với ID: " + seedVideoId);
+  const seed = seedDetails[0];
+
+  // 2. Lấy thông tin channel của video gốc
+  const channelInfo = await getChannelsDetails(apiKey, [seed.channelId]);
+  seed.subscriberCount = channelInfo[seed.channelId]?.subscriberCount || 0;
+
+  // 3. Tạo query từ title + tags (lấy keywords chính)
+  // Bỏ các từ phổ biến, giữ lại keywords quan trọng
+  const titleWords = (seed.title || "").replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
+  const tags = (seed.tags || []).slice(0, 5);
+  const query = [...new Set([...titleWords.slice(0, 5), ...tags])].slice(0, 8).join(" ");
+
+  if (!query.trim()) throw new Error("Không thể tạo query từ video gốc (tiêu đề/tags trống)");
+
+  // 4. Tìm video liên quan
+  const youtube = createClient(apiKey);
+  const params = {
+    part: "snippet",
+    q: query,
+    type: "video",
+    maxResults: Math.min(maxResults, 50),
+    order: "relevance",
+    videoCategoryId: seed.categoryId || undefined,
+  };
+
+  const res = await youtube.search.list(params);
+  const videoIds = (res.data.items || []).map((item) => item.id?.videoId).filter((id) => id && id !== seedVideoId);
+  if (!videoIds.length) return { seed, related: [] };
+
+  // 5. Lấy chi tiết và enrich
+  const details = await getVideosDetails(apiKey, videoIds);
+  const channelIds = [...new Set(details.map((v) => v.channelId).filter(Boolean))];
+  const channels = await getChannelsDetails(apiKey, channelIds);
+
+  const related = details.map((v) => {
+    const ch = channels[v.channelId] || {};
+    const subs = ch.subscriberCount || 0;
+    const publishedAt = new Date(v.publishedAt);
+    const ageInDays = Math.max(1, (Date.now() - publishedAt.getTime()) / (24 * 60 * 60 * 1000));
+    return {
+      ...v,
+      subscriberCount: subs,
+      viewSubRatio: subs > 0 ? v.viewCount / subs : 0,
+      viewsPerDay: v.viewCount / ageInDays,
+      ageInDays,
+      potentialScore: calculatePotentialScore(v, ch),
+      sourceType: "related",
+    };
+  }).filter((v) => !maxSubs || v.subscriberCount <= maxSubs)
+    .sort((a, b) => b.potentialScore - a.potentialScore);
+
+  return { seed, related };
+}
+
+/**
  * Tính điểm tiềm năng cho video
  * Công thức: (viewCount / subscriberCount) * log10(viewCount) * freshnessMultiplier
  */
@@ -267,6 +362,39 @@ export async function enrichVideos(apiKey, videos) {
       potentialScore: calculatePotentialScore(video, channel),
     };
   });
+}
+
+/**
+ * Mức view thường ngày của từng kênh: trung vị view của ~10 video gần nhất (đã đăng quá 3 ngày).
+ * Dùng playlist "uploads" của kênh (id = UC... đổi thành UU...) nên chỉ tốn 1 đơn vị quota mỗi kênh + 1 đơn vị mỗi 50 video, rẻ hơn nhiều so với search.
+ * Trả { [channelId]: { median, n } }; kênh nào lỗi/không đủ video thì bỏ qua (không làm hỏng cả lượt).
+ * @param {string} apiKey
+ * @param {string[]} channelIds
+ * @param {{ concurrency?: number, now?: number }} [opts]
+ */
+export async function getChannelBaselines(apiKey, channelIds, opts = {}) {
+  const { concurrency = 4, now = Date.now() } = opts;
+  const ids = [...new Set((channelIds || []).filter((c) => typeof c === "string" && /^UC[\w-]{20,}$/.test(c)))];
+  const youtube = createClient(apiKey);
+  const out = {};
+  let next = 0;
+  async function worker() {
+    while (next < ids.length) {
+      const cid = ids[next++];
+      try {
+        const pl = await youtube.playlistItems.list({ part: "contentDetails", playlistId: "UU" + cid.slice(2), maxResults: 15 });
+        const vids = (pl.data.items || []).map((i) => i.contentDetails?.videoId).filter(Boolean);
+        if (!vids.length) continue;
+        const det = await youtube.videos.list({ part: "snippet,statistics", id: vids.join(",") });
+        const uploads = (det.data.items || []).map((i) => ({ publishedAt: i.snippet?.publishedAt, views: parseInt(i.statistics?.viewCount || "0", 10) }))
+          .sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt));
+        const b = baselineFromUploads(uploads, now);
+        if (b) out[cid] = b;
+      } catch { /* kênh riêng tư / bị khóa / hết quota: bỏ qua kênh này */ }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, ids.length) }, worker));
+  return out;
 }
 
 /**

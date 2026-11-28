@@ -191,6 +191,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     runScan: (profileId) => ipcRenderer.invoke("trend:run-scan", profileId),
     getDashboard: (profileId, filters) => ipcRenderer.invoke("trend:get-dashboard", { profileId, filters }),
     search: (profileId, keyword, options) => ipcRenderer.invoke("trend:search", { profileId, keyword, options }),
+    related: (profileId, videoUrl, options) => ipcRenderer.invoke("trend:related", { profileId, videoUrl, options }),
+    train: (profileId, gpmProfileId, keywords, videosPerKeyword) => ipcRenderer.invoke("trend:train", { profileId, gpmProfileId, keywords, videosPerKeyword }),
+    openVideo: (profileId, videoId) => ipcRenderer.invoke("trend:open-video", { profileId, videoId }),
+    copyLink: (videoId) => ipcRenderer.invoke("trend:copy-link", { videoId }),
+    homepage: (profileId, rounds) => ipcRenderer.invoke("trend:homepage", { profileId, rounds }),
+    onTrainProgress: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("trend:train-progress", h); return () => ipcRenderer.removeListener("trend:train-progress", h); },
     export: (profileId, filters) => ipcRenderer.invoke("trend:export", { profileId, filters }),
     // AI Analysis - khóa riêng cho phân tích trend (không dùng khóa của kênh)
     aiKeyGet: () => ipcRenderer.invoke("trend:ai-key-get"),
