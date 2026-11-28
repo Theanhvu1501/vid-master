@@ -351,3 +351,67 @@ describe("trend-store hot video tracking", () => {
     });
   });
 });
+
+describe("trend-store hot theo rule", () => {
+  const mk = (id, o = {}) => ({ videoId: id, subscriberCount: 5000, outlierRatio: 12, baselineViews: 3000, seenCount: 3, ageInDays: 4, potentialScore: 1, ...o });
+  beforeEach(() => { if (fs.existsSync(testDir)) for (const f of fs.readdirSync(testDir)) fs.unlinkSync(path.join(testDir, f)); });
+
+  it("profile có rule bật: hot = khớp rule, KHÔNG phụ thuộc điểm tiềm năng", () => {
+    trendStore.addProfile({ id: "pr", name: "P", country: "US", apiKey: "k", rules: [{ id: "r1", name: "R", enabled: true, maxSubs: 50000, minOutlier: 10 }] });
+    const n = trendStore.markHotVideos("pr", [mk("a1"), mk("a2", { outlierRatio: 2 }), mk("a3", { potentialScore: 99, outlierRatio: 2 })]);
+    assert.equal(n, 1);
+  });
+
+  it("profile chưa có rule: giữ cách cũ (điểm >= ngưỡng)", () => {
+    trendStore.addProfile({ id: "pn", name: "P", country: "US", apiKey: "k" });
+    assert.equal(trendStore.markHotVideos("pn", [mk("b1", { potentialScore: 50 }), mk("b2", { potentialScore: 1 })]), 1);
+  });
+
+  it("rule bị tắt hoặc rỗng điều kiện thì coi như không có rule (quay về điểm)", () => {
+    trendStore.addProfile({ id: "po", name: "P", country: "US", apiKey: "k", rules: [{ id: "r1", name: "R", enabled: false, minOutlier: 10 }, { id: "r2", name: "Trống", enabled: true }] });
+    assert.equal(trendStore.markHotVideos("po", [mk("c1", { potentialScore: 50 }), mk("c2", { potentialScore: 1 })]), 1);
+  });
+
+  it("queryVideos lọc theo ruleId; rule đã xóa thì không lọc", () => {
+    trendStore.addProfile({ id: "pq", name: "P", country: "US", apiKey: "k", rules: [{ id: "r1", name: "R", enabled: true, minOutlier: 10 }] });
+    trendStore.upsertVideos("pq", [
+      { videoId: "vid00000011", title: "T", channelId: "UCx", viewCount: 90000, baselineViews: 3000, sourceType: "search", publishedAt: new Date().toISOString(), subscriberCount: 100 },
+      { videoId: "vid00000012", title: "T", channelId: "UCx", viewCount: 3500, baselineViews: 3000, sourceType: "search", publishedAt: new Date().toISOString(), subscriberCount: 100 },
+    ]);
+    assert.deepEqual(trendStore.queryVideos("pq", { timeRange: "all", ruleId: "r1" }).map((v) => v.videoId), ["vid00000011"]);
+    assert.equal(trendStore.queryVideos("pq", { timeRange: "all", ruleId: "daxoa" }).length, 2);
+  });
+});
+
+describe("trend-store ensureDefaultRules", () => {
+  beforeEach(() => { if (fs.existsSync(testDir)) for (const f of fs.readdirSync(testDir)) fs.unlinkSync(path.join(testDir, f)); });
+
+  it("profile chưa có trường rules thì được gắn bộ mặc định, rule có id riêng", () => {
+    trendStore.addProfile({ id: "d1", name: "P", country: "US", apiKey: "k" });
+    assert.equal(trendStore.ensureDefaultRules("d1"), true);
+    const rules = trendStore.getProfile("d1").rules;
+    assert.ok(rules.length >= 3);
+    assert.ok(rules.every((r) => r.id && r.enabled === true && r.onlyRecommended === true));
+  });
+
+  it("chỉ gắn MỘT lần: người dùng đã xóa hết rule (mảng rỗng) thì không tự thêm lại", () => {
+    trendStore.addProfile({ id: "d2", name: "P", country: "US", apiKey: "k" });
+    trendStore.ensureDefaultRules("d2");
+    trendStore.updateProfile("d2", { rules: [] });
+    assert.equal(trendStore.ensureDefaultRules("d2"), false);
+    assert.deepEqual(trendStore.getProfile("d2").rules, []);
+  });
+
+  it("rule người dùng tự sửa được giữ nguyên, không bị ghi đè bằng mặc định", () => {
+    trendStore.addProfile({ id: "d3", name: "P", country: "US", apiKey: "k", rules: [{ id: "mine", name: "Của tôi", enabled: true, minOutlier: 3 }] });
+    assert.equal(trendStore.ensureDefaultRules("d3"), false);
+    assert.deepEqual(trendStore.getProfile("d3").rules.map((r) => r.id), ["mine"]);
+  });
+
+  it("ensureDefaultRulesForAll: đếm đúng số profile được gắn; profile không tồn tại -> false", () => {
+    trendStore.addProfile({ id: "a", name: "A", country: "US", apiKey: "k" });
+    trendStore.addProfile({ id: "b", name: "B", country: "US", apiKey: "k", rules: [] });
+    assert.equal(trendStore.ensureDefaultRulesForAll(), 1);
+    assert.equal(trendStore.ensureDefaultRules("khong-co"), false);
+  });
+});

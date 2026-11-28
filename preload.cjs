@@ -193,6 +193,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     search: (profileId, keyword, options) => ipcRenderer.invoke("trend:search", { profileId, keyword, options }),
     related: (profileId, videoUrl, options) => ipcRenderer.invoke("trend:related", { profileId, videoUrl, options }),
     train: (profileId, gpmProfileId, keywords, videosPerKeyword) => ipcRenderer.invoke("trend:train", { profileId, gpmProfileId, keywords, videosPerKeyword }),
+    setRules: (profileId, rules) => ipcRenderer.invoke("trend:set-rules", { profileId, rules }),
+    refresh: (profileId, maxAgeDays) => ipcRenderer.invoke("trend:refresh", { profileId, maxAgeDays }),
     openVideo: (profileId, videoId) => ipcRenderer.invoke("trend:open-video", { profileId, videoId }),
     copyLink: (videoId) => ipcRenderer.invoke("trend:copy-link", { videoId }),
     homepage: (profileId, rounds) => ipcRenderer.invoke("trend:homepage", { profileId, rounds }),

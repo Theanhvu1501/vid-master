@@ -290,3 +290,42 @@ describe("trend-store upsertVideos: số lần được đề xuất, lịch s�
     assert.equal(c[0].videoId, "vid00000001");
   });
 });
+
+describe("trend-api: chia lô kênh và điểm khi thiếu thông tin kênh", () => {
+  it("chunk: chia đúng lô 50, không mất phần tử", () => {
+    const ids = Array.from({ length: 120 }, (_, i) => "c" + i);
+    const parts = trendApi.chunk(ids, 50);
+    assert.deepEqual(parts.map((p) => p.length), [50, 50, 20]);
+    assert.equal(parts.flat().length, 120);
+    assert.deepEqual(trendApi.chunk([], 50), []);
+    assert.deepEqual(trendApi.chunk(null, 50), []);
+  });
+
+  it("applyChannelInfo: kênh có trong bảng thì tính điểm bình thường", () => {
+    const v = { videoId: "a", channelId: "UC1", viewCount: 50000, publishedAt: new Date(Date.now() - 86400000).toISOString() };
+    const [r] = trendApi.applyChannelInfo([v], { UC1: { subscriberCount: 1000, hiddenSubscriberCount: false } });
+    assert.equal(r.subscriberCount, 1000);
+    assert.equal(r.channelUnknown, false);
+    assert.ok(r.potentialScore > 0);
+  });
+
+  it("applyChannelInfo: kênh KHÔNG có trong bảng thì điểm = 0 và đánh dấu, không rơi về sub=1 làm điểm vọt lên", () => {
+    const v = { videoId: "a", channelId: "UCmissing", viewCount: 50000, publishedAt: new Date(Date.now() - 86400000).toISOString() };
+    const [r] = trendApi.applyChannelInfo([v], {});
+    assert.equal(r.potentialScore, 0);
+    assert.equal(r.channelUnknown, true);
+    assert.equal(r.viewSubRatio, 0);
+  });
+});
+
+describe("trend-store upsertVideos: countSeen=false không cộng số lần được đề xuất", () => {
+  beforeEach(() => { if (fs.existsSync(testDir)) for (const f of fs.readdirSync(testDir)) fs.unlinkSync(path.join(testDir, f)); });
+  it("làm mới số liệu giữ nguyên seenCount nhưng vẫn thêm điểm vào lịch sử view", () => {
+    const v = { videoId: "vid00000009", title: "T", channelId: "UCx", viewCount: 100, sourceType: "homepage", seenCount: 2 };
+    trendStore.upsertVideos("p-refresh", [v]);
+    const all = trendStore.upsertVideos("p-refresh", [{ ...v, viewCount: 900, countSeen: false }]);
+    assert.equal(all[0].seenCount, 2);
+    assert.equal(all[0].viewCount, 900);
+    assert.equal("countSeen" in all[0], false);
+  });
+});

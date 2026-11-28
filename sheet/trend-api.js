@@ -87,26 +87,34 @@ export async function getVideosDetails(apiKey, videoIds) {
  * @param {string[]} channelIds - Danh sách channel ID (tối đa 50)
  */
 export async function getChannelsDetails(apiKey, channelIds) {
-  if (!channelIds.length) return {};
+  const ids = [...new Set((channelIds || []).filter(Boolean))];
+  if (!ids.length) return {};
 
   const youtube = createClient(apiKey);
-  const res = await youtube.channels.list({
-    part: "statistics,snippet",
-    id: [...new Set(channelIds)].slice(0, 50).join(","),
-  });
-
   const map = {};
-  for (const item of res.data.items || []) {
-    map[item.id] = {
-      channelId: item.id,
-      title: item.snippet?.title,
-      subscriberCount: parseInt(item.statistics?.subscriberCount || "0", 10),
-      videoCount: parseInt(item.statistics?.videoCount || "0", 10),
-      viewCount: parseInt(item.statistics?.viewCount || "0", 10),
-      hiddenSubscriberCount: item.statistics?.hiddenSubscriberCount || false,
-    };
+  // API chỉ nhận tối đa 50 kênh mỗi lần: phải chia lô, nếu không các kênh sau số 50 mất hết số sub (và điểm sai theo)
+  for (const part of chunk(ids, 50)) {
+    const res = await youtube.channels.list({ part: "statistics,snippet", id: part.join(",") });
+    for (const item of res.data.items || []) {
+      map[item.id] = {
+        channelId: item.id,
+        title: item.snippet?.title,
+        subscriberCount: parseInt(item.statistics?.subscriberCount || "0", 10),
+        videoCount: parseInt(item.statistics?.videoCount || "0", 10),
+        viewCount: parseInt(item.statistics?.viewCount || "0", 10),
+        hiddenSubscriberCount: item.statistics?.hiddenSubscriberCount || false,
+      };
+    }
   }
   return map;
+}
+
+/** Chia mảng thành các lô tối đa n phần tử. */
+export function chunk(arr, n) {
+  const out = [];
+  const size = Math.max(1, Math.floor(n) || 1);
+  for (let i = 0; i < (arr || []).length; i += size) out.push(arr.slice(i, i + size));
+  return out;
 }
 
 /**
@@ -335,31 +343,36 @@ export function calculatePotentialScore(video, channelInfo) {
  */
 export async function enrichVideos(apiKey, videos) {
   if (!videos.length) return [];
-
-  // Lấy unique channel IDs
   const channelIds = [...new Set(videos.map((v) => v.channelId).filter(Boolean))];
-
-  // Lấy channel info
   const channelsMap = await getChannelsDetails(apiKey, channelIds);
+  return applyChannelInfo(videos, channelsMap);
+}
 
-  // Enrich từng video
-  return videos.map((video) => {
-    const channel = channelsMap[video.channelId] || {};
-    const subscriberCount = channel.subscriberCount || 0;
-    const viewSubRatio = subscriberCount > 0 ? video.viewCount / subscriberCount : 0;
+/**
+ * Gắn số sub của kênh, tỉ lệ view/sub, view mỗi ngày và điểm tiềm năng vào từng video.
+ * Không có thông tin kênh (API không trả về) thì điểm = 0 và đánh dấu channelUnknown: trước đây rơi về sub = 1 làm điểm lên rất cao và đứng đầu bảng.
+ */
+export function applyChannelInfo(videos, channelsMap) {
+  return (videos || []).map((video) => {
+    const channel = (channelsMap || {})[video.channelId];
+    const known = !!channel;
+    const subscriberCount = known ? channel.subscriberCount || 0 : 0;
+    const viewCount = video.viewCount || 0;
+    const viewSubRatio = subscriberCount > 0 ? viewCount / subscriberCount : 0;
 
     const publishedAt = new Date(video.publishedAt);
     const ageInDays = Math.max(1, (Date.now() - publishedAt.getTime()) / (24 * 60 * 60 * 1000));
-    const viewsPerDay = Math.round(video.viewCount / ageInDays);
+    const viewsPerDay = Math.round(viewCount / ageInDays);
 
     return {
       ...video,
       subscriberCount,
-      hiddenSubscriberCount: channel.hiddenSubscriberCount || false,
+      channelUnknown: !known,
+      hiddenSubscriberCount: known ? channel.hiddenSubscriberCount || false : false,
       viewSubRatio: Math.round(viewSubRatio * 100) / 100,
       viewsPerDay,
       ageInDays: Math.round(ageInDays * 10) / 10,
-      potentialScore: calculatePotentialScore(video, channel),
+      potentialScore: known ? calculatePotentialScore(video, channel) : 0,
     };
   });
 }

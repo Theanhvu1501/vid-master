@@ -51,6 +51,8 @@
     zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
     info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
     eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+    target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
     clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
     copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   };
@@ -86,7 +88,9 @@
     curId: null,        // profile đang chọn ("new" = đang tạo)
     tab: "dash",        // dash | cfg
     dash: null,         // dữ liệu dashboard của profile đang chọn
-    filters: { timeRange: "7d", maxSubs: 100000, categoryId: null, topic: null, sortBy: "potentialScore" },
+    filters: { timeRange: "7d", maxSubs: 100000, categoryId: null, topic: null, ruleId: null, sortBy: "potentialScore" },
+    ruleDraft: null,    // rule đang sửa (null = không sửa); { isNew, rule }
+    refreshing: false,
     search: { keyword: "", order: "viewCount", window: "7d", results: null, error: null, busy: false },
     related: { url: "", seed: null, results: null, error: null, busy: false }, // tìm video liên quan từ link đối thủ
     train: { keywords: "", rounds: 4, busy: false, progress: null, error: null, result: null }, // train kênh trắng
@@ -257,8 +261,12 @@
       sel("Sắp xếp", "tr-f-sort", [["potentialScore", "Điểm tiềm năng"], ["outlierRatio", "Đột biến (so với kênh)"], ["velocity", "Tốc độ tăng view"], ["seenCount", "Số lần được đề xuất"], ["viewSubRatio", "View/Sub"], ["viewsPerDay", "View/ngày"], ["viewCount", "Tổng view"]], st.filters.sortBy, (v) => setFilter("sortBy", v)),
       el("div", { class: "tr-filter-btns" },
         btn(st.ai.busy ? "Đang phân tích…" : "AI", "sparkles", { class: "btn btn-secondary", id: "tr-ai", title: "AI phân tích tiêu đề các video trending", disabled: st.ai.busy, onclick: analyzeAI }),
+        btn(st.refreshing ? "Đang làm mới…" : "Làm mới", "refresh", { class: "btn btn-secondary", title: "Cập nhật lại view/sub của các video đã lưu để có tốc độ tăng view (không tính là được đề xuất thêm)", disabled: st.refreshing || !(p && p.hasApiKey), onclick: refreshStored }),
         btn("Excel", "download", { class: "btn btn-secondary", title: "Xuất danh sách video ra Excel", onclick: exportExcel })),
     ));
+
+    // Rule bắt trend sớm (kênh ít sub mà view cao = YouTube đang đẩy)
+    kids.push(rulesBox());
 
     // Tìm video liên quan từ link đối thủ (tính năng chính!)
     kids.push(relatedBox());
@@ -286,6 +294,111 @@
             el("strong", { text: p && !p.lastScanAt ? "Chưa quét lần nào" : "Không có video phù hợp" }),
             el("p", { text: p && !p.lastScanAt ? "Bấm nút ▶ ở trên để quét lần đầu." : "Thử thay đổi bộ lọc hoặc quét lại." }))));
     return el("div", { class: "tr-dash" }, kids);
+  }
+
+  // ------------------------------------------------------------------ RULE bắt trend sớm
+  const RULE_INPUTS = [
+    ["maxSubs", "Kênh tối đa (sub)", "VD 50000", "Kênh nhỏ hơn mức này mới tính"],
+    ["minOutlier", "Đột biến tối thiểu (x)", "VD 10", "Video cao gấp X lần mức view thường ngày của chính kênh"],
+    ["minBaseline", "Mức thường ngày tối thiểu", "VD 500", "Tránh kênh gần như chưa có view làm tỉ lệ ảo"],
+    ["minSeen", "Được đề xuất tối thiểu (lần)", "VD 2", "Số lần YouTube đề xuất cho kênh trắng"],
+    ["maxAgeDays", "Video đăng trong (ngày)", "VD 14", "Chỉ video còn mới"],
+    ["minVelocity", "Tăng tối thiểu (view/giờ)", "VD 300", "Cần đã làm mới số liệu ít nhất 2 lần"],
+    ["minViews", "View tối thiểu", "VD 10000", ""],
+  ];
+
+  function rulesBox() {
+    const dash = st.dash || {};
+    const rules = dash.rules || [];
+    const counts = dash.ruleCounts || {};
+    const box = el("div", { class: "tr-sec tr-rules" },
+      el("h4", {}, icon("target"), "Rule bắt trend sớm",
+        st.filters.ruleId ? el("button", { type: "button", class: "tr-link", onclick: () => setFilter("ruleId", null), text: "Bỏ lọc" }) : null,
+        btn("Thêm rule", "plus", { class: "btn btn-secondary tr-mini", onclick: () => { st.ruleDraft = { isNew: true, rule: { name: "", enabled: true, onlyRecommended: true } }; render(); } })),
+      el("p", { class: "tr-help", text: "Video khớp rule sẽ được gắn huy hiệu hot. Ví dụ: kênh dưới 50K sub mà cao gấp 10 lần mức thường ngày = YouTube đang đề xuất dạng video đó." }));
+
+    // Rule mẫu còn thiếu (so theo tên): luôn cho thêm, và thêm là NỐI VÀO danh sách chứ không thay thế các rule đang có
+    const missing = dash.presets || [];
+    if (missing.length && !st.ruleDraft) {
+      box.append(el("div", { class: "tr-rule-empty" },
+        el("span", { text: rules.length ? "Rule mẫu chưa thêm (bấm để thêm, các rule hiện có được giữ nguyên):" : "Chưa có rule nào (huy hiệu hot đang tính theo điểm tiềm năng). Thêm bộ mặc định hoặc từng rule mẫu:" }),
+        el("div", { class: "tr-niches" },
+          btn(rules.length ? "Thêm tất cả rule còn thiếu" : "Dùng bộ rule mặc định", "plus", { class: "btn btn-secondary tr-mini", onclick: () => saveRulesList([...rules, ...missing]) }),
+          missing.map((pr) => el("button", { type: "button", class: "tr-niche", title: "Thêm rule mẫu này", onclick: () => saveRulesList([...rules, pr]) }, el("span", { text: pr.name }))))));
+    }
+
+    if (rules.length) {
+      box.append(el("div", { class: "tr-niches" }, rules.map((r) => el("div", { class: "tr-rule" + (st.filters.ruleId === r.id ? " on" : "") + (r.enabled === false ? " off" : "") },
+        el("button", { type: "button", class: "tr-rule-main", title: "Bấm để lọc video khớp rule này", onclick: () => setFilter("ruleId", st.filters.ruleId === r.id ? null : r.id) },
+          el("span", { text: r.name }), el("b", { text: String(counts[r.id] || 0) })),
+        el("button", { type: "button", class: "btn-icon", title: "Sửa rule", "aria-label": "Sửa rule " + r.name, onclick: () => { st.ruleDraft = { isNew: false, rule: { ...r } }; render(); } }, icon("edit"))))));
+    }
+
+    if (st.ruleDraft) box.append(ruleForm());
+    return box;
+  }
+
+  function ruleForm() {
+    const D = st.ruleDraft, r = D.rule;
+    const name = el("input", { type: "text", id: "tr-rule-name", maxlength: "40", placeholder: "Tên rule, VD: Kênh nhỏ đột biến", autocomplete: "off" });
+    name.value = r.name || ""; name.addEventListener("input", () => { r.name = name.value; });
+    const grid = el("div", { class: "tr-rule-grid" });
+    for (const [key, label, ph, help] of RULE_INPUTS) {
+      const inp = el("input", { type: "number", min: "0", step: "any", placeholder: ph, inputmode: "decimal" });
+      inp.value = r[key] == null ? "" : String(r[key]);
+      inp.addEventListener("input", () => { r[key] = inp.value === "" ? null : Number(inp.value); });
+      grid.append(el("label", { class: "tr-field" }, el("span", { text: label }), inp, help ? el("small", { text: help }) : null));
+    }
+    const en = el("input", { type: "checkbox" }); en.checked = r.enabled !== false;
+    en.addEventListener("change", () => { r.enabled = en.checked; });
+    const onlyRec = el("input", { type: "checkbox" }); onlyRec.checked = r.onlyRecommended === true;
+    onlyRec.addEventListener("change", () => { r.onlyRecommended = onlyRec.checked; });
+    const msg = el("div", { class: "ccu-msg", role: "alert" });
+    const save = btn(D.isNew ? "Thêm rule" : "Lưu rule", null, { class: "btn btn-primary", onclick: async () => {
+      if (!String(r.name || "").trim()) { msg.className = "ccu-msg err"; msg.textContent = "Nhập tên rule."; return; }
+      if (!RULE_INPUTS.some(([k]) => r[k] != null)) { msg.className = "ccu-msg err"; msg.textContent = "Chọn ít nhất một điều kiện (rule trống sẽ không bắt được gì)."; return; }
+      const list = ((st.dash && st.dash.rules) || []).slice();
+      if (D.isNew) list.push(r); else { const i = list.findIndex((x) => x.id === r.id); if (i >= 0) list[i] = r; else list.push(r); }
+      await saveRulesList(list);
+    } });
+    return el("div", { class: "tr-rule-form" },
+      el("label", { class: "tr-field" }, el("span", { text: "Tên rule" }), name),
+      grid,
+      el("label", { class: "tr-check" }, en, el("span", { text: "Đang bật (tự gắn huy hiệu hot cho video khớp)" })),
+      el("label", { class: "tr-check", title: "Bỏ video lấy từ bảng Trending chung hoặc tìm từ khóa: chúng không cho biết YouTube đang đề xuất gì cho kênh trắng này" }, onlyRec, el("span", { text: "Chỉ tính video do YouTube đề xuất cho kênh trắng (trang chủ, cột gợi ý)" })),
+      el("div", { class: "tr-cfg-foot" }, msg,
+        D.isNew ? null : btn("Xóa rule", "trash", { class: "btn btn-secondary danger", onclick: () => deleteRule(r) }),
+        btn("Hủy", null, { class: "btn btn-secondary", onclick: () => { st.ruleDraft = null; render(); } }), save));
+  }
+
+  async function saveRulesList(list) {
+    const p = cur(); if (!p) return;
+    try {
+      await api().setRules(p.id, list);
+      st.ruleDraft = null;
+      await loadProfiles(); await loadDash(); render();
+      toast("Đã lưu rule");
+    } catch (e) { toast(H.cleanIpcError(e), "error"); }
+  }
+
+  async function deleteRule(r) {
+    const ok = await window.appConfirm({ title: "Xóa rule?", message: "Xóa rule \"" + r.name + "\"?", detail: "Video đã lưu không bị ảnh hưởng. Huy hiệu hot sẽ không còn tính theo rule này.", confirmText: "Xóa rule" });
+    if (!ok) return;
+    if (st.filters.ruleId === r.id) st.filters.ruleId = null;
+    await saveRulesList(((st.dash && st.dash.rules) || []).filter((x) => x.id !== r.id));
+  }
+
+  // Làm mới view/sub của video đã lưu để có tốc độ tăng view
+  async function refreshStored() {
+    const p = cur(); if (!p || st.refreshing) return;
+    st.refreshing = true; render();
+    try {
+      const r = await api().refresh(p.id, 30);
+      toast("Đã làm mới " + r.refreshed + " video" + (r.hotNew ? ", " + r.hotNew + " video hot mới" : "") + ".");
+      await loadProfiles(); await loadDash();
+      if (window._trendBadge && window._trendBadge.refresh) window._trendBadge.refresh();
+    } catch (e) { toast(H.cleanIpcError(e), "error"); }
+    finally { st.refreshing = false; render(); }
   }
 
   function statCard(value, label, iconName, color) {

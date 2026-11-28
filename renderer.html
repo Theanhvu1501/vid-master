@@ -2665,6 +2665,22 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 .tr-vtags { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
 .tr-vtag { background: rgba(99,102,241,.1); color: var(--accent-primary); padding: 1px 6px; border-radius: 3px; font-size: 10px; max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr-vstats { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+/* Rule bắt trend sớm */
+.tr-rules { background: linear-gradient(135deg, rgba(249,115,22,.08) 0%, rgba(249,115,22,.02) 100%); border: 1px solid rgba(249,115,22,.22); border-radius: var(--radius-md); padding: 14px; }
+.tr-rules h4 { color: #f97316; }
+.tr-rules h4 .tr-mini { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+.tr-rule-empty { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--text-muted); }
+.tr-rule { display: inline-flex; align-items: center; background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-md); }
+.tr-rule.on { border-color: #f97316; box-shadow: 0 0 0 2px rgba(249,115,22,.15); }
+.tr-rule.off { opacity: .55; }
+.tr-rule-main { display: inline-flex; align-items: center; gap: 8px; padding: 7px 4px 7px 12px; background: none; border: none; color: var(--text-primary); font-size: 13px; font-weight: 500; cursor: pointer; }
+.tr-rule-main b { background: linear-gradient(135deg, #f97316 0%, #fb923c 100%); color: #fff; padding: 2px 9px; border-radius: 999px; font-size: 11px; min-width: 20px; text-align: center; }
+.tr-rule .btn-icon { width: 28px; height: 28px; }
+.tr-rule-form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; padding: 12px; background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
+.tr-rule-form input[type="text"], .tr-rule-form input[type="number"] { width: 100%; padding: 6px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-secondary); color: var(--text-primary); font-size: 13px; }
+.tr-rule-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.tr-rule-grid small { font-size: 11px; color: var(--text-muted); line-height: 1.3; }
+.tr-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); cursor: pointer; }
 .tr-vactions { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
 .tr-vactions .btn-icon { width: 26px; height: 26px; }
 .tr-badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; white-space: nowrap; }

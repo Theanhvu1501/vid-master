@@ -3071,12 +3071,14 @@ function getTrendGpmHost() {
 ipcMain.handle("trend:list-profiles", () => {
   // Trả về profiles với apiKey thay bằng hasApiKey (không gửi key thật xuống renderer)
   // Cũng bỏ seenHotIds (privacy/size) nhưng giữ hotCount
+  trendStore.ensureDefaultRulesForAll(); // profile tạo từ trước khi có tính năng rule: gắn bộ rule mặc định một lần
   return trendStore.loadProfiles().map(trendStore.toPublicProfile);
 });
 
 ipcMain.handle("trend:add-profile", (event, profile) => {
   const created = trendStore.addProfile(profile);
-  return trendStore.toPublicProfile(created);
+  trendStore.ensureDefaultRules(created.id);
+  return trendStore.toPublicProfile(trendStore.getProfile(created.id));
 });
 
 ipcMain.handle("trend:update-profile", (event, { id, updates }) => {
@@ -3186,6 +3188,19 @@ ipcMain.handle("trend:homepage", async (event, { profileId, rounds } = {}) => {
   if (sug.length) { try { sugSaved = (await saveRecommendedVideos(profileId, sug, { source: "suggested" })).saved; } catch { /* trang chủ đã lưu rồi, phần gợi ý lỗi thì bỏ */ } }
   trendStore.updateProfile(profileId, { lastScanAt: new Date().toISOString() });
   return { ok: true, found: r.videos.length, saved: home.saved, withBaseline: home.withBaseline, suggestedSaved: sugSaved };
+});
+
+// Rule bắt trend sớm của profile (chuẩn hóa ở main, giao diện không tự ghi thẳng vào kho)
+ipcMain.handle("trend:set-rules", async (event, { profileId, rules } = {}) => {
+  const { saveRules } = await import("./sheet/trend-research.js");
+  return saveRules(profileId, rules);
+});
+
+// Làm mới số liệu video đã lưu (view/sub/mức thường ngày) để có tốc độ tăng view và sửa số liệu thiếu
+ipcMain.handle("trend:refresh", async (event, { profileId, maxAgeDays } = {}) => {
+  const { refreshStoredVideos } = await import("./sheet/trend-research.js");
+  const days = Math.min(Math.max(parseInt(maxAgeDays, 10) || 30, 1), 365);
+  return await refreshStoredVideos(profileId, { maxAgeDays: days, log: (m) => console.log("[trend:refresh]", m) });
 });
 
 // Mở 1 video bằng đúng GPM profile của kênh trắng

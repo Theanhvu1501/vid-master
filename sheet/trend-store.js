@@ -7,6 +7,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { outlierRatio, computeVelocity } from "./trend-metrics.js";
+import { matchesRule, hasConditions, defaultRules } from "./trend-rules.js";
 
 // Lấy electron app nếu chạy trong main process.
 // Dùng dynamic import trong function để không throw khi chạy trong plain Node (tests).
@@ -116,6 +117,25 @@ export function deleteProfile(id) {
   if (fs.existsSync(videosFile)) fs.unlinkSync(videosFile);
 }
 
+/**
+ * Gắn bộ rule mặc định cho profile CHƯA TỪNG có trường rules (profile mới hoặc tạo từ trước khi có tính năng rule).
+ * Đã có trường rules (kể cả mảng rỗng do người dùng xóa hết) thì giữ nguyên: không tự thêm lại thứ người dùng đã xóa.
+ * Trả true nếu có gắn.
+ */
+export function ensureDefaultRules(profileId) {
+  const profiles = loadProfiles();
+  const idx = profiles.findIndex((p) => p.id === profileId);
+  if (idx < 0 || Array.isArray(profiles[idx].rules)) return false;
+  profiles[idx] = { ...profiles[idx], rules: defaultRules() };
+  saveProfiles(profiles);
+  return true;
+}
+
+/** Gắn rule mặc định cho mọi profile chưa có. Trả số profile được gắn. */
+export function ensureDefaultRulesForAll() {
+  return loadProfiles().filter((p) => ensureDefaultRules(p.id)).length;
+}
+
 export function getProfile(id) {
   return loadProfiles().find((p) => p.id === id);
 }
@@ -219,7 +239,8 @@ export function upsertVideos(profileId, newVideos) {
   const today = now.slice(0, 10);
   for (const v of newVideos) {
     const old = map.get(v.videoId);
-    const rec = RECOMMENDED_SOURCES.has(v.sourceType);
+    // countSeen:false = chỉ làm mới số liệu (không phải lần được đề xuất mới) nên không cộng seenCount
+    const rec = RECOMMENDED_SOURCES.has(v.sourceType) && v.countSeen !== false;
     const seenNow = rec ? Math.max(1, Math.floor(Number(v.seenCount)) || 1) : 0;
     const base = old ? { ...old, ...v, collectedAt: old.collectedAt, updatedAt: now } : { ...v, collectedAt: now, updatedAt: now };
 
@@ -235,6 +256,7 @@ export function upsertVideos(profileId, newVideos) {
     base.baselineN = v.baselineN ?? (old && old.baselineN) ?? null;
     base.outlierRatio = outlierRatio(base.viewCount, base.baselineViews);
     base.velocity = computeVelocity(base.viewHistory);
+    delete base.countSeen;
     map.set(v.videoId, base);
   }
 
@@ -302,6 +324,7 @@ export function queryVideos(profileId, filters = {}) {
     topic = null,          // Lọc theo chủ đề (tag/từ khóa)
     minOutlier = null,     // Chỉ video cao gấp >= X lần mức thường ngày của kênh
     minSeen = null,        // Chỉ video được đề xuất >= X lần
+    ruleId = null,         // Chỉ video khớp rule (đã lưu trong profile)
     sortBy = "potentialScore", // "potentialScore" | "viewSubRatio" | "viewsPerDay" | "viewCount"
     limit = 100,
   } = filters;
@@ -333,6 +356,12 @@ export function queryVideos(profileId, filters = {}) {
   // Filter by category
   if (categoryId) {
     videos = videos.filter((v) => v.categoryId === categoryId);
+  }
+
+  // Filter by rule (rule đã bị xóa thì bỏ qua bộ lọc này)
+  if (ruleId) {
+    const rule = ((getProfile(profileId) || {}).rules || []).find((r) => r.id === ruleId);
+    if (rule) videos = videos.filter((v) => matchesRule(v, rule));
   }
 
   // Filter by outlier / số lần đề xuất
@@ -474,7 +503,10 @@ export function markHotVideos(profileId, newVideos) {
   if (!newVideos || newVideos.length === 0) return 0;
 
   // Filter hot videos (potentialScore must be a number >= threshold)
+  // Profile có rule đang bật thì "hot" = khớp ít nhất một rule; chưa có rule thì dùng điểm tiềm năng như cũ
+  const activeRules = (profile.rules || []).filter((r) => r.enabled !== false && hasConditions(r));
   const hot = newVideos.filter((v) => {
+    if (activeRules.length) return activeRules.some((r) => matchesRule(v, r));
     const score = v.potentialScore;
     return typeof score === "number" && Number.isFinite(score) && score >= HOT_SCORE_THRESHOLD;
   });

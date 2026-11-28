@@ -4,6 +4,7 @@
 
 import * as store from "./trend-store.js";
 import * as api from "./trend-api.js";
+import { countMatches, missingPresets, sanitizeRules } from "./trend-rules.js";
 import { scrapeHomepage, scrapeTrending } from "./trend-scraper.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -170,31 +171,24 @@ export async function runScan(profileId, { gpmHost = "127.0.0.1:19995", log = co
       // Enrich với channel info
       try {
         const enriched = await api.enrichVideos(apiKey, allVideos);
+        const withBase = await attachBaselines(profileId, apiKey, enriched, log);
         allVideos.length = 0;
-        allVideos.push(...enriched);
+        allVideos.push(...withBase);
       } catch (err) {
         log(`⚠️ Lỗi enrich channel info: ${err.message}`);
       }
     }
 
     // 5. Lưu vào store
+    let hotFromSave = 0;
     if (allVideos.length > 0) {
-      store.upsertVideos(profileId, allVideos);
+      hotFromSave = saveAndMarkHot(profileId, allVideos, log);
       log(`✅ Đã lưu ${allVideos.length} video vào database`);
     }
 
-    // 5b. Mark hot videos (inside try/catch so badge failure never fails scan)
-    let hotNew = 0;
-    if (allVideos.length > 0) {
-      try {
-        hotNew = store.markHotVideos(profileId, allVideos);
-        if (hotNew > 0) {
-          log(`🔥 ${hotNew} video mới có điểm tiềm năng cao`);
-        }
-      } catch (err) {
-        log(`⚠️ Lỗi đánh dấu hot videos: ${err.message}`);
-      }
-    }
+    // 5b. Hot videos đã được đánh dấu cùng lúc lưu (saveAndMarkHot), để dùng đúng số đo trên bản ghi đã lưu
+    const hotNew = hotFromSave;
+    if (hotNew > 0) log(`🔥 ${hotNew} video mới khớp rule / điểm cao`);
 
     // Cập nhật thời gian quét
     store.updateLastScan(profileId);
@@ -267,6 +261,35 @@ export async function searchByKeyword(profileId, keyword, options = {}) {
 }
 
 /**
+ * Lưu video rồi đánh dấu hot. Phải đánh dấu trên bản ghi ĐÃ LƯU: độ đột biến, tốc độ tăng và số lần đề xuất chỉ có sau khi upsert tính xong,
+ * còn video vừa lấy từ API thì chưa có các số đó. Trả số video hot mới.
+ */
+function saveAndMarkHot(profileId, videos, log = () => {}) {
+  const all = store.upsertVideos(profileId, videos);
+  const ids = new Set(videos.map((v) => v.videoId));
+  try { return store.markHotVideos(profileId, all.filter((v) => ids.has(v.videoId))); }
+  catch (e) { log("Lỗi đánh dấu hot: " + e.message); return 0; }
+}
+
+/**
+ * Gắn "mức view thường ngày" của kênh (baselineViews/baselineN) vào video. Kênh đã biết trong kho thì dùng lại (đỡ quota),
+ * chỉ hỏi YouTube cho kênh chưa có. Lỗi mạng/hết quota thì bỏ qua phần đó, không làm hỏng lượt lưu.
+ */
+async function attachBaselines(profileId, apiKey, videos, log = () => {}) {
+  const known = new Map();
+  for (const v of store.loadVideos(profileId)) if (v.channelId && v.baselineViews != null) known.set(v.channelId, { median: v.baselineViews, n: v.baselineN });
+  const need = [...new Set(videos.map((v) => v.channelId).filter((c) => c && !known.has(c)))];
+  let fetched = {};
+  if (need.length) {
+    try { fetched = await api.getChannelBaselines(apiKey, need); } catch (e) { log("Không lấy được mức thường ngày của kênh: " + e.message); }
+  }
+  return videos.map((v) => {
+    const b = known.get(v.channelId) || fetched[v.channelId] || null;
+    return b ? { ...v, baselineViews: b.median, baselineN: b.n } : v;
+  });
+}
+
+/**
  * Lưu video mà YouTube ĐỀ XUẤT cho kênh trắng (trang chủ hoặc cột gợi ý bên phải): lấy view/tag/ngày đăng + số sub qua API,
  * gắn "mức view thường ngày" của kênh (để tính độ đột biến), cộng dồn số lần được đề xuất, rồi tính điểm và lưu.
  * rawVideos: [{ videoId, seenCount? }]. source: "homepage" | "suggested".
@@ -292,26 +315,50 @@ export async function saveRecommendedVideos(profileId, rawVideos, { source = "ho
 
   const enriched = await api.enrichVideos(profile.apiKey, details);
 
-  // Mức thường ngày của từng kênh: chỉ hỏi kênh chưa có sẵn trong kho (kênh đã biết thì dùng lại, đỡ tốn quota)
-  const known = new Map();
-  for (const v of store.loadVideos(profileId)) if (v.channelId && v.baselineViews != null) known.set(v.channelId, { median: v.baselineViews, n: v.baselineN });
-  const need = [...new Set(enriched.map((v) => v.channelId).filter((c) => c && !known.has(c)))];
-  let fetched = {};
-  if (need.length) {
-    try { fetched = await api.getChannelBaselines(profile.apiKey, need); } catch (e) { log("Không lấy được mức thường ngày của kênh: " + e.message); }
-  }
+  const withBase = await attachBaselines(profileId, profile.apiKey, enriched, log);
+  const out = withBase.map((v) => ({ ...v, sourceType: source, seenCount: seenBy.get(v.videoId) || 1, baselineViews: v.baselineViews ?? null, baselineN: v.baselineN ?? null }));
+  const hotNew = saveAndMarkHot(profileId, out, log);
+  return { saved: out.length, hotNew, total: ids.length, withBaseline: out.filter((v) => v.baselineViews != null).length };
+}
 
-  const out = enriched.map((v) => {
-    const b = known.get(v.channelId) || fetched[v.channelId] || null;
-    return { ...v, sourceType: source, seenCount: seenBy.get(v.videoId) || 1, baselineViews: b ? b.median : null, baselineN: b ? b.n : null };
-  });
-  store.upsertVideos(profileId, out);
-  try { store.markHotVideos(profileId, out); } catch { /* huy hiệu hot không được làm hỏng việc lưu */ }
-  return { saved: out.length, total: ids.length, withBaseline: out.filter((v) => v.baselineViews != null).length };
+/**
+ * Làm mới số liệu của video ĐÃ LƯU (view, sub, tag, mức thường ngày) và thêm một điểm đo vào lịch sử view -> có tốc độ tăng view.
+ * Không tính là "được đề xuất" thêm lần nào. Chỉ làm mới video đăng trong maxAgeDays ngày gần đây (video cũ không còn là trend).
+ * Quota: khoảng 1 đơn vị mỗi 50 video + 1 đơn vị mỗi 50 kênh (+ 2 đơn vị mỗi kênh mới chưa có mức thường ngày).
+ */
+export async function refreshStoredVideos(profileId, { maxAgeDays = 30, log = () => {} } = {}) {
+  const profile = store.getProfile(profileId);
+  if (!profile) throw new Error("Profile không tồn tại");
+  if (!profile.apiKey) throw new Error("Profile chưa có YouTube API Key");
+
+  const cutoff = Date.now() - maxAgeDays * 24 * 3600 * 1000;
+  const stored = store.loadVideos(profileId).filter((v) => v.videoId && new Date(v.publishedAt).getTime() >= cutoff);
+  const byId = new Map(stored.map((v) => [v.videoId, v]));
+  const ids = [...byId.keys()];
+  if (!ids.length) return { refreshed: 0, total: 0, withBaseline: 0 };
+
+  const details = [];
+  for (const part of api.chunk(ids, 50)) {
+    details.push(...(await api.getVideosDetails(profile.apiKey, part)));
+    await sleep(200);
+  }
+  const enriched = await api.enrichVideos(profile.apiKey, details);
+  const withBase = await attachBaselines(profileId, profile.apiKey, enriched, log);
+  const out = withBase.map((v) => ({ ...v, sourceType: byId.get(v.videoId).sourceType, countSeen: false }));
+  const hotNew = saveAndMarkHot(profileId, out, log);
+  return { refreshed: out.length, hotNew, total: ids.length, withBaseline: out.filter((v) => v.baselineViews != null).length };
 }
 
 // Tên cũ giữ lại để nơi gọi cũ không vỡ
 export const saveHomepageVideos = (profileId, rawVideos, opts) => saveRecommendedVideos(profileId, rawVideos, { source: "homepage", ...(opts || {}) });
+
+/** Lưu danh sách rule của profile (chuẩn hóa trước khi lưu). Trả danh sách đã lưu. */
+export function saveRules(profileId, rawRules) {
+  if (!store.getProfile(profileId)) throw new Error("Profile không tồn tại");
+  const rules = sanitizeRules(rawRules);
+  store.updateProfile(profileId, { rules });
+  return rules;
+}
 
 /**
  * Lấy dashboard data cho UI
@@ -321,6 +368,8 @@ export function getDashboardData(profileId, filters = {}) {
   const niches = store.analyzeNiches(profileId, filters);
   const topics = store.analyzeTopics(profileId, filters);
   const stats = store.getStats(profileId);
+  const rules = (store.getProfile(profileId) || {}).rules || [];
+  const ruleCounts = rules.length ? countMatches(store.loadVideos(profileId), rules) : {};
 
   return {
     videos,
@@ -328,6 +377,9 @@ export function getDashboardData(profileId, filters = {}) {
     topics,
     stats,
     filters,
+    rules,
+    ruleCounts,
+    presets: missingPresets(rules), // rule mẫu chưa có trong profile: cho thêm nhanh (nối vào danh sách)
   };
 }
 
@@ -427,6 +479,11 @@ export function sanitizeExportFilters(filters) {
   // categoryId: string or null
   if (typeof filters.categoryId === "string") {
     result.categoryId = filters.categoryId;
+  }
+
+  // ruleId: id rule đã lưu trong profile
+  if (typeof filters.ruleId === "string" && /^[\w-]{1,40}$/.test(filters.ruleId)) {
+    result.ruleId = filters.ruleId;
   }
 
   // topic: string (chủ đề theo tag/từ khóa)
