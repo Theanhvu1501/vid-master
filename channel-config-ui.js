@@ -454,7 +454,7 @@
     const msg = el("div", { class: "ccu-msg", role: "alert", "aria-live": "polite" });
     const save = el("button", { class: "btn btn-primary", type: "button", id: "ccu-save", text: creating ? "Tạo kênh" : "Lưu thay đổi", onclick: () => form.requestSubmit() });
     const delBtn = !creating && !st.offline ? el("button", { class: "btn btn-secondary", type: "button", id: "ccu-delete", text: "Xóa kênh", onclick: async () => { const r = await removeChannel(c); if (r && !r.ok && !r.canceled) { msg.className = "ccu-msg err"; msg.textContent = r.error || "Không xóa được"; } } }) : null;
-    const cloneBtn = !creating && !st.offline ? el("button", { class: "btn btn-secondary", type: "button", id: "ccu-clone", text: "Clone", title: "Tạo kênh mới với cấu hình giống kênh này", onclick: () => openClone(c) }) : null;
+    const cloneBtn = !creating && !st.offline ? el("button", { class: "btn btn-secondary", type: "button", id: "ccu-clone", text: "Clone", title: "Tạo ngay bản sao y hệt (tên <tên>_clone), rồi mở ra để sửa", onclick: () => openClone(c, cloneBtn, msg) }) : null;
     if (st.offline) { save.disabled = true; save.title = "Mất kết nối tới máy chủ"; }
     foot.append(msg, ...(delBtn ? [delBtn] : []), ...(cloneBtn ? [cloneBtn] : []), el("button", { class: "btn btn-secondary", type: "button", onclick: close, text: "Đóng" }), save);
     m.firstChild.append(foot);
@@ -543,29 +543,35 @@
   }
 
   // ---------------------------------------------------------------- clone kênh
-  function openClone(c) {
-    var cloneDefaults = {
-      enabled: c.enabled,
-      uploadEnabled: c.uploadEnabled,
-      videosPerDay: c.videosPerDay || 1,
-      renderMode: c.renderMode || "topTransparent",
-      videoSource: c.videoSource || "download",
-      sourceHandle: c.sourceHandle || "",
-      channelUrl: "",
-      postTimes: c.postTimes || "",
-      gpmProfileId: "",
-      proxy: "",
-      monetized: c.monetized || false,
-      presetName: c.presetName || "",
-      params: Object.assign({}, c.params || {}),
-      // Concat settings
-      concatCount: c.concatCount || 0,
-      concatUseThumbs: c.concatUseThumbs || false,
-      concatThumbDuration: c.concatThumbDuration || 3,
-    };
-    close();
-    setTimeout(function() { openCreate(cloneDefaults); }, 100);
-    if (window.appToast) window.appToast("Sao chep cau hinh. Dat ten va chon GPM Profile cho kenh moi.", { kind: "success" });
+  // Bấm Clone = tạo NGAY bản sao y hệt tên "<tên>_clone" (trùng thì _clone2, _clone3...), rồi mở bản sao để sửa.
+  // Bản sao KHÔNG mang GPM Profile, proxy, link kênh (là của riêng từng kênh): chọn lại khi sửa. Logic tạo tên/nội dung ở sheet/channel-clone.cjs.
+  async function openClone(c, btn, msg) {
+    const CC = window.ChannelClone;
+    const say = (text, kind) => { if (msg) { msg.className = "ccu-msg" + (kind ? " " + kind : ""); msg.textContent = text; } };
+    if (!CC) { say("Thiếu module clone, hãy khởi động lại app.", "err"); return; }
+    const label = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "Đang clone…"; }
+    say("");
+    try {
+      let r = null, name = "";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        name = CC.cloneName(c.name, Array.from(st.byName.keys()));
+        r = await api().channelsCreate(CC.buildCloneBody(c, name)).catch((e) => ({ ok: false, error: e.message }));
+        if (r && r.ok) break;
+        if (!(r && r.status === 409)) break;
+        await load(); // danh sách trong app đã cũ (tên vừa bị người khác dùng): nạp lại rồi thử tên kế tiếp
+      }
+      if (!r || !r.ok) {
+        say((r && r.offline) ? "Mất kết nối tới máy chủ, chưa clone được." : ((r && r.error) || "Không clone được"), "err");
+        return;
+      }
+      await load();
+      listeners.forEach((cb) => { try { cb(r.channel); } catch { /* ignore */ } });
+      if (window.appToast) window.appToast("Đã clone thành “" + name + "”. Hãy chọn GPM Profile rồi sửa các phần cần đổi.", { kind: "success" });
+      await open(name); // mở bản sao để sửa
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+    }
   }
 
   // ---------------------------------------------------------------- template mau
