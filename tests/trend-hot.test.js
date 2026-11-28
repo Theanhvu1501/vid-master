@@ -415,3 +415,58 @@ describe("trend-store ensureDefaultRules", () => {
     assert.equal(trendStore.ensureDefaultRules("khong-co"), false);
   });
 });
+
+describe("trend-store lịch sử phân tích AI", () => {
+  beforeEach(() => { if (fs.existsSync(testDir)) for (const f of fs.readdirSync(testDir)) fs.unlinkSync(path.join(testDir, f)); });
+  const mkA = (n) => ({ scopeLabel: "Rule: R" + n, basis: { pool: 10, winners: 3 }, insights: "Kết quả số " + n });
+
+  it("lưu rồi đọc lại; mới nhất đứng đầu", () => {
+    trendStore.addAnalysis("pa", mkA(1));
+    trendStore.addAnalysis("pa", mkA(2));
+    const list = trendStore.loadAnalyses("pa");
+    assert.equal(list.length, 2);
+    assert.equal(list[0].insights, "Kết quả số 2");
+    assert.ok(list[0].id && list[0].createdAt);
+    assert.deepEqual(list[0].basis, { pool: 10, winners: 3 });
+  });
+
+  it("chỉ giữ 30 lần gần nhất", () => {
+    for (let i = 1; i <= 35; i++) trendStore.addAnalysis("pb", mkA(i));
+    const list = trendStore.loadAnalyses("pb");
+    assert.equal(list.length, 30);
+    assert.equal(list[0].insights, "Kết quả số 35");
+    assert.equal(list[29].insights, "Kết quả số 6");
+  });
+
+  it("kết quả rỗng thì từ chối (không lưu bản ghi trống); chưa có gì thì trả mảng rỗng", () => {
+    assert.throws(() => trendStore.addAnalysis("pc", { insights: "   " }), /rỗng/);
+    assert.deepEqual(trendStore.loadAnalyses("pc"), []);
+  });
+
+  it("xóa một lần: đúng bản ghi, id lạ trả false", () => {
+    const a = trendStore.addAnalysis("pd", mkA(1)); trendStore.addAnalysis("pd", mkA(2));
+    assert.equal(trendStore.deleteAnalysis("pd", a.id), true);
+    assert.deepEqual(trendStore.loadAnalyses("pd").map((x) => x.insights), ["Kết quả số 2"]);
+    assert.equal(trendStore.deleteAnalysis("pd", "khong-co"), false);
+  });
+
+  it("file hỏng thì coi như chưa có lịch sử, không ném lỗi", () => {
+    fs.mkdirSync(testDir, { recursive: true });
+    fs.writeFileSync(path.join(testDir, "analyses-pe.json"), "{không phải json");
+    assert.deepEqual(trendStore.loadAnalyses("pe"), []);
+    assert.doesNotThrow(() => trendStore.addAnalysis("pe", mkA(1)));
+  });
+
+  it("id profile có ký tự đường dẫn bị từ chối (không ghi ra ngoài thư mục dữ liệu)", () => {
+    assert.throws(() => trendStore.addAnalysis("../../evil", mkA(1)), /không hợp lệ/);
+    assert.deepEqual(trendStore.loadAnalyses("../../evil"), []);
+  });
+
+  it("xóa profile thì xóa luôn lịch sử phân tích của nó", () => {
+    trendStore.addProfile({ id: "pf", name: "P", country: "US", apiKey: "k" });
+    trendStore.addAnalysis("pf", mkA(1));
+    trendStore.deleteProfile("pf");
+    assert.deepEqual(trendStore.loadAnalyses("pf"), []);
+    assert.equal(fs.existsSync(path.join(testDir, "analyses-pf.json")), false);
+  });
+});

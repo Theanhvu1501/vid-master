@@ -204,7 +204,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     aiKeyGet: () => ipcRenderer.invoke("trend:ai-key-get"),
     aiKeySet: (key) => ipcRenderer.invoke("trend:ai-key-set", { key }),
     aiKeyClear: () => ipcRenderer.invoke("trend:ai-key-clear"),
-    analyze: (profileId, videoIds) => ipcRenderer.invoke("trend:analyze", { profileId, videoIds }),
+    analyze: (profileId, videoIds, options) => ipcRenderer.invoke("trend:analyze", { profileId, videoIds, options }),
+    analysesList: (profileId) => ipcRenderer.invoke("trend:analyses-list", { profileId }),
+    analysesDelete: (profileId, id) => ipcRenderer.invoke("trend:analyses-delete", { profileId, id }),
     onProgress: (cb) => ipcRenderer.on("trend:progress", (event, data) => cb(data)),
     removeProgressListener: () => ipcRenderer.removeAllListeners("trend:progress"),
     // Background scan completion notification (from scheduler)

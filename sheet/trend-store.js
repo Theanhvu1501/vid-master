@@ -108,6 +108,44 @@ export function updateProfile(id, updates) {
   return null;
 }
 
+// ---- Lịch sử phân tích AI của từng profile (để xem lại sau) ----
+const MAX_ANALYSES = 30;
+const MAX_INSIGHTS_CHARS = 30000;
+const SAFE_ID = /^[\w-]{1,80}$/;
+function analysesFile(profileId) {
+  if (!SAFE_ID.test(String(profileId))) throw new Error("Profile ID không hợp lệ");
+  return path.join(getDataDir(), `analyses-${profileId}.json`);
+}
+
+/** Các lần phân tích đã lưu, mới nhất trước. File hỏng/không có thì trả mảng rỗng. */
+export function loadAnalyses(profileId) {
+  try {
+    const f = analysesFile(profileId);
+    if (!fs.existsSync(f)) return [];
+    const v = JSON.parse(fs.readFileSync(f, "utf8"));
+    return Array.isArray(v) ? v : [];
+  } catch { return []; }
+}
+
+/** Lưu một lần phân tích. Giữ tối đa 30 lần gần nhất. Trả bản ghi vừa lưu. */
+export function addAnalysis(profileId, { scopeLabel = "", basis = null, insights = "" } = {}) {
+  const text = String(insights || "").slice(0, MAX_INSIGHTS_CHARS);
+  if (!text.trim()) throw new Error("Kết quả phân tích rỗng");
+  const rec = { id: crypto.randomUUID(), createdAt: new Date().toISOString(), scopeLabel: String(scopeLabel || "").slice(0, 80), basis: basis && typeof basis === "object" ? basis : null, insights: text };
+  const list = [rec, ...loadAnalyses(profileId)].slice(0, MAX_ANALYSES);
+  fs.writeFileSync(analysesFile(profileId), JSON.stringify(list, null, 2));
+  return rec;
+}
+
+/** Xóa một lần phân tích. Trả true nếu có xóa. */
+export function deleteAnalysis(profileId, analysisId) {
+  const list = loadAnalyses(profileId);
+  const next = list.filter((a) => a.id !== analysisId);
+  if (next.length === list.length) return false;
+  fs.writeFileSync(analysesFile(profileId), JSON.stringify(next, null, 2));
+  return true;
+}
+
 export function deleteProfile(id) {
   const profiles = loadProfiles();
   const filtered = profiles.filter((p) => p.id !== id);
@@ -115,6 +153,7 @@ export function deleteProfile(id) {
   // Xóa luôn data videos của profile này
   const videosFile = path.join(getDataDir(), `videos-${id}.json`);
   if (fs.existsSync(videosFile)) fs.unlinkSync(videosFile);
+  try { const af = analysesFile(id); if (fs.existsSync(af)) fs.unlinkSync(af); } catch { /* id lạ thì không có file phân tích */ }
 }
 
 /**

@@ -95,7 +95,7 @@
     related: { url: "", seed: null, results: null, error: null, busy: false }, // tìm video liên quan từ link đối thủ
     train: { keywords: "", rounds: 4, busy: false, progress: null, error: null, result: null }, // train kênh trắng
     scanning: new Set(),
-    ai: { busy: false, keyStatus: null },
+    ai: { busyId: null, keyStatus: null, scope: "all", thumbs: true, list: [], viewId: null, error: null },
     gpm: { profiles: [], groups: [], ok: null, loading: false },
     cfgDraft: null,     // bản nháp form cấu hình (giữ khi vẽ lại)
   };
@@ -213,7 +213,7 @@
       el("p", { text: "Bấm vào một profile ở bên trái để xem dashboard hoặc sửa cấu hình." }));
     const ci = countryInfo(p.country);
     const sub = ci.flag + " " + ci.name + " · " + (p.scansPerDay || 1) + " lần/ngày · Quét lần cuối: " + H.formatAgo(p.lastScanAt);
-    return sideShell(p.name, sub, p, st.tab === "cfg" ? cfgForm(p) : dashPanel());
+    return sideShell(p.name, sub, p, st.tab === "cfg" ? cfgForm(p) : st.tab === "ai" ? aiPanel() : dashPanel());
   }
 
   function sideShell(title, sub, p, body) {
@@ -224,11 +224,11 @@
         btn("", "x", { class: "btn-icon", title: "Đóng", onclick: closeSide })),
     );
     const tabs = p ? el("div", { class: "cv-ptabs seg", role: "tablist" },
-      tabBtn("dash", "chart", "Dashboard"), tabBtn("cfg", "settings", "Cấu hình")) : null;
+      tabBtn("dash", "chart", "Dashboard"), tabBtn("ai", "sparkles", "Phân tích AI"), tabBtn("cfg", "settings", "Cấu hình")) : null;
     return el("div", { class: "tr-side-in" }, head, tabs, el("div", { class: "cv-pbody", id: "tr-body" }, body));
   }
   function tabBtn(id, ic, label) {
-    return el("button", { type: "button", role: "tab", class: st.tab === id ? "active" : "", "aria-selected": String(st.tab === id), onclick: () => { st.tab = id; st.cfgDraft = null; render(); if (id === "cfg") loadGpm().then(() => { if (st.tab === "cfg") refreshGpmList(); }); } }, icon(ic), el("span", { text: label }));
+    return el("button", { type: "button", role: "tab", class: st.tab === id ? "active" : "", "aria-selected": String(st.tab === id), onclick: () => { st.tab = id; st.cfgDraft = null; render(); if (id === "ai") loadAiTab(); if (id === "cfg") loadGpm().then(() => { if (st.tab === "cfg") refreshGpmList(); }); } }, icon(ic), el("span", { text: label }));
   }
 
   // ------------------------------------------------------------------ DASHBOARD
@@ -260,7 +260,7 @@
       sel("Thể loại", "tr-f-cat", [["", "Tất cả"], ...Object.entries(CATEGORIES)], st.filters.categoryId || "", (v) => setFilter("categoryId", v || null)),
       sel("Sắp xếp", "tr-f-sort", [["potentialScore", "Điểm tiềm năng"], ["outlierRatio", "Đột biến (so với kênh)"], ["velocity", "Tốc độ tăng view"], ["seenCount", "Số lần được đề xuất"], ["viewSubRatio", "View/Sub"], ["viewsPerDay", "View/ngày"], ["viewCount", "Tổng view"]], st.filters.sortBy, (v) => setFilter("sortBy", v)),
       el("div", { class: "tr-filter-btns" },
-        btn(st.ai.busy ? "Đang phân tích…" : "AI", "sparkles", { class: "btn btn-secondary", id: "tr-ai", title: "AI phân tích tiêu đề các video trending", disabled: st.ai.busy, onclick: analyzeAI }),
+        btn(st.ai.busyId === st.curId ? "Đang phân tích…" : "AI", "sparkles", { class: "btn btn-secondary", id: "tr-ai", title: "Mở tab Phân tích AI: từ khóa tiêu đề đang trend, thumbnail, giờ đăng", onclick: () => { st.tab = "ai"; render(); loadAiTab(); } }),
         btn(st.refreshing ? "Đang làm mới…" : "Làm mới", "refresh", { class: "btn btn-secondary", title: "Cập nhật lại view/sub của các video đã lưu để có tốc độ tăng view (không tính là được đề xuất thêm)", disabled: st.refreshing || !(p && p.hasApiKey), onclick: refreshStored }),
         btn("Excel", "download", { class: "btn btn-secondary", title: "Xuất danh sách video ra Excel", onclick: exportExcel })),
     ));
@@ -680,6 +680,7 @@
         el("span", {}, "Lấy miễn phí ở ", el("a", { href: "https://console.cloud.google.com/apis/library/youtube.googleapis.com", target: "_blank", rel: "noopener" }, "Google Cloud Console"), ". Key lưu mã hóa trên máy.")),
       field("Chủ đề quan tâm", catBox, "Chọn các chủ đề để lọc video. Bỏ trống = tất cả chủ đề."),
       field("GPM Profile (tùy chọn)", gpmCombo(d), "Chọn profile GPM đã đăng nhập YouTube để quét thêm trang chủ (video YouTube đề xuất)."),
+      aiKeySection(),
       foot);
   }
 
@@ -762,7 +763,7 @@
   // ------------------------------------------------------------------ hành động
   async function select(id) {
     if (st.curId === id) return;
-    st.curId = id; st.tab = "dash"; st.cfgDraft = null; st.dash = null; st.search.results = null; st.search.error = null;
+    st.curId = id; st.tab = "dash"; st.cfgDraft = null; st.dash = null; st.search.results = null; st.search.error = null; st.ai.list = []; st.ai.viewId = null; st.ai.error = null;
     render();
     await loadDash(); render();
     // Xem dashboard thì xóa số "mới" của profile này (chỉ khi tab Trend đang mở thật sự)
@@ -846,72 +847,129 @@
     } catch (e) { toast(H.cleanIpcError(e), "error"); }
   }
 
-  // ------------------------------------------------------------------ PHÂN TÍCH AI (hộp thoại chung của app)
-  function openDialog(title, bodyEl, actions) {
-    return new Promise((resolve) => {
-      const dlg = el("div", { class: "modal ccu-host active tr-dialog", role: "dialog", "aria-modal": "true", "aria-label": title });
-      const done = (v) => { document.removeEventListener("keydown", onKey, true); dlg.remove(); resolve(v); };
-      const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(null); } };
-      const foot = el("div", { class: "ccu-foot" }, ...actions.map((a) => el("button", { type: "button", class: "btn " + (a.primary ? "btn-primary" : "btn-secondary"), onclick: () => done(a.value), text: a.label })));
-      dlg.append(el("div", { class: "ccu-card tr-card" },
-        el("div", { class: "ccu-head" }, el("div", {}, el("h3", { text: title })), el("button", { class: "modal-close", type: "button", "aria-label": "Đóng", onclick: () => done(null) }, icon("x"))),
-        el("div", { class: "ccu-body" }, bodyEl), actions.length ? foot : null));
-      dlg.addEventListener("mousedown", (e) => { if (e.target === dlg) done(null); });
-      document.addEventListener("keydown", onKey, true);
-      document.body.append(dlg);
-      dlg._done = done; dlg._setBody = (n) => { const b = dlg.querySelector(".ccu-body"); b.replaceChildren(n); };
-      openDialog.last = dlg;
-    });
+  // ------------------------------------------------------------------ PHÂN TÍCH AI (tab riêng, kết quả được lưu lại)
+  const fmtWhen = (iso) => { try { return new Date(iso).toLocaleString("vi-VN", { hour12: false }); } catch { return String(iso || ""); } };
+  const basisText = (b) => !b ? "" : "Dựa trên " + b.winners + " video nổi bật trong " + b.pool + " video YouTube đề xuất. Nhóm nổi bật = " + b.definition
+    + (b.usedFallback ? " (dữ liệu còn ít, kết luận cần thận trọng)." : ".") + " " + (b.images ? "Đã gửi " + b.images + " thumbnail." : "Không gửi thumbnail.")
+    + (b.timezone ? " Giờ đăng tính theo múi giờ " + b.timezone + "." : "");
+
+  async function loadAiTab() {
+    const pid = st.curId; if (!pid || pid === "new") return;
+    try { const r = await api().aiKeyGet(); st.ai.keyStatus = r && r.ok ? { hasKey: !!r.hasKey, keyHint: r.keyHint } : null; } catch { st.ai.keyStatus = null; }
+    try { const list = await api().analysesList(pid); if (st.curId === pid) st.ai.list = Array.isArray(list) ? list : []; } catch { /* không có lịch sử thì thôi */ }
+    if (st.tab === "ai" && st.curId === pid) render();
   }
 
-  async function analyzeAI() {
-    if (st.ai.busy) return;
-    if (!st.curId || !st.dash || !(st.dash.videos || []).length) return toast("Không có video để phân tích. Hãy quét dữ liệu trước.", "warning");
-    try { const r = await api().aiKeyGet(); st.ai.keyStatus = r && r.ok ? { hasKey: r.hasKey, keyHint: r.keyHint } : null; } catch { st.ai.keyStatus = null; }
-    if (!st.ai.keyStatus || !st.ai.keyStatus.hasKey) return aiKeySetup();
-    return runAnalysis();
-  }
-  async function aiKeySetup() {
-    const input = el("input", { type: "password", id: "tr-ai-key", placeholder: "AIza…", autocomplete: "off", spellcheck: "false" });
-    const err = el("div", { class: "ccu-msg err", role: "alert" });
-    const body = el("div", {}, el("p", { class: "ccu-help", text: "Phân tích AI dùng Gemini. Lấy key miễn phí ở Google AI Studio. Key lưu mã hóa trên máy này, không lên web." }),
-      el("div", { class: "ccu-group" }, el("label", { text: "Gemini API key" }), input), err);
-    const p = openDialog("Cấu hình AI", body, [{ label: "Hủy", value: null }, { label: "Lưu và phân tích", value: "save", primary: true }]);
-    setTimeout(() => input.focus(), 30);
-    const v = await p;
-    if (v !== "save") return;
-    const key = input.value.trim();
-    if (key.length < 8) return toast("API key không hợp lệ (quá ngắn).", "error");
-    try { const r = await api().aiKeySet(key); if (!r || !r.ok) return toast((r && r.error) || "Không lưu được key", "error"); } catch (e) { return toast(H.cleanIpcError(e), "error"); }
-    await runAnalysis();
-  }
-  async function runAnalysis() {
-    st.ai.busy = true; render();
-    const loading = el("div", { class: "tr-ai-loading" }, el("span", { class: "spinner large" }), el("p", { text: "Đang phân tích video trending…" }), el("p", { class: "ccu-help", text: "Có thể mất 10 đến 30 giây." }));
-    openDialog("Phân tích AI", loading, []);
-    const dlg = openDialog.last;
-    try {
-      const r = await api().analyze(st.curId);
-      if (r && r.ok) {
-        const out = el("div", { class: "tr-ai-out" });
-        String(r.insights || "").split("\n").forEach((line, i, a) => { out.append(document.createTextNode(line)); if (i < a.length - 1) out.append(document.createElement("br")); });
-        dlg._setBody(out);
-        const foot = dlg.querySelector(".ccu-card"); const f = el("div", { class: "ccu-foot" },
-          el("button", { type: "button", class: "btn btn-secondary", onclick: async () => { dlg._done(null); try { await api().aiKeyClear(); } catch {} aiKeySetup(); }, text: "Đổi key" }),
-          el("button", { type: "button", class: "btn btn-secondary", onclick: () => { dlg._done(null); runAnalysis(); }, text: "Phân tích lại" }),
-          el("button", { type: "button", class: "btn btn-primary", onclick: () => dlg._done(null), text: "Đóng" }));
-        foot.append(f);
-      } else {
-        const bad = r && (r.code === "bad-key" || r.code === "no-key");
-        dlg._setBody(el("div", {}, el("div", { class: "tr-alert warn", role: "alert" }, icon("info"), el("span", { text: (r && r.error) || "Không phân tích được" }))));
-        const f = el("div", { class: "ccu-foot" }, el("button", { type: "button", class: "btn btn-secondary", onclick: () => dlg._done(null), text: "Đóng" }),
-          el("button", { type: "button", class: "btn btn-primary", onclick: async () => { dlg._done(null); if (bad) { try { await api().aiKeyClear(); } catch {} aiKeySetup(); } else runAnalysis(); }, text: bad ? "Nhập lại key" : "Thử lại" }));
-        dlg.querySelector(".ccu-card").append(f);
+  function aiPanel() {
+    const p = cur();
+    const busy = st.ai.busyId === (p && p.id);
+    const kids = [];
+    const hasKey = !!(st.ai.keyStatus && st.ai.keyStatus.hasKey);
+    if (st.ai.keyStatus && !hasKey) {
+      kids.push(el("div", { class: "tr-alert warn" }, icon("key"),
+        el("div", {}, el("strong", { text: "Chưa có Gemini API key" }), el("p", { text: "Nhập key ở tab Cấu hình để chạy phân tích." }),
+          btn("Mở Cấu hình", "settings", { class: "btn btn-secondary tr-mini", onclick: () => { st.tab = "cfg"; st.cfgDraft = null; render(); loadGpm().then(() => { if (st.tab === "cfg") refreshGpmList(); }); } }))));
+    }
+
+    const rules = ((st.dash && st.dash.rules) || []).filter((r) => r.enabled !== false);
+    const counts = (st.dash && st.dash.ruleCounts) || {};
+    const scope = el("select", { id: "tr-ai-scope", disabled: busy });
+    scope.append(el("option", { value: "all", text: rules.length ? "Gộp tất cả rule đang bật (" + rules.length + ")" : "Mức mặc định (chưa có rule nào)" }));
+    for (const r of rules) scope.append(el("option", { value: r.id, text: r.name + " (" + (counts[r.id] || 0) + " video)" }));
+    scope.value = rules.some((r) => r.id === st.ai.scope) ? st.ai.scope : "all";
+    scope.addEventListener("change", () => { st.ai.scope = scope.value; });
+    const thumbs = el("input", { type: "checkbox", id: "tr-ai-thumbs", disabled: busy }); thumbs.checked = st.ai.thumbs !== false;
+    thumbs.addEventListener("change", () => { st.ai.thumbs = thumbs.checked; });
+
+    kids.push(el("div", { class: "tr-sec tr-ai-run" },
+      el("h4", {}, icon("sparkles"), "Chạy phân tích"),
+      el("p", { class: "tr-help", text: "AI so sánh nhóm video NỔI BẬT (khớp rule: kênh nhỏ mà view cao) với phần còn lại do YouTube đề xuất, rồi rút ra: từ khóa tiêu đề đang trend, thumbnail, giờ đăng." }),
+      el("label", { class: "tr-field" }, el("span", { text: "Nhóm nổi bật lấy theo" }), scope),
+      el("label", { class: "tr-check" }, thumbs, el("span", { text: "Gửi thumbnail cho AI nhìn (khoảng 16 ảnh, chậm hơn và tốn thêm hạn mức Gemini)" })),
+      el("p", { class: "tr-help", text: "Lưu ý: app không có số CTR thật (chỉ chủ kênh mới xem được). Kết luận về thumbnail dựa trên độ đột biến của video, là thước đo gián tiếp." }),
+      el("div", { class: "tr-train-actions" },
+        btn(busy ? "Đang phân tích…" : "Phân tích", busy ? null : "sparkles", { class: "btn btn-primary", id: "tr-ai-run", disabled: busy || !hasKey || !(st.dash && (st.dash.videos || []).length), onclick: runAnalysis }, busy ? el("span", { class: "spinner" }) : null)),
+      busy ? el("div", { class: "tr-train-progress" }, el("span", { class: "spinner" }), el("span", { text: "Đang tải thumbnail và gửi cho AI, mất khoảng 20 đến 60 giây. Có thể chuyển tab hoặc profile khác, kết quả vẫn được lưu lại." })) : null,
+      st.ai.error ? el("div", { class: "tr-alert warn", role: "alert" }, icon("info"), el("span", { text: st.ai.error })) : null));
+
+    const list = st.ai.list || [];
+    if (!list.length) {
+      kids.push(el("div", { class: "tr-empty-data" }, icon("sparkles"), el("strong", { text: "Chưa có phân tích nào" }), el("p", { text: "Kết quả mỗi lần phân tích được lưu ở đây để xem lại." })));
+    } else {
+      const shown = list.find((a) => a.id === st.ai.viewId) || list[0];
+      const out = el("div", { class: "tr-ai-out", id: "tr-ai-result" }); out.textContent = shown.insights;
+      kids.push(el("div", { class: "tr-sec tr-ai-result" },
+        el("h4", {}, icon("chart"), "Kết quả · " + fmtWhen(shown.createdAt) + (shown.scopeLabel ? " · " + shown.scopeLabel : "")),
+        shown.basis ? el("div", { class: "tr-ai-basis", text: basisText(shown.basis) }) : null,
+        out,
+        el("div", { class: "tr-train-actions" },
+          btn("Copy", "copy", { class: "btn btn-secondary tr-mini", onclick: () => { try { navigator.clipboard.writeText(shown.insights); toast("Đã copy kết quả"); } catch { toast("Không copy được", "error"); } } }),
+          btn("Xóa kết quả này", "trash", { class: "btn btn-secondary tr-mini danger", onclick: () => deleteAnalysis(shown) }))));
+      if (list.length > 1) {
+        kids.push(el("div", { class: "tr-sec" }, el("h4", {}, icon("clock"), "Lịch sử (" + list.length + ")"),
+          el("div", { class: "tr-niches" }, list.map((a) => el("button", { type: "button", class: "tr-niche" + (a.id === shown.id ? " on" : ""), title: a.scopeLabel || "", onclick: () => { st.ai.viewId = a.id; render(); } },
+            el("span", { text: fmtWhen(a.createdAt) }))))));
       }
-    } catch (e) {
-      dlg._setBody(el("div", { class: "tr-alert warn", role: "alert" }, icon("info"), el("span", { text: H.cleanIpcError(e) })));
-      dlg.querySelector(".ccu-card").append(el("div", { class: "ccu-foot" }, el("button", { type: "button", class: "btn btn-primary", onclick: () => dlg._done(null), text: "Đóng" })));
-    } finally { st.ai.busy = false; render(); }
+    }
+    return el("div", { class: "tr-dash" }, kids);
+  }
+
+  async function runAnalysis() {
+    const pid = st.curId; if (!pid || pid === "new" || st.ai.busyId) return;
+    st.ai.busyId = pid; st.ai.error = null; render();
+    try {
+      const r = await api().analyze(pid, undefined, { ruleId: st.ai.scope && st.ai.scope !== "all" ? st.ai.scope : undefined, thumbnails: st.ai.thumbs !== false });
+      if (r && r.ok) {
+        toast("Phân tích AI xong. Kết quả đã được lưu.");
+        if (st.curId === pid) { try { st.ai.list = await api().analysesList(pid); } catch { /* giữ danh sách cũ */ } st.ai.viewId = r.saved ? r.saved.id : null; }
+      } else if (st.curId === pid) {
+        const bad = r && (r.code === "bad-key" || r.code === "no-key");
+        st.ai.error = ((r && r.error) || "Không phân tích được") + (bad ? " Vào tab Cấu hình để nhập lại key." : "");
+      }
+    } catch (e) { if (st.curId === pid) st.ai.error = H.cleanIpcError(e); }
+    finally { st.ai.busyId = null; render(); }
+  }
+
+  async function deleteAnalysis(a) {
+    const ok = await window.appConfirm({ title: "Xóa kết quả phân tích?", message: "Xóa kết quả phân tích lúc " + fmtWhen(a.createdAt) + "?", detail: "Không hoàn tác được.", confirmText: "Xóa" });
+    if (!ok) return;
+    try { await api().analysesDelete(st.curId, a.id); st.ai.list = (st.ai.list || []).filter((x) => x.id !== a.id); st.ai.viewId = null; render(); }
+    catch (e) { toast(H.cleanIpcError(e), "error"); }
+  }
+
+  // Khối key Gemini trong tab Cấu hình. Key dùng chung cho mọi profile (lưu mã hóa tại máy), nên lưu/xóa độc lập với nút Lưu của profile.
+  function aiKeySection() {
+    const status = el("div", { class: "ccu-help", text: "Đang kiểm tra key…" });
+    const input = el("input", { type: "password", id: "tr-ai-key", placeholder: "AIza…", autocomplete: "off", spellcheck: "false" });
+    const msg = el("div", { class: "ccu-msg", role: "alert" });
+    const say = (t, kind) => { msg.className = "ccu-msg" + (kind ? " " + kind : ""); msg.textContent = t; };
+    const clearBtn = btn("Xóa key", "trash", { class: "btn btn-secondary tr-mini danger", disabled: true });
+    const refresh = async () => {
+      try { const r = await api().aiKeyGet(); st.ai.keyStatus = r && r.ok ? { hasKey: !!r.hasKey, keyHint: r.keyHint } : null; } catch { st.ai.keyStatus = null; }
+      const k = st.ai.keyStatus;
+      status.textContent = !k ? "Không đọc được trạng thái key." : k.hasKey ? "Đã có key" + (k.keyHint ? " (" + k.keyHint + ")" : "") + ". Nhập key mới để thay." : "Chưa có key.";
+      clearBtn.disabled = !(k && k.hasKey);
+    };
+    const save = async () => {
+      const key = input.value.trim();
+      if (key.length < 8) return say("API key không hợp lệ (quá ngắn).", "err");
+      try { const r = await api().aiKeySet(key); if (!r || !r.ok) return say((r && r.error) || "Không lưu được key", "err"); input.value = ""; say("Đã lưu key.", "ok"); await refresh(); }
+      catch (e) { say(H.cleanIpcError(e), "err"); }
+    };
+    const saveBtn = btn("Lưu key", null, { class: "btn btn-secondary tr-mini", onclick: save });
+    clearBtn.addEventListener("click", async () => {
+      const ok = await window.appConfirm({ title: "Xóa key Gemini?", message: "Xóa key Gemini đang lưu trên máy này?", detail: "Phân tích AI sẽ không chạy được cho tới khi nhập key mới.", confirmText: "Xóa key" });
+      if (!ok) return;
+      try { await api().aiKeyClear(); say("Đã xóa key.", "ok"); await refresh(); } catch (e) { say(H.cleanIpcError(e), "err"); }
+    });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+    refresh();
+    return el("div", { class: "tr-ai-key" },
+      el("h4", {}, icon("sparkles"), "Gemini AI (dùng cho tab Phân tích AI)"),
+      el("p", { class: "tr-help", text: "Lấy key miễn phí ở Google AI Studio. Key dùng chung cho mọi profile, lưu mã hóa trên máy này, không lên web." }),
+      status,
+      el("div", { class: "tr-search-row" }, input, saveBtn, clearBtn),
+      msg);
   }
 
   // ------------------------------------------------------------------ gắn vào app

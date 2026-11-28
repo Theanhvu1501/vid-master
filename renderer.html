@@ -2755,10 +2755,16 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 .tr-gpm-help.err { color: var(--accent-danger); }
 .tr-gpm-warn { font-size: 11px; color: var(--accent-warning); margin-left: auto; }
 /* Dialog phân tích AI */
-.tr-dialog .ccu-card { width: 90%; max-width: 560px; }
-.tr-ai-loading { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 30px; text-align: center; }
-.tr-ai-loading .spinner.large { width: 32px; height: 32px; border-width: 3px; }
-.tr-ai-out { white-space: pre-wrap; font-size: 14px; line-height: 1.6; max-height: 400px; overflow: auto; }
+.tr-ai-basis { white-space: normal; margin: 0 0 12px; padding: 8px 10px; background: var(--bg-tertiary); border-radius: var(--radius-sm); font-size: 12px; color: var(--text-muted); line-height: 1.4; }
+.tr-ai-out { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; padding: 12px 14px; background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
+.tr-ai-run { background: linear-gradient(135deg, rgba(99,102,241,.08) 0%, rgba(99,102,241,.02) 100%); border: 1px solid rgba(99,102,241,.22); border-radius: var(--radius-md); padding: 14px; }
+.tr-ai-run h4 { color: var(--accent-primary); }
+.tr-ai-run select { width: 100%; padding: 6px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-primary); color: var(--text-primary); font-size: 13px; }
+.tr-ai-result .tr-ai-basis { margin: 0; }
+.tr-ai-key { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border-default); }
+.tr-ai-key h4 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.tr-ai-key input[type="password"] { flex: 1; min-width: 180px; padding: 6px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-primary); color: var(--text-primary); font-size: 13px; }
+.tr-mini.danger { color: var(--accent-danger); }
 /* Icons (lucide style, chung cho tab này) */
 .ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 .spinner { width: 14px; height: 14px; border: 2px solid transparent; border-top-color: currentColor; border-radius: 50%; animation: spin .6s linear infinite; display: inline-block; }

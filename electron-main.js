@@ -3265,7 +3265,7 @@ ipcMain.handle("trend:ai-key-clear", () => {
   return channelKeys.clear(TREND_AI_KEY_NAME);
 });
 
-ipcMain.handle("trend:analyze", async (event, { profileId, videoIds } = {}) => {
+async function runTrendAnalysis({ profileId, videoIds, options } = {}) {
   // Validate profileId
   if (typeof profileId !== "string" || !profileId) {
     return { ok: false, error: "Profile ID không hợp lệ" };
@@ -3281,6 +3281,39 @@ ipcMain.handle("trend:analyze", async (event, { profileId, videoIds } = {}) => {
   const apiKey = channelKeys.get(TREND_AI_KEY_NAME);
   if (!apiKey) {
     return { ok: false, error: "Chưa cấu hình Gemini API key cho phân tích AI" };
+  }
+
+  // Có video do YouTube đề xuất: phân tích từ BẢN TỔNG HỢP (so sánh nhóm nổi bật với phần còn lại), không phải 10 tiêu đề thô
+  try {
+    const { buildDigest } = await import("./sheet/trend-digest.js");
+    const { buildDigestPrompt } = await import("./sheet/trend-ai-analysis.js");
+    const { countryTimezone } = await import("./sheet/trend-digest.js");
+    const { fetchThumbImages } = await import("./sheet/trend-ai-analysis.js");
+    const wantImages = !options || options.thumbnails !== false;
+    const onlyRule = (options && typeof options.ruleId === "string") ? (profile.rules || []).filter((r) => r.id === options.ruleId) : (profile.rules || []);
+    const digest = buildDigest(trendStore.loadVideos(profileId), { rules: onlyRule, tz: countryTimezone(profile.country) });
+    if (digest && digest.tooFew) {
+      return { ok: false, error: "Chưa đủ dữ liệu để phân tích: mới có " + digest.poolSize + " video được YouTube đề xuất, chưa chọn nổi 3 video nổi bật. Hãy quét thêm (Quét sâu trang chủ) rồi thử lại." };
+    }
+    // Thumbnail: tải mẫu (nổi bật + đối chứng) để AI nhìn. Lỗi tải ảnh thì phân tích tiếp không có ảnh, không dừng cả lượt.
+    let images = [], imageMeta = [];
+    if (digest && !digest.tooFew && wantImages && digest.thumbSamples) {
+      const items = [
+        ...digest.thumbSamples.winners.map((v, i) => ({ label: "W" + (i + 1), group: "nổi bật", ...v })),
+        ...digest.thumbSamples.rest.map((v, i) => ({ label: "R" + (i + 1), group: "đối chứng", ...v })),
+      ];
+      const got = await fetchThumbImages(items.map((it) => ({ label: it.label, url: it.thumbnail })));
+      const ok = new Set(got.map((g) => g.label));
+      images = got;
+      imageMeta = items.filter((it) => ok.has(it.label));
+    }
+    const prompt = digest ? buildDigestPrompt(digest, { images: imageMeta }) : "";
+    if (prompt) {
+      const result = await analyzeVideos([], { apiKey, prompt, images });
+      return result.ok ? { ...result, basis: { pool: digest.poolSize, winners: digest.winnersCount, definition: digest.definition, usedFallback: digest.usedFallback, images: images.length, timezone: digest.posting ? digest.posting.tz : null } } : result;
+    }
+  } catch (err) {
+    console.error("[trend:analyze] tổng hợp lỗi, dùng cách cũ:", err?.message);
   }
 
   // Load videos from store (NOT from renderer to prevent prompt injection)
@@ -3307,7 +3340,31 @@ ipcMain.handle("trend:analyze", async (event, { profileId, videoIds } = {}) => {
     // Should not happen since analyzeVideos never throws, but just in case
     return { ok: false, error: err?.message || "Lỗi không xác định khi phân tích" };
   }
+}
+
+// Mỗi profile chỉ chạy một lần phân tích tại một thời điểm (tránh bấm 2 lần tốn hạn mức Gemini)
+const analyzingProfiles = new Set();
+
+ipcMain.handle("trend:analyze", async (event, args = {}) => {
+  const profileId = args && args.profileId;
+  if (typeof profileId !== "string" || !profileId) return { ok: false, error: "Profile ID không hợp lệ" };
+  if (analyzingProfiles.has(profileId)) return { ok: false, error: "Profile này đang được phân tích, đợi xong rồi thử lại." };
+  analyzingProfiles.add(profileId);
+  try {
+    const result = await runTrendAnalysis(args);
+    if (result && result.ok && result.insights) {
+      const profile = trendStore.getProfile(profileId);
+      const rid = args.options && args.options.ruleId;
+      const rule = rid && profile ? (profile.rules || []).find((r) => r.id === rid) : null;
+      try { return { ...result, saved: trendStore.addAnalysis(profileId, { scopeLabel: rule ? "Rule: " + rule.name : "Tất cả rule đang bật", basis: result.basis || null, insights: result.insights }) }; }
+      catch (e) { console.error("[trend:analyze] không lưu được kết quả:", e?.message); }
+    }
+    return result;
+  } finally { analyzingProfiles.delete(profileId); }
 });
+
+ipcMain.handle("trend:analyses-list", (event, { profileId } = {}) => trendStore.loadAnalyses(profileId));
+ipcMain.handle("trend:analyses-delete", (event, { profileId, id } = {}) => trendStore.deleteAnalysis(profileId, id));
 
 // IPC Handlers
 ipcMain.handle("select-folder", async () => {
