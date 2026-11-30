@@ -329,3 +329,42 @@ describe("trend-store upsertVideos: countSeen=false không cộng số lần đ�
     assert.equal("countSeen" in all[0], false);
   });
 });
+
+describe("trend-store: giờ quét cố định", () => {
+  beforeEach(() => { if (fs.existsSync(testDir)) for (const f of fs.readdirSync(testDir)) fs.unlinkSync(path.join(testDir, f)); });
+
+  it("addProfile/updateProfile chuẩn hóa scanHours và scanTz (rác bị loại, trùng gộp, tăng dần)", () => {
+    trendStore.addProfile({ id: "sh1", name: "P", country: "VN", apiKey: "k", scanHours: [20, 8, 8, 99, "x"], scanTz: "bậy" });
+    let p = trendStore.getProfile("sh1");
+    assert.deepEqual(p.scanHours, [8, 20]);
+    assert.equal(p.scanTz, "local");
+    trendStore.updateProfile("sh1", { scanHours: ["14", 14, -1], scanTz: "market" });
+    p = trendStore.getProfile("sh1");
+    assert.deepEqual(p.scanHours, [14]);
+    assert.equal(p.scanTz, "market");
+  });
+
+  it("updateProfile không đụng scanHours nếu cập nhật không nhắc tới", () => {
+    trendStore.addProfile({ id: "sh2", name: "P", country: "VN", apiKey: "k", scanHours: [8] });
+    trendStore.updateProfile("sh2", { name: "Q" });
+    assert.deepEqual(trendStore.getProfile("sh2").scanHours, [8]);
+  });
+
+  it("bỏ chọn hết giờ (mảng rỗng) thì quay về quét cách đều: getNextScanTime theo scansPerDay", () => {
+    trendStore.addProfile({ id: "sh3", name: "P", country: "VN", apiKey: "k", scansPerDay: 4, scanHours: [8] });
+    trendStore.updateProfile("sh3", { scanHours: [] });
+    const lastRun = new Date(Date.now() - 2 * 3600e3).toISOString();
+    trendStore.saveSchedule({ lastRun: { sh3: lastRun }, nextRun: {} });
+    const next = trendStore.getNextScanTime("sh3");
+    assert.equal(Math.round((next.getTime() - Date.parse(lastRun)) / 3600e3), 6, "cách nhau 24/4 = 6 giờ");
+  });
+
+  it("có giờ cố định: getNextScanTime là mốc giờ kế tiếp (không phải lần cuối + 24/n)", () => {
+    trendStore.addProfile({ id: "sh4", name: "P", country: "VN", apiKey: "k", scansPerDay: 1, scanHours: [8], scanTz: "market" });
+    trendStore.saveSchedule({ lastRun: { sh4: new Date().toISOString() }, nextRun: {} });
+    const next = trendStore.getNextScanTime("sh4");
+    const hourVN = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Ho_Chi_Minh", hour: "numeric", hourCycle: "h23" }).format(next));
+    assert.equal(hourVN, 8);
+    assert.ok(next.getTime() > Date.now());
+  });
+});

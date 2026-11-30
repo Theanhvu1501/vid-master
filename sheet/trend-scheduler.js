@@ -6,6 +6,7 @@
 
 import { loadProfiles, loadSchedule, saveSchedule } from "./trend-store.js";
 import { runScan as defaultRunScan, ProfileAlreadyScanningError } from "./trend-research.js";
+import { usesFixedHours, isDueByHours } from "./trend-schedule.js";
 
 /** Check interval: 5 minutes */
 const CHECK_INTERVAL_MS = 5 * 60 * 1000;
@@ -38,6 +39,11 @@ export function isDue(profile, lastRunIso, nowMs) {
   // Never scanned -> due immediately
   if (!lastRunIso) {
     return true;
+  }
+
+  // Đặt giờ cố định (scanHours) thì quét đúng các giờ đó; không đặt thì dùng khoảng cách đều như dưới
+  if (usesFixedHours(profile)) {
+    return isDueByHours(profile, lastRunIso, nowMs);
   }
 
   // Calculate interval: 24h / scansPerDay

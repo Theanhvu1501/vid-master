@@ -195,7 +195,7 @@
           btn("", busy ? null : "play", { class: "btn-icon" + (p.hasApiKey ? " ok" : ""), title: busy ? "Đang quét…" : "Quét ngay", disabled: busy || !p.hasApiKey, onclick: (e) => { e.stopPropagation(); runScan(p.id); } }, busy ? el("span", { class: "spinner" }) : null))),
       el("div", { class: "tr-card-meta" },
         el("span", {}, icon("globe"), ci.name),
-        el("span", {}, icon("clock"), (p.scansPerDay || 1) + " lần/ngày"),
+        el("span", { title: "Lịch tự động quét (chỉ chạy khi app đang mở)" }, icon("clock"), scheduleText(p)),
         el("span", { class: p.hasApiKey ? "ok" : "warn" }, icon("key"), p.hasApiKey ? "Có API key" : "Chưa có key")),
       cats.length ? el("div", { class: "tr-card-cats" }, cats.map((c) => el("span", { class: "tr-cat-tag", text: c })), (p.categories || []).length > 3 ? el("span", { class: "tr-cat-more", text: "+" + ((p.categories || []).length - 3) }) : null) : null,
       el("div", { class: "tr-card-foot" },
@@ -212,7 +212,7 @@
       el("strong", { text: "Chọn profile để xem" }),
       el("p", { text: "Bấm vào một profile ở bên trái để xem dashboard hoặc sửa cấu hình." }));
     const ci = countryInfo(p.country);
-    const sub = ci.flag + " " + ci.name + " · " + (p.scansPerDay || 1) + " lần/ngày · Quét lần cuối: " + H.formatAgo(p.lastScanAt);
+    const sub = ci.flag + " " + ci.name + " · " + scheduleText(p) + " · Quét lần cuối: " + H.formatAgo(p.lastScanAt);
     return sideShell(p.name, sub, p, st.tab === "cfg" ? cfgForm(p) : st.tab === "ai" ? aiPanel() : dashPanel());
   }
 
@@ -634,6 +634,7 @@
     const d = st.cfgDraft || (st.cfgDraft = {
       name: p ? p.name : "", country: p ? p.country : "US", apiKey: "", gpmProfileId: p ? (p.gpmProfileId || "") : "",
       proxy: p ? (p.proxy || "") : "", scansPerDay: p ? (p.scansPerDay || 4) : 4,
+      scanHours: p && Array.isArray(p.scanHours) ? p.scanHours.slice() : [], scanTz: p && p.scanTz === "market" ? "market" : "local",
       categories: p ? (p.categories || []) : [],
     });
 
@@ -675,13 +676,91 @@
       field("Tên profile *", name, "Đặt tên dễ nhớ để phân biệt các profile."),
       el("div", { class: "ccu-row" },
         field("Quốc gia *", country, "Lấy xu hướng của nước nào."),
-        field("Số lần quét / ngày", scans, "App tự động quét định kỳ.")),
+        field("Số lần quét / ngày", scans, "Mặc định: quét cách đều nhau (4 lần = mỗi 6 giờ). Chỉ dùng khi KHÔNG chọn giờ cố định bên dưới.")),
+      hoursPicker(d),
       field("YouTube API Key v3" + (creating ? " *" : ""), key,
         el("span", {}, "Lấy miễn phí ở ", el("a", { href: "https://console.cloud.google.com/apis/library/youtube.googleapis.com", target: "_blank", rel: "noopener" }, "Google Cloud Console"), ". Key lưu mã hóa trên máy.")),
       field("Chủ đề quan tâm", catBox, "Chọn các chủ đề để lọc video. Bỏ trống = tất cả chủ đề."),
       field("GPM Profile (tùy chọn)", gpmCombo(d), "Chọn profile GPM đã đăng nhập YouTube để quét thêm trang chủ (video YouTube đề xuất)."),
       aiKeySection(),
       foot);
+  }
+
+  // Mô tả lịch quét của profile để hiện trên thẻ/tiêu đề
+  function scheduleText(p) {
+    const hs = (Array.isArray(p.scanHours) ? p.scanHours : []).filter((h) => Number.isInteger(h) && h >= 0 && h <= 23).sort((a, b) => a - b);
+    return hs.length ? hs.map((h) => h + "h").join(", ") + (p.scanTz === "market" ? " (giờ thị trường)" : "") : (p.scansPerDay || 1) + " lần/ngày";
+  }
+
+  // Chọn giờ quét cố định: một ô gọn một dòng, bấm vào mới xổ bảng chọn giờ (tiết kiệm chỗ).
+  // Không chọn giờ nào = quét cách đều theo số lần/ngày.
+  const HOUR_PRESETS = [["Sáng, chiều, tối", [8, 14, 20]], ["2 lần mỗi ngày", [9, 21]], ["Mỗi 6 giờ", [0, 6, 12, 18]]];
+  const HOUR_PARTS = [["Đêm", 0], ["Sáng", 6], ["Chiều", 12], ["Tối", 18]];
+  function hoursPicker(d) {
+    const wrap = el("div", { class: "ccu-group tr-hours" });
+    const hint = el("div", { class: "ccu-help" });
+    const text = el("span", { class: "tr-hours-text" });
+    const trigger = el("button", { type: "button", class: "tr-hours-trigger", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-label": "Chọn giờ quét cố định" }, icon("clock"), text, icon("chevron"));
+    const tzSel = el("select", { id: "tr-scan-tz", "aria-label": "Múi giờ của giờ quét" },
+      el("option", { value: "local", text: "Giờ máy này" }), el("option", { value: "market", text: "Giờ thị trường" }));
+    tzSel.value = d.scanTz === "market" ? "market" : "local";
+    tzSel.addEventListener("change", () => { d.scanTz = tzSel.value; });
+
+    const pop = el("div", { class: "tr-hours-pop", role: "dialog", "aria-label": "Chọn giờ quét" });
+    pop.hidden = true;
+    const buttons = new Map();
+    const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+    const presetBtns = HOUR_PRESETS.map(([label, hours]) => {
+      const b = el("button", { type: "button", class: "tr-chip", title: hours.map((h) => h + "h").join(", "), text: label });
+      b.addEventListener("click", () => setHours(same(d.scanHours, hours) ? [] : hours));
+      return { el: b, hours };
+    });
+    const clear = el("button", { type: "button", class: "tr-link", text: "Bỏ chọn tất cả" });
+    clear.addEventListener("click", () => setHours([]));
+    const done = el("button", { type: "button", class: "btn btn-primary tr-mini", text: "Xong" });
+    const grid = el("div", { class: "tr-hours-grid", role: "group", "aria-label": "Giờ trong ngày" });
+    for (const [name, start] of HOUR_PARTS) {
+      const cells = el("div", { class: "tr-hours-cells" });
+      for (let h = start; h < start + 6; h++) {
+        const b = el("button", { type: "button", class: "tr-hour", "aria-pressed": "false", title: h + "h", text: String(h).padStart(2, "0") });
+        b.addEventListener("click", () => setHours(d.scanHours.includes(h) ? d.scanHours.filter((x) => x !== h) : [...d.scanHours, h]));
+        buttons.set(h, b); cells.append(b);
+      }
+      grid.append(el("div", { class: "tr-hours-part" }, el("span", { class: "tr-hours-name", text: name }), cells));
+    }
+    pop.append(el("div", { class: "tr-hours-presets" }, presetBtns.map((p) => p.el)), grid, el("div", { class: "tr-hours-foot" }, clear, done));
+
+    const paint = () => {
+      for (const [h, b] of buttons) { const on = d.scanHours.includes(h); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
+      for (const pb of presetBtns) pb.el.classList.toggle("on", same(d.scanHours, pb.hours));
+      text.textContent = d.scanHours.length ? d.scanHours.map((h) => h + "h").join(", ") : "Chưa chọn (quét cách đều)";
+      trigger.classList.toggle("set", d.scanHours.length > 0);
+      hint.textContent = d.scanHours.length
+        ? "Quét đúng lúc các giờ trên mỗi ngày (bỏ qua ô 'Số lần quét / ngày'). Chỉ chạy khi app đang mở; tắt app qua giờ quét thì mở lại sẽ quét bù một lần."
+        : "Chưa chọn giờ nào: app quét cách đều nhau theo 'Số lần quét / ngày' ở trên.";
+      tzSel.disabled = !d.scanHours.length;
+      clear.disabled = !d.scanHours.length;
+    };
+    const setHours = (list) => { d.scanHours = [...new Set(list)].sort((x, y) => x - y); paint(); };
+
+    // Mở/đóng bảng chọn: bấm ra ngoài hoặc Esc để đóng. Gỡ listener khi đóng hoặc khi form đã bị vẽ lại.
+    const onDoc = (e) => { if (!wrap.isConnected) return close(); if (!wrap.contains(e.target)) close(); };
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); trigger.focus(); } };
+    function close() {
+      pop.hidden = true; trigger.setAttribute("aria-expanded", "false");
+      document.removeEventListener("mousedown", onDoc, true); document.removeEventListener("keydown", onKey, true);
+    }
+    function open() {
+      pop.hidden = false; trigger.setAttribute("aria-expanded", "true");
+      document.addEventListener("mousedown", onDoc, true); document.addEventListener("keydown", onKey, true);
+    }
+    trigger.addEventListener("click", () => (pop.hidden ? open() : close()));
+    done.addEventListener("click", () => { close(); trigger.focus(); });
+
+    wrap.append(el("label", { text: "Giờ quét cố định (tùy chọn)" }),
+      el("div", { class: "tr-hours-anchor" }, el("div", { class: "tr-hours-bar" }, trigger, tzSel), pop), hint);
+    paint();
+    return wrap;
   }
 
   // Ô chọn GPM Profile có tìm kiếm + gợi ý
@@ -747,7 +826,7 @@
         const t = await api().testApiKey(key);
         if (!t || !t.ok) { say("API key không hợp lệ: " + ((t && t.error) || "lỗi"), "err"); saveBtn.disabled = false; return; }
       }
-      const body = { name, country: d.country, gpmProfileId: d.gpmProfileId || null, proxy: d.proxy.trim() || null, scansPerDay: d.scansPerDay, categories: d.categories.length ? d.categories : null };
+      const body = { name, country: d.country, gpmProfileId: d.gpmProfileId || null, proxy: d.proxy.trim() || null, scansPerDay: d.scansPerDay, scanHours: d.scanHours, scanTz: d.scanTz, categories: d.categories.length ? d.categories : null };
       if (key) body.apiKey = key;
       let id = p && p.id;
       if (p) await api().updateProfile(p.id, body);

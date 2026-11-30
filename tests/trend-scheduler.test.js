@@ -447,3 +447,26 @@ describe("trend-scheduler", () => {
     });
   });
 });
+
+describe("isDue với giờ cố định (scanHours)", () => {
+  const withHours = (extra = {}) => ({ id: "p1", name: "T", apiKey: "k", scansPerDay: 1, scanHours: [8, 20], scanTz: "market", country: "VN", ...extra });
+  // VN = UTC+7: 8h VN = 01:00Z, 20h VN = 13:00Z
+  it("không có apiKey thì không bao giờ đến hạn, kể cả có giờ cố định", () => {
+    assert.strictEqual(isDue(withHours({ apiKey: "" }), null, Date.parse("2026-11-28T04:00:00Z")), false);
+  });
+  it("chưa quét lần nào -> đến hạn ngay", () => {
+    assert.strictEqual(isDue(withHours(), null, Date.parse("2026-11-28T04:00:00Z")), true);
+  });
+  it("đã quét sau mốc 8h thì chưa đến hạn dù scansPerDay=1 sắp hết 24h (giờ cố định thắng khoảng cách đều)", () => {
+    assert.strictEqual(isDue(withHours(), "2026-11-28T02:00:00Z", Date.parse("2026-11-28T04:00:00Z")), false);
+  });
+  it("qua mốc 20h mà lần cuối còn trước mốc -> đến hạn", () => {
+    assert.strictEqual(isDue(withHours(), "2026-11-28T02:00:00Z", Date.parse("2026-11-28T13:05:00Z")), true);
+  });
+  it("scanHours rỗng/rác thì quay về khoảng cách đều như cũ", () => {
+    const p = withHours({ scanHours: [], scansPerDay: 4 });
+    assert.strictEqual(isDue(p, new Date(Date.parse("2026-11-28T10:00:00Z") - 5 * 3600e3).toISOString(), Date.parse("2026-11-28T10:00:00Z")), false);
+    assert.strictEqual(isDue(p, new Date(Date.parse("2026-11-28T10:00:00Z") - 7 * 3600e3).toISOString(), Date.parse("2026-11-28T10:00:00Z")), true);
+    assert.strictEqual(isDue(withHours({ scanHours: [99, "x"] , scansPerDay: 4 }), new Date(Date.parse("2026-11-28T10:00:00Z") - 5 * 3600e3).toISOString(), Date.parse("2026-11-28T10:00:00Z")), false);
+  });
+});

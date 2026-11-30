@@ -8,6 +8,7 @@ import path from "path";
 import crypto from "crypto";
 import { outlierRatio, computeVelocity } from "./trend-metrics.js";
 import { matchesRule, hasConditions, defaultRules } from "./trend-rules.js";
+import { usesFixedHours, nextScanByHours, normalizeScheduleFields } from "./trend-schedule.js";
 
 // Lấy electron app nếu chạy trong main process.
 // Dùng dynamic import trong function để không throw khi chạy trong plain Node (tests).
@@ -88,7 +89,7 @@ export function saveProfiles(profiles) {
 export function addProfile(profile) {
   const profiles = loadProfiles();
   profiles.push({
-    ...profile,
+    ...normalizeScheduleFields(profile),
     id: profile.id || crypto.randomUUID(),
     createdAt: new Date().toISOString(),
     lastScanAt: null,
@@ -101,7 +102,7 @@ export function updateProfile(id, updates) {
   const profiles = loadProfiles();
   const idx = profiles.findIndex((p) => p.id === id);
   if (idx >= 0) {
-    profiles[idx] = { ...profiles[idx], ...updates };
+    profiles[idx] = { ...profiles[idx], ...normalizeScheduleFields(updates) };
     saveProfiles(profiles);
     return profiles[idx];
   }
@@ -499,6 +500,7 @@ export function getNextScanTime(profileId) {
   const schedule = loadSchedule();
   const lastRun = schedule.lastRun[profileId];
   if (!lastRun) return new Date(); // Chưa chạy lần nào -> chạy ngay
+  if (usesFixedHours(profile)) return nextScanByHours(profile, lastRun, Date.now());
 
   const intervalMs = (24 * 60 * 60 * 1000) / (profile.scansPerDay || 1);
   return new Date(new Date(lastRun).getTime() + intervalMs);

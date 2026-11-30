@@ -2761,6 +2761,31 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 .tr-ai-run h4 { color: var(--accent-primary); }
 .tr-ai-run select { width: 100%; padding: 6px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-primary); color: var(--text-primary); font-size: 13px; }
 .tr-ai-result .tr-ai-basis { margin: 0; }
+/* Chọn giờ quét cố định */
+.tr-hours { min-width: 0; }
+.tr-hours-anchor { position: relative; }
+.tr-hours-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tr-hours-trigger { display: inline-flex; align-items: center; gap: 8px; flex: 0 1 300px; min-width: 200px; padding: 7px 10px; background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-md); color: var(--text-muted); font-size: 13px; text-align: left; cursor: pointer; }
+.tr-hours-trigger:hover, .tr-hours-trigger[aria-expanded="true"] { border-color: var(--accent-primary); }
+.tr-hours-trigger.set { color: var(--text-primary); }
+.tr-hours-trigger .ico:last-child { margin-left: auto; width: 14px; height: 14px; opacity: .7; }
+.tr-hours-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-cfg .tr-hours .tr-hours-bar select { width: auto; flex: 0 0 auto; min-width: 130px; padding: 7px 10px; }
+.tr-hours-pop { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; width: max-content; max-width: 100%; padding: 10px; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-md); box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.tr-hours-pop[hidden] { display: none; }
+.tr-hours-presets { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.tr-chip { padding: 4px 10px; background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: 999px; color: var(--text-secondary); font-size: 12px; cursor: pointer; width: auto; }
+.tr-chip:hover { border-color: var(--accent-primary); }
+.tr-chip.on { background: rgba(99,102,241,.15); border-color: var(--accent-primary); color: var(--text-primary); }
+.tr-hours-grid { display: flex; flex-direction: column; gap: 4px; }
+.tr-hours-part { display: flex; align-items: center; gap: 8px; }
+.tr-hours-name { flex: 0 0 38px; font-size: 11px; color: var(--text-muted); }
+.tr-hours-cells { display: flex; gap: 4px; }
+.tr-hour { flex: 0 0 34px; width: 34px; padding: 5px 0; background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; transition: background .12s, border-color .12s; }
+.tr-hour:hover { border-color: var(--accent-primary); }
+.tr-hour.on { background: var(--accent-primary); border-color: var(--accent-primary); color: #fff; font-weight: 600; }
+.tr-hours-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-default); }
+.tr-hours-foot .tr-link:disabled { opacity: .4; cursor: default; text-decoration: none; }
 .tr-ai-key { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border-default); }
 .tr-ai-key h4 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
 .tr-ai-key input[type="password"] { flex: 1; min-width: 180px; padding: 6px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-primary); color: var(--text-primary); font-size: 13px; }
