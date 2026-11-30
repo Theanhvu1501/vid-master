@@ -109,6 +109,26 @@ export function updateProfile(id, updates) {
   return null;
 }
 
+// ---- Kênh đối thủ đang theo dõi của từng profile ----
+function watchFile(profileId) {
+  if (!/^[\w-]{1,80}$/.test(String(profileId))) throw new Error("Profile ID không hợp lệ");
+  return path.join(getDataDir(), `watch-${profileId}.json`);
+}
+export function loadWatch(profileId) {
+  try {
+    const f = watchFile(profileId);
+    if (!fs.existsSync(f)) return [];
+    const v = JSON.parse(fs.readFileSync(f, "utf8"));
+    return Array.isArray(v) ? v : [];
+  } catch { return []; }
+}
+export function saveWatch(profileId, list) {
+  fs.writeFileSync(watchFile(profileId), JSON.stringify(Array.isArray(list) ? list : [], null, 2));
+}
+
+/** File lưu bộ đếm hạn mức YouTube API (nằm cùng thư mục dữ liệu trend, không chứa key gốc). */
+export function quotaFilePath() { return path.join(getDataDir(), "yt-quota.json"); }
+
 // ---- Lịch sử phân tích AI của từng profile (để xem lại sau) ----
 const MAX_ANALYSES = 30;
 const MAX_INSIGHTS_CHARS = 30000;
@@ -155,6 +175,7 @@ export function deleteProfile(id) {
   const videosFile = path.join(getDataDir(), `videos-${id}.json`);
   if (fs.existsSync(videosFile)) fs.unlinkSync(videosFile);
   try { const af = analysesFile(id); if (fs.existsSync(af)) fs.unlinkSync(af); } catch { /* id lạ thì không có file phân tích */ }
+  try { const wf = watchFile(id); if (fs.existsSync(wf)) fs.unlinkSync(wf); } catch { /* id lạ thì không có danh sách theo dõi */ }
 }
 
 /**

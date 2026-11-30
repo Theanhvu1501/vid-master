@@ -9,6 +9,9 @@ import { scrapeHomepage, scrapeTrending } from "./trend-scraper.js";
 import { getHomepageVideos } from "./trend-train.js";
 import { isGpmProfileBusy, withGpmProfileLock } from "./gpm-lock.js";
 import { autoDeepRounds } from "./trend-schedule.js";
+import { topicMomentum } from "./trend-momentum.js";
+import { parseChannelInput, analyzeChannelUploads, mergeWatchResult, addToWatch, removeFromWatch, estimateWatchUnits } from "./trend-watch.js";
+import { estimateUnits, isQuotaError } from "./yt-quota.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -439,6 +442,77 @@ export function saveRules(profileId, rawRules) {
   return rules;
 }
 
+// ---------------------------------------------------------------- THEO DÕI KÊNH ĐỐI THỦ
+
+/** Thêm kênh đối thủ từ thứ người dùng dán. Trả { added, reason, watch }. Ném lỗi tiếng Việt nếu không tra được. */
+export async function addWatchChannel(profileId, input) {
+  const profile = store.getProfile(profileId);
+  if (!profile) throw new Error("Profile không tồn tại");
+  if (!profile.apiKey) throw new Error("Profile chưa có YouTube API key");
+  const parsed = parseChannelInput(input);
+  if (!parsed) throw new Error("Không nhận ra kênh. Dán link dạng youtube.com/@tênkênh, mã kênh UC..., hoặc link một video của kênh.");
+  if (parsed.type === "unsupported") throw new Error(parsed.reason);
+  const info = await api.resolveChannel(profile.apiKey, parsed);
+  const r = addToWatch(store.loadWatch(profileId), info);
+  if (r.added) store.saveWatch(profileId, r.list);
+  return { added: r.added, reason: r.reason, watch: r.list, channel: info };
+}
+
+export function removeWatchChannel(profileId, channelId) {
+  if (!store.getProfile(profileId)) throw new Error("Profile không tồn tại");
+  const list = removeFromWatch(store.loadWatch(profileId), channelId);
+  store.saveWatch(profileId, list);
+  return list;
+}
+
+/**
+ * Kiểm tra video mới của các kênh đang theo dõi. Tốn hạn mức (2 đơn vị mỗi kênh), nên chặn trước nếu hạn mức còn lại không đủ.
+ * Kênh nào lỗi thì ghi lỗi riêng, không làm hỏng các kênh khác; hết hạn mức giữa chừng thì dừng sớm và báo rõ.
+ * tracker/deps chỉ để test. Trả { checked, failed, newAlerts, stoppedByQuota, watch, errors }.
+ */
+export async function checkWatchChannels(profileId, { onlyChannelId = null, log = () => {}, deps = {} } = {}) {
+  const profile = store.getProfile(profileId);
+  if (!profile) throw new Error("Profile không tồn tại");
+  if (!profile.apiKey) throw new Error("Profile chưa có YouTube API key");
+  const getUploads = deps.getChannelRecentUploads || api.getChannelRecentUploads;
+  const getChannels = deps.getChannelsDetails || api.getChannelsDetails;
+  const tracker = deps.tracker !== undefined ? deps.tracker : api.getQuotaTracker();
+
+  let list = store.loadWatch(profileId);
+  const targets = onlyChannelId ? list.filter((c) => c.channelId === onlyChannelId) : list;
+  if (!targets.length) return { checked: 0, failed: 0, newAlerts: 0, stoppedByQuota: false, watch: list, errors: [] };
+
+  if (tracker) {
+    const q = tracker.status(profile.apiKey);
+    const need = estimateWatchUnits(targets.length);
+    if (q.exhausted) throw new Error("Key YouTube API đã hết hạn mức hôm nay (reset lúc " + new Date(q.resetAt).toLocaleTimeString("vi-VN") + "). Thử lại sau.");
+    if (q.remaining < need) throw new Error("Hạn mức YouTube API còn khoảng " + q.remaining + " đơn vị, không đủ để kiểm tra " + targets.length + " kênh (cần khoảng " + need + ").");
+  }
+
+  // Số sub làm mới theo lô (1 đơn vị cho mỗi 50 kênh). Lỗi lấy sub không được chặn việc kiểm tra video.
+  let subs = {};
+  try { subs = await getChannels(profile.apiKey, targets.map((c) => c.channelId)); } catch (e) { log("Không làm mới được số sub: " + e.message); }
+
+  const errors = []; let checked = 0, failed = 0, newAlerts = 0, stoppedByQuota = false;
+  const now = Date.now();
+  for (const ch of targets) {
+    try {
+      const uploads = await getUploads(profile.apiKey, ch.channelId, 20);
+      const analysis = analyzeChannelUploads(uploads, { now });
+      const info = subs[ch.channelId] ? { channelId: ch.channelId, title: subs[ch.channelId].title, subscriberCount: subs[ch.channelId].subscriberCount } : { channelId: ch.channelId };
+      const m = mergeWatchResult(ch, info, analysis, now);
+      list = list.map((x) => (x.channelId === ch.channelId ? m.channel : x));
+      newAlerts += m.newCount; checked++;
+    } catch (e) {
+      failed++; errors.push({ channelId: ch.channelId, title: ch.title, error: e.message });
+      if (isQuotaError(e)) { stoppedByQuota = true; log("Hết hạn mức YouTube API, dừng kiểm tra kênh còn lại."); break; }
+    }
+    await sleep(150);
+  }
+  store.saveWatch(profileId, list);
+  return { checked, failed, newAlerts, stoppedByQuota, watch: list, errors };
+}
+
 /**
  * Lấy dashboard data cho UI
  */
@@ -459,6 +533,8 @@ export function getDashboardData(profileId, filters = {}) {
     rules,
     ruleCounts,
     presets: missingPresets(rules), // rule mẫu chưa có trong profile: cho thêm nhanh (nối vào danh sách)
+    momentum: topicMomentum(store.loadVideos(profileId), { windowDays: 3 }), // null nếu dữ liệu chưa trải đủ ngày để so sánh
+    watch: store.loadWatch(profileId),
   };
 }
 

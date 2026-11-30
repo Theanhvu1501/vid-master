@@ -5,6 +5,7 @@
 
 import { google } from "googleapis";
 import { baselineFromUploads } from "./trend-metrics.js";
+import { isQuotaError } from "./yt-quota.js";
 
 // YouTube category names (phổ biến)
 export const CATEGORY_NAMES = {
@@ -45,8 +46,42 @@ export const CATEGORY_NAMES = {
 /**
  * Tạo YouTube API client
  */
+// Bộ đếm hạn mức (main process gắn vào lúc khởi động). Chưa gắn (test, script) thì không đếm.
+let quotaTracker = null;
+export function setQuotaTracker(t) { quotaTracker = t; }
+export function getQuotaTracker() { return quotaTracker; }
+
+/**
+ * Bọc một lệnh của googleapis: ghi nhận đơn vị hạn mức sau mỗi lệnh GỬI ĐI (Google tính cả lệnh lỗi vì tham số, trừ lỗi xác thực),
+ * và đánh dấu key đã hết hạn mức khi Google báo. Đếm/đánh dấu hỏng không bao giờ được làm hỏng lệnh gọi thật.
+ */
+function tracked(apiKey, method, fn) {
+  return async (params) => {
+    try {
+      const res = await fn(params);
+      try { quotaTracker && quotaTracker.record(apiKey, method); } catch { /* bỏ qua */ }
+      return res;
+    } catch (err) {
+      try {
+        if (quotaTracker) {
+          if (isQuotaError(err)) quotaTracker.markExhausted(apiKey);
+          else if (!(err && (err.code === 400 || err.code === 401)) ) quotaTracker.record(apiKey, method);
+        }
+      } catch { /* bỏ qua */ }
+      throw err;
+    }
+  };
+}
+
 function createClient(apiKey) {
-  return google.youtube({ version: "v3", auth: apiKey });
+  const yt = google.youtube({ version: "v3", auth: apiKey });
+  return {
+    videos: { list: tracked(apiKey, "videos.list", (p) => yt.videos.list(p)) },
+    channels: { list: tracked(apiKey, "channels.list", (p) => yt.channels.list(p)) },
+    search: { list: tracked(apiKey, "search.list", (p) => yt.search.list(p)) },
+    playlistItems: { list: tracked(apiKey, "playlistItems.list", (p) => yt.playlistItems.list(p)) },
+    videoCategories: { list: tracked(apiKey, "videoCategories.list", (p) => yt.videoCategories.list(p)) },
+  };
 }
 
 /**
@@ -408,6 +443,53 @@ export async function getChannelBaselines(apiKey, channelIds, opts = {}) {
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, ids.length) }, worker));
   return out;
+}
+
+/**
+ * Tra kênh từ thứ người dùng dán (xem parseChannelInput): mã kênh, @handle, hoặc video (lấy kênh của video đó).
+ * Trả { channelId, title, handle, subscriberCount } hoặc ném lỗi tiếng Việt dễ hiểu. Tốn 1 đơn vị hạn mức (2 nếu qua video).
+ */
+export async function resolveChannel(apiKey, parsed) {
+  if (!parsed || (parsed.type !== "id" && parsed.type !== "handle" && parsed.type !== "video")) throw new Error("Không nhận ra kênh. Dán link dạng youtube.com/@tênkênh, mã kênh UC..., hoặc link một video của kênh.");
+  const youtube = createClient(apiKey);
+  let params = { part: "snippet,statistics" };
+  if (parsed.type === "id") params.id = parsed.value;
+  else if (parsed.type === "handle") params.forHandle = "@" + parsed.value;
+  else {
+    const v = await youtube.videos.list({ part: "snippet", id: parsed.value });
+    const cid = v.data.items && v.data.items[0] && v.data.items[0].snippet && v.data.items[0].snippet.channelId;
+    if (!cid) throw new Error("Không tìm thấy video này (video bị xóa hoặc riêng tư).");
+    params.id = cid;
+  }
+  const res = await youtube.channels.list(params);
+  const item = res.data.items && res.data.items[0];
+  if (!item) throw new Error("Không tìm thấy kênh này trên YouTube.");
+  return {
+    channelId: item.id,
+    title: item.snippet?.title || "",
+    handle: (item.snippet?.customUrl || "").replace(/^@/, ""),
+    subscriberCount: item.statistics?.hiddenSubscriberCount ? 0 : parseInt(item.statistics?.subscriberCount || "0", 10),
+    hiddenSubscriberCount: !!item.statistics?.hiddenSubscriberCount,
+  };
+}
+
+/**
+ * Các video đăng gần đây của một kênh (playlist uploads), kèm số view. Tốn 2 đơn vị. Trả [{ videoId, title, thumbnail, publishedAt, views }] mới nhất trước.
+ */
+export async function getChannelRecentUploads(apiKey, channelId, maxResults = 20) {
+  if (!/^UC[\w-]{22}$/.test(String(channelId || ""))) throw new Error("Mã kênh không hợp lệ");
+  const youtube = createClient(apiKey);
+  const pl = await youtube.playlistItems.list({ part: "contentDetails", playlistId: "UU" + channelId.slice(2), maxResults: Math.min(Math.max(1, maxResults), 50) });
+  const ids = (pl.data.items || []).map((i) => i.contentDetails?.videoId).filter(Boolean);
+  if (!ids.length) return [];
+  const det = await youtube.videos.list({ part: "snippet,statistics", id: ids.join(",") });
+  return (det.data.items || []).map((i) => ({
+    videoId: i.id,
+    title: i.snippet?.title || "",
+    thumbnail: i.snippet?.thumbnails?.medium?.url || i.snippet?.thumbnails?.high?.url || "",
+    publishedAt: i.snippet?.publishedAt,
+    views: parseInt(i.statistics?.viewCount || "0", 10),
+  })).sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt));
 }
 
 /**

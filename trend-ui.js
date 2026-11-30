@@ -54,6 +54,8 @@
     target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
     clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
     copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   };
 
@@ -91,6 +93,8 @@
     filters: { timeRange: "7d", maxSubs: 100000, categoryId: null, topic: null, ruleId: null, sortBy: "potentialScore" },
     ruleDraft: null,    // rule đang sửa (null = không sửa); { isNew, rule }
     refreshing: false,
+    quota: null,        // hạn mức YouTube API hôm nay của profile đang chọn
+    watch: { input: "", busy: false, checkingId: null, error: null }, // theo dõi kênh đối thủ
     search: { keyword: "", order: "viewCount", window: "7d", results: null, error: null, busy: false },
     related: { url: "", seed: null, results: null, error: null, busy: false }, // tìm video liên quan từ link đối thủ
     train: { keywords: "", rounds: 4, busy: false, progress: null, error: null, result: null }, // train kênh trắng
@@ -109,6 +113,7 @@
   async function loadDash() {
     if (!st.curId || st.curId === "new") { st.dash = null; return; }
     try { st.dash = await api().getDashboard(st.curId, st.filters); } catch (e) { st.dash = null; console.error("trend dash:", e); }
+    loadQuota(true);
   }
   async function loadGpm(force = false) {
     if (st.gpm.loading || (!force && st.gpm.ok)) return;
@@ -213,7 +218,7 @@
       el("p", { text: "Bấm vào một profile ở bên trái để xem dashboard hoặc sửa cấu hình." }));
     const ci = countryInfo(p.country);
     const sub = ci.flag + " " + ci.name + " · " + scheduleText(p) + " · Quét lần cuối: " + H.formatAgo(p.lastScanAt);
-    return sideShell(p.name, sub, p, st.tab === "cfg" ? cfgForm(p) : st.tab === "ai" ? aiPanel() : dashPanel());
+    return sideShell(p.name, sub, p, st.tab === "cfg" ? cfgForm(p) : st.tab === "ai" ? aiPanel() : st.tab === "watch" ? watchPanel() : dashPanel());
   }
 
   function sideShell(title, sub, p, body) {
@@ -224,11 +229,11 @@
         btn("", "x", { class: "btn-icon", title: "Đóng", onclick: closeSide })),
     );
     const tabs = p ? el("div", { class: "cv-ptabs seg", role: "tablist" },
-      tabBtn("dash", "chart", "Dashboard"), tabBtn("ai", "sparkles", "Phân tích AI"), tabBtn("cfg", "settings", "Cấu hình")) : null;
+      tabBtn("dash", "chart", "Dashboard"), tabBtn("watch", "users", "Đối thủ"), tabBtn("ai", "sparkles", "Phân tích AI"), tabBtn("cfg", "settings", "Cấu hình")) : null;
     return el("div", { class: "tr-side-in" }, head, tabs, el("div", { class: "cv-pbody", id: "tr-body" }, body));
   }
   function tabBtn(id, ic, label) {
-    return el("button", { type: "button", role: "tab", class: st.tab === id ? "active" : "", "aria-selected": String(st.tab === id), onclick: () => { st.tab = id; st.cfgDraft = null; render(); if (id === "ai") loadAiTab(); if (id === "cfg") loadGpm().then(() => { if (st.tab === "cfg") refreshGpmList(); }); } }, icon(ic), el("span", { text: label }));
+    return el("button", { type: "button", role: "tab", class: st.tab === id ? "active" : "", "aria-selected": String(st.tab === id), onclick: () => { st.tab = id; st.cfgDraft = null; render(); if (id === "ai") loadAiTab(); if (id === "watch") loadQuota(); if (id === "cfg") loadGpm().then(() => { if (st.tab === "cfg") refreshGpmList(); }); } }, icon(ic), el("span", { text: label }));
   }
 
   // ------------------------------------------------------------------ DASHBOARD
@@ -246,6 +251,10 @@
           el("strong", { text: "Chưa có YouTube API key" }),
           el("p", { text: "Vào tab Cấu hình để thêm API key rồi mới quét được." }))));
     }
+
+    // Hạn mức YouTube API hôm nay (ước tính)
+    const qb = quotaBar();
+    if (qb) kids.push(qb);
 
     // Thống kê tổng quan
     kids.push(el("div", { class: "tr-stats-row" },
@@ -276,6 +285,9 @@
 
     // Tìm kiếm theo từ khóa
     kids.push(searchBox());
+
+    // Chủ đề đang TĂNG theo ngày: so kỳ này với kỳ trước
+    kids.push(momentumBox());
 
     // Chủ đề đang lên: thống kê theo tag/từ khóa của chính các video đã thu thập (kênh đã train theo chủ đề nào thì ra chủ đề đó)
     const topics = (st.dash && st.dash.topics) || [];
@@ -399,6 +411,149 @@
       if (window._trendBadge && window._trendBadge.refresh) window._trendBadge.refresh();
     } catch (e) { toast(H.cleanIpcError(e), "error"); }
     finally { st.refreshing = false; render(); }
+  }
+
+  // ------------------------------------------------------------------ HẠN MỨC YouTube API
+  async function loadQuota(quiet) {
+    const pid = st.curId; if (!pid || pid === "new" || !api().quota) return;
+    try {
+      const q = await api().quota(pid);
+      if (st.curId !== pid) return;
+      st.quota = q;
+      // Thanh có sẵn thì thay tại chỗ (không giật form đang nhập); chưa có (lần tải đầu) thì vẽ lại để nó hiện ra.
+      const bar = document.getElementById("tr-quota");
+      if (bar) { const nb = quotaBar(); if (nb) bar.replaceWith(nb); else bar.remove(); }
+      else if (st.tab === "dash" || st.tab === "watch") render();
+    } catch { /* không đọc được hạn mức thì ẩn thanh */ }
+  }
+
+  // Thanh hạn mức: số đã dùng / 10.000, đổi màu khi gần hết. Là số ƯỚC TÍNH theo lệnh app đã gửi.
+  function quotaBar() {
+    const q = st.quota;
+    if (!q || !q.hasKey) return null;
+    const pct = Math.min(100, Math.round((q.used / (q.limit || 10000)) * 100));
+    const reset = (() => { try { return new Date(q.resetAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }); } catch { return ""; } })();
+    const label = q.exhausted ? "Đã hết hạn mức hôm nay" : "Hạn mức YouTube API: " + H.formatNumber(q.used) + " / " + H.formatNumber(q.limit) + " (" + pct + "%)";
+    return el("div", { class: "tr-quota " + (q.level || "ok"), id: "tr-quota", role: "group", "aria-label": label,
+      title: "Ước tính theo các lệnh app này đã gửi (nếu cùng key được dùng nơi khác thì số thật cao hơn). Reset lúc " + reset + " hôm nay theo giờ máy bạn." },
+      icon("gauge"),
+      el("div", { class: "tr-quota-main" },
+        el("div", { class: "tr-quota-text" }, el("span", { text: label }), el("span", { class: "tr-muted", text: q.exhausted ? "Reset lúc " + reset : "Reset lúc " + reset })),
+        el("div", { class: "tr-quota-track" }, el("div", { class: "tr-quota-fill", style: "width:" + (q.exhausted ? 100 : pct) + "%" }))));
+  }
+
+  // ------------------------------------------------------------------ CHỦ ĐỀ ĐANG TĂNG
+  function momentumBox() {
+    const m = st.dash && st.dash.momentum;
+    const box = el("div", { class: "tr-sec tr-momentum" }, el("h4", {}, icon("trending"), "Chủ đề đang tăng"));
+    if (!m) {
+      box.append(el("p", { class: "tr-help", text: "Chưa đủ dữ liệu để so sánh. Cần video được YouTube đề xuất trải ít nhất 4 ngày (so 3 ngày gần nhất với 3 ngày trước đó). Cứ để lịch tự quét chạy, mục này sẽ tự hiện." }));
+      return box;
+    }
+    box.append(el("p", { class: "tr-help", text: "So " + m.windowDays + " ngày gần nhất với " + m.windowDays + " ngày trước đó, đếm số video khác nhau được YouTube đề xuất." + (m.partialPrev ? " Lưu ý: kỳ trước chưa đủ " + m.windowDays + " ngày dữ liệu nên mức tăng có thể bị phóng đại." : "") }));
+    if (!m.topics.length) { box.append(el("div", { class: "tr-empty-data small" }, icon("info"), el("span", { text: "Chưa có chủ đề nào đủ lớn để so sánh." }))); return box; }
+    box.append(el("div", { class: "tr-niches" }, m.topics.map((t) => {
+      const cls = t.isNew ? "new" : t.delta > 0 ? "up" : t.delta < 0 ? "down" : "flat";
+      return el("button", { type: "button", class: "tr-mom " + cls + (st.filters.topic === t.topic ? " on" : ""), title: "Kỳ này " + t.now + " video, kỳ trước " + t.prev + " video. Bấm để lọc.",
+        onclick: () => setFilter("topic", st.filters.topic === t.topic ? null : t.topic) },
+        el("span", { class: "tr-mom-name", text: t.topic }), el("span", { class: "tr-mom-tag", text: momentumText(t) }), el("b", { text: String(t.now) }));
+    })));
+    return box;
+  }
+  function momentumText(t) {
+    if (t.isNew) return "mới";
+    if (t.delta > 0) return "tăng " + (t.ratio != null ? t.ratio + "x" : "") + " (+" + t.delta + ")";
+    if (t.delta < 0) return "giảm (" + t.delta + ")";
+    return "ổn định";
+  }
+
+  // ------------------------------------------------------------------ ĐỐI THỦ (theo dõi kênh)
+  function watchPanel() {
+    const p = cur();
+    const W = st.watch;
+    const list = (st.dash && st.dash.watch) || [];
+    const kids = [];
+    const qb = quotaBar(); if (qb) kids.push(qb);
+    if (p && !p.hasApiKey) kids.push(el("div", { class: "tr-alert warn" }, icon("info"), el("div", {}, el("strong", { text: "Chưa có YouTube API key" }), el("p", { text: "Vào tab Cấu hình để thêm API key rồi mới theo dõi được kênh." }))));
+
+    const input = el("input", { type: "text", id: "tr-watch-in", placeholder: "Dán link kênh (youtube.com/@tênkênh), mã kênh UC..., hoặc link một video của kênh", autocomplete: "off", spellcheck: "false", disabled: W.busy });
+    input.value = W.input || "";
+    input.addEventListener("input", () => { W.input = input.value; });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addWatch(); } });
+    kids.push(el("div", { class: "tr-sec tr-watch-add" },
+      el("h4", {}, icon("users"), "Theo dõi kênh đối thủ"),
+      el("p", { class: "tr-help", text: "Dán kênh đối thủ. App kiểm tra video mới của kênh và báo khi một video cao hơn hẳn mức view thường ngày của chính kênh đó. Mỗi lần kiểm tra tốn khoảng 2 đơn vị hạn mức mỗi kênh, tối đa 30 kênh." }),
+      el("div", { class: "tr-search-row" }, input, btn(W.busy ? "Đang thêm…" : "Thêm kênh", W.busy ? null : "plus", { class: "btn btn-primary", disabled: W.busy || !(p && p.hasApiKey), onclick: addWatch }, W.busy ? el("span", { class: "spinner" }) : null)),
+      W.error ? el("div", { class: "tr-alert warn", role: "alert" }, icon("info"), el("span", { text: W.error })) : null));
+
+    if (!list.length) {
+      kids.push(el("div", { class: "tr-empty-data" }, icon("users"), el("strong", { text: "Chưa theo dõi kênh nào" }), el("p", { text: "Thêm vài kênh đối thủ trong ngách của bạn ở trên." })));
+    } else {
+      const anyChecking = !!W.checkingId;
+      kids.push(el("div", { class: "tr-sec" },
+        el("h4", {}, icon("eye"), "Đang theo dõi (" + list.length + ")",
+          btn(W.checkingId === "all" ? "Đang kiểm tra…" : "Kiểm tra tất cả", W.checkingId === "all" ? null : "refresh", { class: "btn btn-secondary tr-mini", disabled: anyChecking || !(p && p.hasApiKey), title: "Kiểm tra video mới của tất cả kênh (tốn khoảng " + (list.length * 2 + Math.ceil(list.length / 50)) + " đơn vị hạn mức)", onclick: () => checkWatch(null) }, W.checkingId === "all" ? el("span", { class: "spinner" }) : null)),
+        el("div", { class: "tr-watch-list" }, list.map((c) => watchRow(c, anyChecking)))));
+    }
+    return el("div", { class: "tr-dash" }, kids);
+  }
+
+  function watchRow(c, anyChecking) {
+    const W = st.watch;
+    const checking = W.checkingId === c.channelId;
+    const alerts = c.alerts || [];
+    const head = el("div", { class: "tr-watch-head" },
+      el("div", { class: "tr-watch-title" },
+        el("a", { href: "https://www.youtube.com/channel/" + encodeURIComponent(c.channelId), target: "_blank", rel: "noopener noreferrer", class: "tr-vtitle", title: c.title || c.channelId }, c.title || c.channelId),
+        el("span", { class: "tr-muted", text: [c.handle ? "@" + c.handle : "", H.formatNumber(c.subscriberCount) + " sub", c.baselineViews != null ? "mức thường ngày " + H.formatNumber(c.baselineViews) + " view" : "chưa đủ video để tính mức thường ngày", c.lastCheckedAt ? "kiểm tra " + H.formatAgo(c.lastCheckedAt) : "chưa kiểm tra"].filter(Boolean).join(" · ") })),
+      el("div", { class: "tr-watch-actions" },
+        btn("", checking ? null : "refresh", { class: "btn-icon", title: "Kiểm tra kênh này", "aria-label": "Kiểm tra kênh này", disabled: anyChecking, onclick: () => checkWatch(c.channelId) }, checking ? el("span", { class: "spinner" }) : null),
+        btn("", "trash", { class: "btn-icon danger", title: "Bỏ theo dõi", "aria-label": "Bỏ theo dõi", disabled: anyChecking, onclick: () => removeWatch(c) })));
+    const body = alerts.length
+      ? el("div", { class: "tr-videos" }, alerts.map((a) => el("div", { class: "tr-video" },
+          el("div", { class: "tr-thumb" }, a.thumbnail ? el("img", { alt: "", loading: "lazy", src: a.thumbnail }) : null),
+          el("div", { class: "tr-vinfo" },
+            el("a", { class: "tr-vtitle", href: "https://www.youtube.com/watch?v=" + encodeURIComponent(a.videoId), target: "_blank", rel: "noopener noreferrer", title: a.title }, a.title || "—"),
+            el("div", { class: "tr-vmeta" }, el("span", { text: H.formatNumber(a.views) + " view" }), el("span", { class: "tr-sep", text: "·" }), el("span", { text: "đăng " + (a.ageDays != null ? a.ageDays + " ngày trước" : "") }),
+              el("span", { class: "tr-badge hot", title: "Cao gấp " + a.outlier + " lần mức view thường ngày của kênh này", text: a.outlier + "x kênh" }))),
+          el("div", { class: "tr-vactions" }, btn("", "copy", { class: "btn-icon", title: "Copy link video", "aria-label": "Copy link video", onclick: () => copyVideoLink(a.videoId) })))))
+      : el("div", { class: "tr-muted tr-watch-none", text: c.lastCheckedAt ? "Chưa có video nào cao hơn hẳn mức thường ngày." : "Bấm nút làm mới để kiểm tra lần đầu." });
+    return el("div", { class: "tr-watch-item" + (alerts.length ? " has" : "") }, head, body);
+  }
+
+  async function addWatch() {
+    const W = st.watch, p = cur(); if (!p || W.busy) return;
+    const v = String(W.input || "").trim();
+    if (!v) { W.error = "Dán link kênh hoặc mã kênh vào ô trên."; render(); return; }
+    W.busy = true; W.error = null; render();
+    try {
+      const r = await api().watchAdd(p.id, v);
+      if (r.added) { W.input = ""; toast("Đã thêm kênh: " + (r.channel && r.channel.title ? r.channel.title : "")); await loadDash(); }
+      else W.error = r.reason || "Không thêm được kênh.";
+    } catch (e) { W.error = H.cleanIpcError(e); }
+    finally { W.busy = false; render(); loadQuota(); }
+  }
+
+  async function checkWatch(channelId) {
+    const W = st.watch, p = cur(); if (!p || W.checkingId) return;
+    W.checkingId = channelId || "all"; W.error = null; render();
+    try {
+      const r = await api().watchCheck(p.id, channelId || null);
+      const bits = ["Đã kiểm tra " + r.checked + " kênh"];
+      if (r.newAlerts) bits.push(r.newAlerts + " video mới đột biến");
+      if (r.failed) bits.push(r.failed + " kênh lỗi");
+      toast(bits.join(", ") + (r.stoppedByQuota ? ". Dừng sớm vì hết hạn mức." : "."), r.stoppedByQuota || r.failed ? "warning" : "success");
+      await loadDash();
+    } catch (e) { W.error = H.cleanIpcError(e); }
+    finally { W.checkingId = null; render(); loadQuota(); }
+  }
+
+  async function removeWatch(c) {
+    const p = cur(); if (!p) return;
+    const ok = await window.appConfirm({ title: "Bỏ theo dõi kênh?", message: "Bỏ theo dõi kênh \"" + (c.title || c.channelId) + "\"?", detail: "Danh sách video đã báo của kênh này cũng bị xóa.", confirmText: "Bỏ theo dõi" });
+    if (!ok) return;
+    try { await api().watchRemove(p.id, c.channelId); await loadDash(); render(); }
+    catch (e) { toast(H.cleanIpcError(e), "error"); }
   }
 
   function statCard(value, label, iconName, color) {
@@ -865,7 +1020,7 @@
   // ------------------------------------------------------------------ hành động
   async function select(id) {
     if (st.curId === id) return;
-    st.curId = id; st.tab = "dash"; st.cfgDraft = null; st.dash = null; st.search.results = null; st.search.error = null; st.ai.list = []; st.ai.viewId = null; st.ai.error = null;
+    st.curId = id; st.tab = "dash"; st.cfgDraft = null; st.dash = null; st.search.results = null; st.search.error = null; st.ai.list = []; st.ai.viewId = null; st.ai.error = null; st.quota = null; st.watch.error = null; st.watch.input = "";
     render();
     await loadDash(); render();
     // Xem dashboard thì xóa số "mới" của profile này (chỉ khi tab Trend đang mở thật sự)

@@ -54,7 +54,8 @@ import { pickClipStart } from "./sheet/test-render-channel.js";
 // Trend Research
 import * as trendStore from "./sheet/trend-store.js";
 import * as trendApi from "./sheet/trend-api.js";
-import { runScan, getDashboardData, searchByKeyword, exportToExcel, sanitizeExportFilters } from "./sheet/trend-research.js";
+import { runScan, getDashboardData, searchByKeyword, exportToExcel, sanitizeExportFilters, addWatchChannel, removeWatchChannel, checkWatchChannels } from "./sheet/trend-research.js";
+import { createQuotaTracker, quotaLevel } from "./sheet/yt-quota.js";
 import { startScheduler, stopScheduler } from "./sheet/trend-scheduler.js";
 import { analyzeVideos } from "./sheet/trend-ai-analysis.js";
 
@@ -3067,6 +3068,26 @@ ipcMain.handle("automation:stop", () => { stopAutomation(); return { ok: true };
 function getTrendGpmHost() {
   return gpmHostOf(loadSheetSettings().gpmHost);
 }
+
+// Đếm hạn mức YouTube API (ước tính theo lệnh app đã gửi), lưu cùng thư mục dữ liệu trend, không chứa key gốc.
+const ytQuota = createQuotaTracker({
+  io: {
+    read: () => { try { return JSON.parse(fs.readFileSync(trendStore.quotaFilePath(), "utf8")); } catch { return {}; } },
+    write: (d) => fs.writeFileSync(trendStore.quotaFilePath(), JSON.stringify(d, null, 2)),
+  },
+});
+trendApi.setQuotaTracker(ytQuota);
+
+ipcMain.handle("trend:quota", (event, { profileId } = {}) => {
+  const p = trendStore.getProfile(profileId);
+  if (!p || !p.apiKey) return { ok: true, hasKey: false };
+  const st = ytQuota.status(p.apiKey);
+  return { ok: true, hasKey: true, ...st, level: quotaLevel(st) };
+});
+
+ipcMain.handle("trend:watch-add", async (event, { profileId, input } = {}) => addWatchChannel(profileId, input));
+ipcMain.handle("trend:watch-remove", (event, { profileId, channelId } = {}) => removeWatchChannel(profileId, channelId));
+ipcMain.handle("trend:watch-check", async (event, { profileId, channelId } = {}) => checkWatchChannels(profileId, { onlyChannelId: channelId || null, log: (m) => console.log("[trend:watch]", m) }));
 
 ipcMain.handle("trend:list-profiles", () => {
   // Trả về profiles với apiKey thay bằng hasApiKey (không gửi key thật xuống renderer)
