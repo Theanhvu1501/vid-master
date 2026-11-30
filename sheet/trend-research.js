@@ -6,6 +6,9 @@ import * as store from "./trend-store.js";
 import * as api from "./trend-api.js";
 import { countMatches, missingPresets, sanitizeRules } from "./trend-rules.js";
 import { scrapeHomepage, scrapeTrending } from "./trend-scraper.js";
+import { getHomepageVideos } from "./trend-train.js";
+import { isGpmProfileBusy, withGpmProfileLock } from "./gpm-lock.js";
+import { autoDeepRounds } from "./trend-schedule.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -54,14 +57,15 @@ export class ProfileAlreadyScanningError extends Error {
  * @param {function} options.onProgress - Progress callback
  * @throws {ProfileAlreadyScanningError} if profile is already being scanned
  */
-export async function runScan(profileId, { gpmHost = "127.0.0.1:19995", log = console.log, onProgress } = {}) {
-  // Check per-profile lock FIRST
-  if (scanningProfiles.has(profileId)) {
-    throw new ProfileAlreadyScanningError(profileId);
+async function scanInternal(profileId, { gpmHost = "127.0.0.1:19995", log = console.log, onProgress, skipHomepage = false, alreadyLocked = false } = {}) {
+  // Check per-profile lock FIRST (runAutoScan đã giữ khóa thì truyền alreadyLocked)
+  if (!alreadyLocked) {
+    if (scanningProfiles.has(profileId)) {
+      throw new ProfileAlreadyScanningError(profileId);
+    }
+    // Acquire lock
+    scanningProfiles.add(profileId);
   }
-
-  // Acquire lock
-  scanningProfiles.add(profileId);
 
   try {
     const profile = store.getProfile(profileId);
@@ -82,14 +86,10 @@ export async function runScan(profileId, { gpmHost = "127.0.0.1:19995", log = co
 
     // 1. Scrape trang chủ (nếu có GPM profile)
     if (gpmProfileId) {
-      try {
+      // skipHomepage: quét tự động đã quét sâu trang chủ ở bước trước, khỏi mở GPM lần nữa
+      if (!skipHomepage) try {
         progress("Đang scrape trang chủ YouTube...");
-        const homepageVideos = await scrapeHomepage({
-          gpmHost,
-          gpmProfileId,
-          country,
-          log,
-        });
+        const homepageVideos = await withGpmProfileLock(gpmProfileId, () => scrapeHomepage({ gpmHost, gpmProfileId, country, log }));
 
         for (const v of homepageVideos) {
           allVideos.push({ ...v, sourceType: "homepage" });
@@ -105,12 +105,7 @@ export async function runScan(profileId, { gpmHost = "127.0.0.1:19995", log = co
     // 2. Scrape trending
     try {
       progress("Đang scrape trang Trending...");
-      const trendingVideos = await scrapeTrending({
-        gpmHost,
-        gpmProfileId,
-        country,
-        log,
-      });
+      const trendingVideos = await withGpmProfileLock(gpmProfileId, () => scrapeTrending({ gpmHost, gpmProfileId, country, log }));
 
       for (const v of trendingVideos) {
         allVideos.push({ ...v, sourceType: "trending_scrape" });
@@ -203,7 +198,91 @@ export async function runScan(profileId, { gpmHost = "127.0.0.1:19995", log = co
       },
     };
   } finally {
-    // ALWAYS release per-profile lock, even on error/timeout
+    // ALWAYS release per-profile lock, even on error/timeout (trừ khi nơi gọi đang giữ khóa và tự nhả)
+    if (!alreadyLocked) scanningProfiles.delete(profileId);
+  }
+}
+
+/** Quét nhanh (nút ▶ và cách cũ): trang chủ, Trending, API. */
+export function runScan(profileId, options = {}) {
+  return scanInternal(profileId, options);
+}
+
+/** GPM profile của kênh này đang bận (train/quét tay): lịch tự động bỏ qua lượt này, không ghi là đã thử, 5 phút sau thử lại. */
+export class GpmBusyScanError extends ProfileAlreadyScanningError {
+  constructor(profileId) {
+    super(profileId);
+    this.name = "GpmBusyScanError";
+    this.message = "GPM profile đang bận (train hoặc quét tay), thử lại sau";
+  }
+}
+
+/**
+ * Quét TỰ ĐỘNG theo lịch. Làm nhiều hơn quét nhanh:
+ *  1. Quét sâu trang chủ N vòng (tải lại, lướt dài, bấm chip chủ đề, xem thử video giữa vòng) và thu cột gợi ý bên phải, rồi lưu kèm số liệu.
+ *     N lấy từ autoDeepRounds của profile (mặc định 2; 0 hoặc không có GPM profile thì bỏ bước này).
+ *  2. Quét nhanh phần còn lại (Trending, API), bỏ phần trang chủ vì bước 1 đã làm.
+ *  3. Làm mới view/sub của video đã lưu để có tốc độ tăng view.
+ * Giữ khóa profile suốt cả 3 bước (quét tay cùng lúc sẽ bị từ chối) và dùng chung khóa GPM với train.
+ * deps chỉ để test.
+ */
+export async function runAutoScan(profileId, { gpmHost = "127.0.0.1:19995", log = console.log, onProgress, deps = {} } = {}) {
+  if (scanningProfiles.has(profileId)) throw new ProfileAlreadyScanningError(profileId);
+  const profile = store.getProfile(profileId);
+  if (!profile) throw new Error(`Profile không tồn tại: ${profileId}`);
+  if (profile.gpmProfileId && isGpmProfileBusy(profile.gpmProfileId)) throw new GpmBusyScanError(profileId);
+
+  const getHome = deps.getHomepageVideos || getHomepageVideos;
+  const saveRec = deps.saveRecommendedVideos || saveRecommendedVideos;
+  const refresh = deps.refreshStoredVideos || refreshStoredVideos;
+  const scan = deps.scan || scanInternal;
+
+  const rounds = autoDeepRounds(profile);
+  const deep = !!profile.gpmProfileId && rounds > 0;
+
+  scanningProfiles.add(profileId);
+  try {
+    let extraHot = 0;
+    const info = { deepFound: 0, deepSaved: 0, suggestedSaved: 0, refreshed: 0 };
+
+    if (deep) {
+      const sug = new Map();
+      try {
+        log(`[auto] Quét sâu trang chủ ${rounds} vòng...`);
+        const r = await getHome({
+          gpmProfileId: profile.gpmProfileId, gpmHost, rounds, watchBetween: true,
+          onProgress: (p) => onProgress?.({ step: 1, totalSteps: 3, message: p && p.message ? p.message : "Quét sâu trang chủ..." }),
+          onSuggested: (list) => { for (const v of list || []) if (v && v.videoId) sug.set(v.videoId, { videoId: v.videoId, seenCount: ((sug.get(v.videoId) || {}).seenCount || 0) + 1 }); },
+        });
+        if (r && r.ok) {
+          info.deepFound = r.videos.length;
+          const home = await saveRec(profileId, r.videos, { source: "homepage", log });
+          info.deepSaved = home.saved; extraHot += home.hotNew || 0;
+          if (sug.size) {
+            try { const sg = await saveRec(profileId, [...sug.values()], { source: "suggested", log }); info.suggestedSaved = sg.saved; extraHot += sg.hotNew || 0; }
+            catch (e) { log("[auto] Không lưu được video từ cột gợi ý: " + e.message); }
+          }
+        } else {
+          log("[auto] Quét sâu trang chủ không được: " + ((r && r.error) || "không rõ") + ". Chạy tiếp phần còn lại.");
+        }
+      } catch (e) {
+        log("[auto] Lỗi quét sâu trang chủ: " + e.message + ". Chạy tiếp phần còn lại.");
+      }
+    }
+
+    // Đã quét sâu (dù lỗi) thì không mở GPM lần nữa chỉ để đọc trang chủ
+    const base = await scan(profileId, { gpmHost, log, onProgress, skipHomepage: deep, alreadyLocked: true });
+
+    try {
+      onProgress?.({ step: 3, totalSteps: 3, message: "Làm mới số liệu video đã lưu..." });
+      const rf = await refresh(profileId, { maxAgeDays: 30, log });
+      info.refreshed = rf.refreshed || 0; extraHot += rf.hotNew || 0;
+    } catch (e) {
+      log("[auto] Không làm mới được số liệu video cũ: " + e.message);
+    }
+
+    return { ...base, hotNew: (base.hotNew || 0) + extraHot, ...info, deep };
+  } finally {
     scanningProfiles.delete(profileId);
   }
 }

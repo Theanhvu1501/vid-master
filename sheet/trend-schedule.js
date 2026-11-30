@@ -37,12 +37,25 @@ export function sanitizeHours(v) {
 
 export const sanitizeScanTz = (v) => (v === "market" ? "market" : "local");
 
+// Tự động quét: autoScan (bật/tắt, mặc định bật) và autoDeepRounds (số vòng quét sâu trang chủ mỗi lần tự quét, 0 = chỉ quét nhanh).
+export const AUTO_DEEP_DEFAULT = 2;
+export const AUTO_DEEP_MAX = 6;
+export const autoScanEnabled = (profile) => !profile || profile.autoScan !== false;
+export function autoDeepRounds(profile) {
+  const raw = profile ? profile.autoDeepRounds : undefined;
+  if (raw === undefined || raw === null || raw === "") return AUTO_DEEP_DEFAULT;
+  const n = Math.floor(Number(raw));
+  return Number.isFinite(n) ? Math.min(AUTO_DEEP_MAX, Math.max(0, n)) : AUTO_DEEP_DEFAULT;
+}
+
 /** Chuẩn hóa các trường lịch của một profile từ dữ liệu giao diện. Chỉ đụng trường nào có mặt. */
 export function normalizeScheduleFields(obj) {
   if (!obj || typeof obj !== "object") return obj;
   const out = { ...obj };
   if ("scanHours" in out) out.scanHours = sanitizeHours(out.scanHours);
   if ("scanTz" in out) out.scanTz = sanitizeScanTz(out.scanTz);
+  if ("autoScan" in out) out.autoScan = out.autoScan !== false;
+  if ("autoDeepRounds" in out) out.autoDeepRounds = autoDeepRounds({ autoDeepRounds: out.autoDeepRounds });
   return out;
 }
 

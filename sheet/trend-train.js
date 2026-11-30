@@ -5,6 +5,7 @@
 
 import { connectProfile } from "./gpm-client.js";
 import { collectHomepageDeep, parseRelatedColumn } from "./trend-scraper.js";
+import { withGpmProfileLock, isGpmProfileBusy } from "./gpm-lock.js";
 
 const WATCH_DURATION_MIN = 45_000;  // tối thiểu 45 giây
 const WATCH_DURATION_MAX = 120_000; // tối đa 2 phút
@@ -14,22 +15,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // GPM host mặc định
 const GPM_HOST = "127.0.0.1:19995";
 
-// connectProfile ĐÓNG phiên đang mở của profile rồi mở lại, nên 2 việc cùng dùng 1 profile sẽ cắt ngang nhau.
-// Giữ danh sách profile đang bận để từ chối việc thứ hai thay vì làm hỏng việc đang chạy.
-const busyProfiles = new Set();
-export const isGpmProfileBusy = (id) => busyProfiles.has(id);
-async function withProfileLock(id, fn) {
-  if (busyProfiles.has(id)) throw new Error("GPM profile này đang chạy một tác vụ khác (train/quét). Đợi xong rồi thử lại.");
-  busyProfiles.add(id);
-  try { return await fn(); } finally { busyProfiles.delete(id); }
-}
+// Khóa chống hai việc cùng đóng/mở một GPM profile nằm ở gpm-lock.js (dùng chung với quét tự động theo lịch).
+const withProfileLock = withGpmProfileLock;
+export { isGpmProfileBusy };
 
 /** Mở một video bằng ĐÚNG GPM profile của kênh trắng (đã đăng nhập, đúng proxy) để xem như người dùng thật. */
-export async function openVideoInProfile({ gpmProfileId, videoId }) {
+export async function openVideoInProfile({ gpmProfileId, videoId, gpmHost = GPM_HOST }) {
   if (!gpmProfileId) throw new Error("Profile chưa chọn GPM profile");
   if (!/^[a-zA-Z0-9_-]{11}$/.test(String(videoId || ""))) throw new Error("Mã video không hợp lệ");
   return withProfileLock(gpmProfileId, async () => {
-    const { page } = await connectProfile(GPM_HOST, gpmProfileId);
+    const { page } = await connectProfile(gpmHost, gpmProfileId);
     await page.goto("https://www.youtube.com/watch?v=" + videoId, { waitUntil: "domcontentloaded", timeout: 30000 });
     return { ok: true };
   });
@@ -50,7 +45,7 @@ export async function trainProfile(opts) {
   return withProfileLock(opts.gpmProfileId, () => trainProfileUnlocked(opts));
 }
 
-async function trainProfileUnlocked({ gpmProfileId, keywords, videosPerKeyword = 2, suggestedPerVideo = 2, onProgress = () => {}, onSuggested = null }) {
+async function trainProfileUnlocked({ gpmProfileId, gpmHost = GPM_HOST, keywords, videosPerKeyword = 2, suggestedPerVideo = 2, onProgress = () => {}, onSuggested = null }) {
 
   const errors = [];
   let watched = 0;
@@ -58,7 +53,7 @@ async function trainProfileUnlocked({ gpmProfileId, keywords, videosPerKeyword =
 
   try {
     onProgress({ step: "connect", message: "Đang kết nối GPM profile..." });
-    const conn = await connectProfile(GPM_HOST, gpmProfileId);
+    const conn = await connectProfile(gpmHost, gpmProfileId);
     page = conn.page;
     browser = conn.browser;
 
@@ -369,10 +364,10 @@ export async function getHomepageVideos(opts) {
   return withProfileLock(opts.gpmProfileId, () => getHomepageVideosUnlocked(opts));
 }
 
-async function getHomepageVideosUnlocked({ gpmProfileId, rounds = 4, watchBetween = true, onProgress = () => {}, onSuggested = null }) {
+async function getHomepageVideosUnlocked({ gpmProfileId, gpmHost = GPM_HOST, rounds = 4, watchBetween = true, onProgress = () => {}, onSuggested = null }) {
   try {
     onProgress({ step: "connect", message: "Đang kết nối GPM profile..." });
-    const { page } = await connectProfile(GPM_HOST, gpmProfileId);
+    const { page } = await connectProfile(gpmHost, gpmProfileId);
 
     const between = watchBetween ? async (pg, r) => {
       onProgress({ step: "watch", message: `Sau vòng ${r + 1}: xem thử 1 video trên trang chủ...` });

@@ -3158,7 +3158,7 @@ ipcMain.handle("trend:train", async (event, { profileId, gpmProfileId, keywords,
   const { saveRecommendedVideos } = await import("./sheet/trend-research.js");
   const send = (data) => mainWindow?.webContents?.send("trend:train-progress", data);
   const col = newSuggestedCollector();
-  const r = await trainProfile({ gpmProfileId, keywords, videosPerKeyword, onProgress: send, onSuggested: col.add });
+  const r = await trainProfile({ gpmProfileId, gpmHost: getTrendGpmHost(), keywords, videosPerKeyword, onProgress: send, onSuggested: col.add });
   const sug = col.list();
   if (profileId && sug.length) {
     try {
@@ -3179,7 +3179,7 @@ ipcMain.handle("trend:homepage", async (event, { profileId, rounds } = {}) => {
   const { saveRecommendedVideos } = await import("./sheet/trend-research.js");
   const send = (data) => mainWindow?.webContents?.send("trend:train-progress", data);
   const col = newSuggestedCollector();
-  const r = await getHomepageVideos({ gpmProfileId: profile.gpmProfileId, rounds: Math.min(Math.max(parseInt(rounds, 10) || 4, 1), 10), onProgress: send, onSuggested: col.add });
+  const r = await getHomepageVideos({ gpmProfileId: profile.gpmProfileId, gpmHost: getTrendGpmHost(), rounds: Math.min(Math.max(parseInt(rounds, 10) || 4, 1), 10), onProgress: send, onSuggested: col.add });
   if (!r.ok) return r;
   send({ step: "save", message: "Đang lấy view/sub và mức thường ngày của kênh cho " + r.videos.length + " video..." });
   const home = await saveRecommendedVideos(profileId, r.videos, { source: "homepage" });
@@ -3208,7 +3208,7 @@ ipcMain.handle("trend:open-video", async (event, { profileId, videoId } = {}) =>
   const profile = trendStore.getProfile(profileId);
   if (!profile) throw new Error("Profile không tồn tại");
   const { openVideoInProfile } = await import("./sheet/trend-train.js");
-  return await openVideoInProfile({ gpmProfileId: profile.gpmProfileId, videoId });
+  return await openVideoInProfile({ gpmProfileId: profile.gpmProfileId, gpmHost: getTrendGpmHost(), videoId });
 });
 
 // Copy link video vào clipboard (chỉ nhận mã video hợp lệ, tự dựng link, không nhận chuỗi tùy ý)

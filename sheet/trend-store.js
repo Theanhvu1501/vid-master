@@ -8,7 +8,7 @@ import path from "path";
 import crypto from "crypto";
 import { outlierRatio, computeVelocity } from "./trend-metrics.js";
 import { matchesRule, hasConditions, defaultRules } from "./trend-rules.js";
-import { usesFixedHours, nextScanByHours, normalizeScheduleFields } from "./trend-schedule.js";
+import { usesFixedHours, nextScanByHours, normalizeScheduleFields, autoScanEnabled } from "./trend-schedule.js";
 
 // Lấy electron app nếu chạy trong main process.
 // Dùng dynamic import trong function để không throw khi chạy trong plain Node (tests).
@@ -496,6 +496,7 @@ export function updateLastScan(profileId) {
 export function getNextScanTime(profileId) {
   const profile = getProfile(profileId);
   if (!profile) return null;
+  if (!autoScanEnabled(profile)) return null; // tắt tự động quét
 
   const schedule = loadSchedule();
   const lastRun = schedule.lastRun[profileId];

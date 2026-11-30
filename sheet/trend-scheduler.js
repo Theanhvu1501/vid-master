@@ -5,8 +5,8 @@
  */
 
 import { loadProfiles, loadSchedule, saveSchedule } from "./trend-store.js";
-import { runScan as defaultRunScan, ProfileAlreadyScanningError } from "./trend-research.js";
-import { usesFixedHours, isDueByHours } from "./trend-schedule.js";
+import { runAutoScan as defaultRunScan, ProfileAlreadyScanningError } from "./trend-research.js";
+import { usesFixedHours, isDueByHours, autoScanEnabled } from "./trend-schedule.js";
 
 /** Check interval: 5 minutes */
 const CHECK_INTERVAL_MS = 5 * 60 * 1000;
@@ -14,8 +14,8 @@ const CHECK_INTERVAL_MS = 5 * 60 * 1000;
 /** Initial startup delay: 30 seconds */
 const STARTUP_DELAY_MS = 30 * 1000;
 
-/** Default scan timeout: 15 minutes. Prevents a hanging scan from freezing the scheduler forever. */
-const DEFAULT_SCAN_TIMEOUT_MS = 15 * 60 * 1000;
+/** Default scan timeout: 30 minutes (quét tự động gồm quét sâu nhiều vòng có xem video + làm mới số liệu).  Prevents a hanging scan from freezing the scheduler forever. */
+const DEFAULT_SCAN_TIMEOUT_MS = 30 * 60 * 1000;
 
 let intervalId = null;
 let startupTimerId = null;
@@ -33,6 +33,11 @@ let isRunning = false; // Re-entrancy guard for the entire tick
 export function isDue(profile, lastRunIso, nowMs) {
   // Profile without apiKey is never due
   if (!profile || !profile.apiKey) {
+    return false;
+  }
+
+  // Người dùng tắt tự động quét cho profile này
+  if (!autoScanEnabled(profile)) {
     return false;
   }
 
@@ -196,6 +201,8 @@ async function runTick({ gpmHost, log, onScanComplete, mainWindow, runScanFn, sc
             success: true,
             totalVideos: result.totalVideos,
             hotNew: result.hotNew,
+            deepFound: result.deepFound || 0,
+            refreshed: result.refreshed || 0,
             bySource: result.bySource,
           });
         }

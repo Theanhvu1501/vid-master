@@ -635,6 +635,7 @@
       name: p ? p.name : "", country: p ? p.country : "US", apiKey: "", gpmProfileId: p ? (p.gpmProfileId || "") : "",
       proxy: p ? (p.proxy || "") : "", scansPerDay: p ? (p.scansPerDay || 4) : 4,
       scanHours: p && Array.isArray(p.scanHours) ? p.scanHours.slice() : [], scanTz: p && p.scanTz === "market" ? "market" : "local",
+      autoScan: p ? p.autoScan !== false : true, autoDeepRounds: p && p.autoDeepRounds != null ? p.autoDeepRounds : 2,
       categories: p ? (p.categories || []) : [],
     });
 
@@ -678,6 +679,7 @@
         field("Quốc gia *", country, "Lấy xu hướng của nước nào."),
         field("Số lần quét / ngày", scans, "Mặc định: quét cách đều nhau (4 lần = mỗi 6 giờ). Chỉ dùng khi KHÔNG chọn giờ cố định bên dưới.")),
       hoursPicker(d),
+      autoSection(d),
       field("YouTube API Key v3" + (creating ? " *" : ""), key,
         el("span", {}, "Lấy miễn phí ở ", el("a", { href: "https://console.cloud.google.com/apis/library/youtube.googleapis.com", target: "_blank", rel: "noopener" }, "Google Cloud Console"), ". Key lưu mã hóa trên máy.")),
       field("Chủ đề quan tâm", catBox, "Chọn các chủ đề để lọc video. Bỏ trống = tất cả chủ đề."),
@@ -688,8 +690,29 @@
 
   // Mô tả lịch quét của profile để hiện trên thẻ/tiêu đề
   function scheduleText(p) {
+    if (p.autoScan === false) return "Tắt tự quét";
     const hs = (Array.isArray(p.scanHours) ? p.scanHours : []).filter((h) => Number.isInteger(h) && h >= 0 && h <= 23).sort((a, b) => a - b);
     return hs.length ? hs.map((h) => h + "h").join(", ") + (p.scanTz === "market" ? " (giờ thị trường)" : "") : (p.scansPerDay || 1) + " lần/ngày";
+  }
+
+  // Cấu hình quét TỰ ĐỘNG: bật/tắt, và mỗi lần tự quét thì quét sâu trang chủ mấy vòng (cần GPM profile)
+  function autoSection(d) {
+    const on = el("input", { type: "checkbox", id: "tr-auto-on" }); on.checked = d.autoScan !== false;
+    const rounds = el("select", { id: "tr-auto-rounds", "aria-label": "Số vòng quét sâu mỗi lần tự quét" },
+      [0, 1, 2, 3, 4, 5, 6].map((n) => el("option", { value: String(n), text: n === 0 ? "Không quét sâu (chỉ quét nhanh)" : n + " vòng" + (n === 2 ? " (mặc định)" : "") })));
+    rounds.value = String(Number.isFinite(Number(d.autoDeepRounds)) ? d.autoDeepRounds : 2);
+    const hint = el("div", { class: "ccu-help" });
+    const paint = () => {
+      rounds.disabled = !d.autoScan;
+      hint.textContent = !d.autoScan ? "Đã tắt: app không tự quét profile này (vẫn bấm quét tay được)."
+        : "Mỗi lần đến lịch, app mở GPM profile, quét sâu trang chủ (có xem thử video, thu cột gợi ý), rồi quét nhanh và làm mới số liệu video cũ để tính tốc độ tăng view. Cần chọn GPM profile ở trên; không có thì chỉ quét nhanh bằng API. Mỗi lần có thể mất vài phút và chỉ chạy khi app đang mở.";
+    };
+    on.addEventListener("change", () => { d.autoScan = on.checked; paint(); });
+    rounds.addEventListener("change", () => { d.autoDeepRounds = parseInt(rounds.value, 10); });
+    paint();
+    return el("div", { class: "ccu-group tr-auto" }, el("label", { text: "Quét tự động" }),
+      el("label", { class: "tr-check" }, on, el("span", { text: "Tự động quét theo lịch" })),
+      el("label", { class: "tr-field" }, el("span", { text: "Quét sâu trang chủ mỗi lần tự quét" }), rounds), hint);
   }
 
   // Chọn giờ quét cố định: một ô gọn một dòng, bấm vào mới xổ bảng chọn giờ (tiết kiệm chỗ).
@@ -826,7 +849,7 @@
         const t = await api().testApiKey(key);
         if (!t || !t.ok) { say("API key không hợp lệ: " + ((t && t.error) || "lỗi"), "err"); saveBtn.disabled = false; return; }
       }
-      const body = { name, country: d.country, gpmProfileId: d.gpmProfileId || null, proxy: d.proxy.trim() || null, scansPerDay: d.scansPerDay, scanHours: d.scanHours, scanTz: d.scanTz, categories: d.categories.length ? d.categories : null };
+      const body = { name, country: d.country, gpmProfileId: d.gpmProfileId || null, proxy: d.proxy.trim() || null, scansPerDay: d.scansPerDay, scanHours: d.scanHours, scanTz: d.scanTz, autoScan: d.autoScan, autoDeepRounds: d.autoDeepRounds, categories: d.categories.length ? d.categories : null };
       if (key) body.apiKey = key;
       let id = p && p.id;
       if (p) await api().updateProfile(p.id, body);
