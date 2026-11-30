@@ -32,7 +32,7 @@ export async function createChannelOne(page, plan, log, wait = randomDelay) {
   await wait(1000, 2000);
   await page.click(xp('(//*[@id="radioContainer"])[2]'), { timeout: T });              // không dành cho trẻ em
   await wait(1000, 2000);
-  await page.click(xp('//*[@id="uploads"]/span'), { timeout: T });                     // mặc định khi tải lên
+  await page.click(xp('//*[@id="uploads"]'), { timeout: T });                          // mặc định khi tải lên
   await wait(1000, 2000);
   if (plan.videoDescription) {
     await page.locator(xp('//*[@id="description-textarea"]/div/textarea')).fill(plan.videoDescription, { timeout: T });
@@ -54,10 +54,14 @@ export async function createChannelOne(page, plan, log, wait = randomDelay) {
   log("tuỳ chỉnh kênh (tên, handle, mô tả)");
   await page.click("#menu-paper-icon-item-7", { timeout: T });                         // Tuỳ chỉnh kênh
   await wait(4000, 6000);
-  await page.locator(xp('(//*[@id="child-input"]/input)[1]')).fill(plan.title, { timeout: T });
+  const nameInput = page.locator(xp("//input[@placeholder='Enter channel name']"));
+  await nameInput.click({ timeout: T });
+  await nameInput.fill(plan.title, { timeout: T });
   await wait(1000, 2000);
   if (plan.handle) {
-    await page.locator(xp('//*[@id="child-input"]/div/input')).fill(plan.handle, { timeout: T });
+    const handleInput = page.locator(xp('//ytcp-channel-editing-channel-handle//input'));
+    await handleInput.click({ timeout: T });
+    await handleInput.fill(plan.handle, { timeout: T });
     await wait(3000, 4000);
   }
   if (plan.description) {
