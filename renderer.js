@@ -184,7 +184,6 @@ async function loadAccountMenu() {
     const nameEl = document.getElementById("user-name");
     const avatarEl = document.getElementById("user-avatar");
     const dropdownName = document.getElementById("user-dropdown-name");
-    const dropdownRole = document.getElementById("user-dropdown-role");
     const logoutBtn = document.getElementById("logout-menu-item");
     const dotEl = document.getElementById("user-dot");
     const expiryEl = document.getElementById("user-expiry");
@@ -194,20 +193,11 @@ async function loadAccountMenu() {
       if (nameEl) nameEl.textContent = name;
       if (avatarEl) avatarEl.textContent = name.charAt(0).toUpperCase();
       if (dropdownName) dropdownName.textContent = name;
-      if (dropdownRole) {
-        // Có hạn thì hiện ngay dưới vai trò: "user · còn 12 ngày (đến 27/12/2026)". Dùng textContent để không chèn HTML.
-        let txt = a.role || "";
-        if (badge?.dateLabel) {
-          txt += (txt ? " · " : "") + badge.text + " (đến " + badge.dateLabel + ")";
-        }
-        dropdownRole.textContent = txt;
-      }
       if (logoutBtn) logoutBtn.style.display = "";
     } else {
       if (nameEl) nameEl.textContent = "Chưa đăng nhập";
       if (avatarEl) avatarEl.textContent = "?";
       if (dropdownName) dropdownName.textContent = "Chưa đăng nhập";
-      if (dropdownRole) dropdownRole.textContent = "";
       if (logoutBtn) logoutBtn.style.display = "none";
     }
     if (a?.loggedIn && badge?.title) {
