@@ -192,6 +192,13 @@ body {
 .user-dropdown-header { padding: 10px 12px; border-bottom: 1px solid var(--border-default); margin-bottom: 4px; }
 .user-dropdown-header strong { display: block; font-size: 13px; color: var(--text-primary); }
 .user-dropdown-header span { font-size: 11px; color: var(--text-muted); }
+.user-machine { padding: 8px 12px 10px; }
+.user-machine[hidden] { display: none; }
+.user-machine-label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-muted); margin-bottom: 4px; }
+.user-machine-row { display: flex; align-items: center; gap: 8px; }
+.user-machine-id { flex: 1; min-width: 0; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-machine-copy { flex: none; font-size: 11px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border-default); background: var(--bg-tertiary); color: var(--text-primary); cursor: pointer; }
+.user-machine-copy:hover { background: var(--bg-hover); }
 
 /* Settings Button */
 .btn-settings {
@@ -2864,6 +2871,14 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
               <strong id="user-dropdown-name">Tài khoản</strong>
               <span id="user-dropdown-role"></span>
             </div>
+            <div class="user-machine" id="user-machine" hidden>
+              <span class="user-machine-label">Mã máy</span>
+              <div class="user-machine-row">
+                <code class="user-machine-id" id="user-machine-id"></code>
+                <button type="button" class="user-machine-copy" id="user-machine-copy" onclick="copyMachineId()">Copy</button>
+              </div>
+            </div>
+            <div class="settings-divider"></div>
             <button class="settings-menu-item" onclick="openNewWindow(); closeUserMenu();">
               <span class="icon">🖥️</span>
               <span>Mở cửa sổ mới</span>

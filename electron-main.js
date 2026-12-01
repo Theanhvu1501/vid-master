@@ -2571,7 +2571,17 @@ ipcMain.handle("sheet:save-settings", async (e, s) => {
 ipcMain.handle("account:get", () => {
   const u = sessionMgr.getUser();
   // expiresAt: "YYYY-MM-DD" | null (không giới hạn / admin); daysLeft: số ngày còn dùng được (tính cả ngày hạn) | null
-  return { loggedIn: sessionMgr.isLoggedIn(), username: u?.username || "", displayName: u?.displayName || u?.username || "", role: u?.role || "", expiresAt: u?.expiresAt || null, daysLeft: Number.isFinite(u?.daysLeft) ? u.daysLeft : null };
+  return { loggedIn: sessionMgr.isLoggedIn(), username: u?.username || "", displayName: u?.displayName || u?.username || "", role: u?.role || "", expiresAt: u?.expiresAt || null, daysLeft: Number.isFinite(u?.daysLeft) ? u.daysLeft : null, machineId: getMachineId() };
+});
+ipcMain.handle("account:copy-machine-id", () => {
+  try {
+    const id = getMachineId();
+    if (!id || id === "ERROR") return { ok: false };
+    clipboard.writeText(id);
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
 });
 ipcMain.handle("permissions:get", () => {
   const appFeatures = sessionMgr.getAppFeatures();

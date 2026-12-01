@@ -227,7 +227,28 @@ async function loadAccountMenu() {
       if (dotEl) dotEl.hidden = true;
       if (expiryEl) expiryEl.hidden = true;
     }
+    const machineEl = document.getElementById("user-machine");
+    const machineIdEl = document.getElementById("user-machine-id");
+    const shortId = window.AccountBadge?.shortMachineId?.(a?.machineId) || "";
+    if (machineEl) machineEl.hidden = !shortId;
+    if (machineIdEl) machineIdEl.textContent = shortId;
   } catch { /* không quan trọng */ }
+}
+
+async function copyMachineId() {
+  const btn = document.getElementById("user-machine-copy");
+  const toast = (m, kind) => { if (typeof appToast === "function") appToast(m, { kind }); };
+  try {
+    const r = await window.electronAPI?.sheet?.accountCopyMachineId?.();
+    if (!r?.ok) throw new Error("copy failed");
+    toast("Đã copy mã máy", "success");
+    if (btn) {
+      btn.textContent = "Đã copy";
+      setTimeout(() => { btn.textContent = "Copy"; }, 2000);
+    }
+  } catch {
+    toast("Không copy được mã máy", "error");
+  }
 }
 
 function toggleUserMenu() {

@@ -137,6 +137,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     monitorStatus: () => ipcRenderer.invoke("monitor:get-status"),
     // Tài khoản đang đăng nhập trên máy này
     accountGet: () => ipcRenderer.invoke("account:get"),
+    accountCopyMachineId: () => ipcRenderer.invoke("account:copy-machine-id"),
     accountLogout: () => ipcRenderer.invoke("account:logout"),
     onMonitorStatus: (cb) => ipcRenderer.on("monitor:status", (e, data) => cb(data)),
     onChannelsChanged: (cb) => ipcRenderer.on("channels:changed", () => cb()),
