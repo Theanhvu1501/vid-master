@@ -186,6 +186,8 @@ async function loadAccountMenu() {
     const dropdownName = document.getElementById("user-dropdown-name");
     const dropdownRole = document.getElementById("user-dropdown-role");
     const logoutBtn = document.getElementById("logout-menu-item");
+    const dotEl = document.getElementById("user-dot");
+    const expiryEl = document.getElementById("user-expiry");
     if (a?.loggedIn) {
       const name = a.displayName || a.username || "Tài khoản";
       if (nameEl) nameEl.textContent = name;
@@ -207,6 +209,23 @@ async function loadAccountMenu() {
       if (dropdownName) dropdownName.textContent = "Chưa đăng nhập";
       if (dropdownRole) dropdownRole.textContent = "";
       if (logoutBtn) logoutBtn.style.display = "none";
+    }
+    const badge = window.AccountBadge?.formatExpiry({ expiresAt: a?.expiresAt, daysLeft: a?.daysLeft });
+    if (a?.loggedIn && badge?.title) {
+      if (dotEl) {
+        dotEl.hidden = false;
+        dotEl.className = "user-dot " + (badge.level === "none" ? "ok" : badge.level);
+        dotEl.title = badge.title;
+      }
+      if (expiryEl) {
+        expiryEl.hidden = badge.level === "none";
+        expiryEl.className = "user-expiry " + badge.level;
+        expiryEl.textContent = badge.text;
+        expiryEl.title = badge.title;
+      }
+    } else {
+      if (dotEl) dotEl.hidden = true;
+      if (expiryEl) expiryEl.hidden = true;
     }
   } catch { /* không quan trọng */ }
 }
@@ -244,6 +263,8 @@ document.addEventListener("click", (e) => {
 });
 
 window.addEventListener("DOMContentLoaded", loadAccountMenu);
+// Hạn dùng đổi theo ngày: nạp lại mỗi 60 phút để chip không bị cũ.
+setInterval(loadAccountMenu, 60 * 60 * 1000);
 
 async function checkForAppUpdate() {
   if (!checkElectronAPI()) return;
