@@ -31,6 +31,7 @@ test("formatExpiry: không có hạn thì chỉ chấm xanh, tooltip Không gi�
   assert.equal(r.text, "");
   assert.equal(r.level, "none");
   assert.equal(r.title, "Không giới hạn");
+  assert.equal(r.dateLabel, "");
 });
 
 test("formatExpiry: thiếu daysLeft thì tự tính theo ngày máy, tính cả ngày hạn", () => {
@@ -42,9 +43,10 @@ test("formatExpiry: thiếu daysLeft thì tự tính theo ngày máy, tính cả
   assert.equal(past.level, "expired", "hạn hôm qua thì đã hết");
 });
 
-test("formatExpiry: tooltip đúng dd/mm/yyyy", () => {
+test("formatExpiry: tooltip và dateLabel đúng dd/mm/yyyy", () => {
   assert.equal(formatExpiry({ expiresAt: "2026-12-27", daysLeft: 12 }).title, "Hạn dùng: 27/12/2026 (còn 12 ngày)");
   assert.equal(formatExpiry({ expiresAt: "2026-12-27", daysLeft: 0 }).title, "Hạn dùng: 27/12/2026 (đã hết hạn)");
+  assert.equal(formatExpiry({ expiresAt: "2026-12-27", daysLeft: 12 }).dateLabel, "27/12/2026");
 });
 
 test("formatExpiry: expiresAt rác thì không báo bừa Không giới hạn", () => {
@@ -52,6 +54,7 @@ test("formatExpiry: expiresAt rác thì không báo bừa Không giới hạn", 
   assert.equal(r.text, "");
   assert.equal(r.level, "none");
   assert.equal(r.title, "");
+  assert.equal(r.dateLabel, "");
 });
 
 test("formatExpiry: daysLeft lẻ được làm tròn lên", () => {

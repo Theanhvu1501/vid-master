@@ -188,6 +188,7 @@ async function loadAccountMenu() {
     const logoutBtn = document.getElementById("logout-menu-item");
     const dotEl = document.getElementById("user-dot");
     const expiryEl = document.getElementById("user-expiry");
+    const badge = window.AccountBadge?.formatExpiry({ expiresAt: a?.expiresAt, daysLeft: a?.daysLeft });
     if (a?.loggedIn) {
       const name = a.displayName || a.username || "Tài khoản";
       if (nameEl) nameEl.textContent = name;
@@ -196,9 +197,8 @@ async function loadAccountMenu() {
       if (dropdownRole) {
         // Có hạn thì hiện ngay dưới vai trò: "user · còn 12 ngày (đến 27/12/2026)". Dùng textContent để không chèn HTML.
         let txt = a.role || "";
-        if (a.expiresAt && Number.isFinite(a.daysLeft)) {
-          const [y, m, d] = String(a.expiresAt).split("-");
-          txt += (txt ? " · " : "") + (a.daysLeft <= 0 ? "đã hết hạn" : "còn " + a.daysLeft + " ngày") + " (đến " + d + "/" + m + "/" + y + ")";
+        if (badge?.dateLabel) {
+          txt += (txt ? " · " : "") + badge.text + " (đến " + badge.dateLabel + ")";
         }
         dropdownRole.textContent = txt;
       }
@@ -210,7 +210,6 @@ async function loadAccountMenu() {
       if (dropdownRole) dropdownRole.textContent = "";
       if (logoutBtn) logoutBtn.style.display = "none";
     }
-    const badge = window.AccountBadge?.formatExpiry({ expiresAt: a?.expiresAt, daysLeft: a?.daysLeft });
     if (a?.loggedIn && badge?.title) {
       if (dotEl) {
         dotEl.hidden = false;

@@ -16,8 +16,8 @@
     const date = parseExpiry(expiresAt);
     if (!date) {
       return expiresAt
-        ? { text: "", level: "none", title: "" }
-        : { text: "", level: "none", title: "Không giới hạn" };
+        ? { text: "", level: "none", title: "", dateLabel: "" }
+        : { text: "", level: "none", title: "Không giới hạn", dateLabel: "" };
     }
     const left = Number.isFinite(daysLeft)
       ? daysLeft
@@ -30,6 +30,7 @@
       text: expired ? "đã hết hạn" : "còn " + days + " ngày",
       level: expired ? "expired" : days <= 3 ? "warn" : "ok",
       title: "Hạn dùng: " + dd + "/" + mm + "/" + date.y + (expired ? " (đã hết hạn)" : " (còn " + days + " ngày)"),
+      dateLabel: dd + "/" + mm + "/" + date.y,
     };
   }
 
