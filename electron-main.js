@@ -15,7 +15,7 @@ import { createSheetRunner } from "./sheet/sheet-runner.js";
 import { createWebStore, createDiskStore } from "./sheet/web-store.js";
 import { planProxySync, addrOfProxy } from "./sheet/proxy-sync.js";
 import { parseScheduledISO, formatStamp } from "./sheet/schedule-slots.js";
-import { testGpmConnection, connectAndOpenStudio, connectProfile, getGpmApiVersion, listGpmGroups, listGpmProfilesFull, createGpmProfile, updateGpmProfileProxy } from "./sheet/gpm-client.js";
+import { testGpmConnection, connectAndOpenStudio, connectProfile, closeProfile, getGpmApiVersion, listGpmGroups, listGpmProfilesFull, createGpmProfile, updateGpmProfileProxy } from "./sheet/gpm-client.js";
 import { runLogin, runChangeThumb, runSchedule, stopAutomation, resetCancel, forEachProfile, loginOne, checkCancelled, isCancelled } from "./sheet/youtube-automation.js";
 import { runDistribute, buildPlan, listVideos } from "./sheet/distribute.js";
 import { runProxyCheck, maskProxy, checkProxy, toGpmProxy } from "./sheet/proxy-tools.js";

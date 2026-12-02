@@ -19,7 +19,8 @@ let ts = null;
 try { ts = require("typescript"); } catch { /* không có typescript thì bỏ qua */ }
 
 // 2304 = Cannot find name 'x'; 2552 = Cannot find name 'x'. Did you mean 'y'?
-const UNDEFINED_NAME = new Set([2304, 2552]);
+// 18004 = No value exists in scope for the shorthand property (bare `{ closeProfile }` without import).
+const UNDEFINED_NAME = new Set([2304, 2552, 18004]);
 
 /**
  * Kiểm tra một đoạn mã. Trả về mảng { name, line }.
