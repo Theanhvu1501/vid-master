@@ -1814,6 +1814,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     else trendView.reload();
   }
 
+  // Tab "Video đối thủ": dựng một lần, các lần sau reload
+  let competitorView = null;
+  function openCompetitor() {
+    const root = document.getElementById("competitor-root");
+    if (!root || !window.CompetitorUI) return;
+    if (!competitorView) competitorView = window.CompetitorUI.mount(root);
+    else competitorView.reload();
+  }
+
   // ============================================================================
   // PERMISSION-BASED TAB HIDING: ẩn tab/group dựa trên quyền của user
   // ============================================================================
@@ -1914,6 +1923,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (tabId === "batches") openBatches();
       if (tabId === "veo3-image") openVeo3Image();
       if (tabId === "trend-research") openTrendResearch();
+      if (tabId === "competitor-video") openCompetitor();
     });
   });
 
