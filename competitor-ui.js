@@ -194,8 +194,8 @@
       st.settingsOpen = true; render();
       return;
     }
-    if (!dl.video && !dl.thumbnail && !dl.description && !dl.transcript && !dl.audio) {
-      toast("Tắt video = không tải gì. Bật ít nhất một mục.", "warning");
+    if (!dl.video) {
+      toast("Tắt video = không tải gì. Bật Video trước.", "warning");
       return;
     }
     st.downloading = true;
@@ -352,15 +352,11 @@
     const descChk = checkbox("Mô tả", dl.description !== false, (v) => { dl.description = v; });
     const transChk = checkbox("Transcript (phụ đề)", dl.transcript !== false, (v) => { dl.transcript = v; });
     const audioChk = checkbox("Audio (mp3)", dl.audio !== false, (v) => { dl.audio = v; });
-    thumbChk.disabled = !videoOn && !dl.thumbnail;
-    descChk.disabled = !videoOn && !dl.description;
-    transChk.disabled = !videoOn && !dl.transcript;
-    audioChk.disabled = !videoOn && !dl.audio;
-    // Khi tắt video, các ô khác vẫn có thể bật độc lập, nhưng nếu TẤT CẢ đều tắt thì hiện cảnh báo
-    thumbChk.disabled = false;
-    descChk.disabled = false;
-    transChk.disabled = false;
-    audioChk.disabled = false;
+    // Khi tắt "Video", khoá các ô con (chỉ tải được khi có file video) và hiện ghi chú.
+    thumbChk.disabled = !videoOn;
+    descChk.disabled = !videoOn;
+    transChk.disabled = !videoOn;
+    audioChk.disabled = !videoOn;
 
     const concSel = el("select", {});
     concSel.append(el("option", { value: "1", text: "1 (tuần tự)" }));
@@ -394,7 +390,7 @@
         el("label", { text: "Tải về" }),
         el("div", { class: "cv-dl-opts" },
           videoChk, thumbChk, descChk, transChk, audioChk),
-        !videoOn && allOff
+        !videoOn
           ? el("p", { class: "cv-dl-note warn", text: "Tắt video = không tải gì" })
           : (allOff
               ? el("p", { class: "cv-dl-note warn", text: "Chưa bật mục nào — sẽ không tải gì." })
