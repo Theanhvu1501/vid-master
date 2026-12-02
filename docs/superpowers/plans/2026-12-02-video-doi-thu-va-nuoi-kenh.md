@@ -358,12 +358,34 @@ test("downloadCompetitorVideo truyền cờ phụ đề và trả file thực t�
 });
 ```
 
-- [ ] **Step 5: Run test to verify it passes**
+- [ ] **Step 5: Thêm test không có phụ đề**
+
+```js
+test("không có phụ đề thì vẫn tải xong, không tạo file transcript rỗng", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "comp-dl-nosub-"));
+  const ytdlFactory = () => async () => {
+    const base = path.join(dir, "Kênh A", "T [abc123]");
+    fs.mkdirSync(path.dirname(base), { recursive: true });
+    fs.writeFileSync(base + ".mp4", "v");
+  };
+  const r = await downloadCompetitorVideo({
+    video: { videoId: "abc123", title: "T", channelTitle: "Kênh A" },
+    settings: { download: { folder: dir, video: true, thumbnail: false, description: false, transcript: true, audio: false, concurrency: 1 } },
+    paths: { ytdlpPath: "yt-dlp.exe", ffmpegPath: "ffmpeg.exe" },
+    deps: { ytdlFactory },
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.files.some((f) => f.endsWith(".txt")), false);
+  assert.equal(r.files.some((f) => f.endsWith(".mp4")), true);
+});
+```
+
+- [ ] **Step 6: Run test to verify it passes**
 
 Run: `node --test tests/competitor-download.test.js`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
 git add sheet/competitor-download.js tests/competitor-download.test.js
@@ -847,7 +869,7 @@ git commit -m "refactor(watch): tach watch-session dung chung cho trend va nuoi 
 ```js
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planInteractions } from "../sheet/interactions.js";
+import { planInteractions, trySuggestionComment } from "../sheet/interactions.js";
 
 test("không bao giờ like và dislike cùng lúc", () => {
   for (let i = 0; i < 100; i++) {
@@ -878,12 +900,22 @@ Like/dislike selectors theo spec mục 6.6. `trySuggestionComment`:
 - Nếu `sendSelector`, đợi 0.5–1.5s rồi click.
 - Bắt mọi lỗi, trả `{ ok: false, message }`, không ném.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [ ] **Step 4: Thêm test adapter tắt/thiếu selector**
+
+```js
+test("adapter comment tắt thì bỏ qua an toàn", async () => {
+  const r = await trySuggestionComment({}, { enabled: false }, () => 0);
+  assert.equal(r.ok, false);
+  assert.match(r.message, /tắt/i);
+});
+```
+
+- [ ] **Step 5: Run test to verify it passes**
 
 Run: `node --test tests/interactions.test.js`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 git add sheet/interactions.js tests/interactions.test.js
