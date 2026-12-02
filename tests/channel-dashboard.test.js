@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 // channel-dashboard.js là script trình duyệt (IIFE gắn vào window): nạp trong môi trường giả để test phần logic thuần.
+// Không dùng require(): package.json có "type": "module" nên .js là ESM, require() sẽ ném ERR_REQUIRE_ESM.
 globalThis.window = {};
-const require = createRequire(import.meta.url);
-require("../channel-dashboard.js");
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+new Function(fs.readFileSync(path.join(__dirname, "..", "channel-dashboard.js"), "utf8"))();
 const { successRate, proxyLevel, proxyOrder, statusOf, dailyBars, sparkBars } = globalThis.window.ChannelDashboard;
 
 const ch = (o = {}) => ({ id: 1, name: "K1", enabled: true, uploadEnabled: true, hasProfile: true, proxy: "", proxyDaysLeft: null, proxyState: "none", warnings: 0, videoStats: {}, ...o });
