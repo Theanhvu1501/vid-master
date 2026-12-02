@@ -122,3 +122,65 @@ test("collectCandidates need = 0 không thu gì", async () => {
   assert.deepEqual(r.keywordVideos, {});
   assert.deepEqual(r.imported.map((v) => v.videoId), ["v1"]);
 });
+
+// ---- đóng profile & abort (fix review) ----
+
+test("dep ném lỗi sau khi connect vẫn đóng profile; profile khác vẫn chạy", async () => {
+  const closed = [];
+  const r = await runNurture({
+    profiles: [profile("a"), profile("b")],
+    settings: { ...settings, keepBrowserOpen: false },
+    gpmHost: "h",
+    deps: {
+      withProfileLock: (id, fn) => fn(),
+      connectProfile: async (h, id) => ({ browser: {}, page: { profileId: id } }),
+      closeProfile: async (h, id) => { closed.push(id); },
+      collectCandidates: async () => ({ imported: [{ videoId: "v1" }], channelVideos: {}, keywordVideos: {} }),
+      watchVideo: async (page) => { if (page.profileId === "a") throw new Error("watch hỏng"); },
+      planInteractions: () => ({ like: false, dislike: false, comment: false }),
+      likeVideo: async () => {},
+      dislikeVideo: async () => {},
+      trySuggestionComment: async () => ({ ok: false }),
+      totalsForDay: () => ({ liked: 0, commented: 0 }),
+    },
+  });
+  const a = r.results.find((x) => x.profileId === "a");
+  const b = r.results.find((x) => x.profileId === "b");
+  assert.equal(a.ok, false);
+  assert.ok(a.errors.some((e) => /watch hỏng/.test(e)), JSON.stringify(a.errors));
+  assert.equal(b.ok, true);
+  assert.ok(closed.includes("a"));
+  assert.ok(closed.includes("b"));
+});
+
+test("abort giữa lúc nghỉ giữa các video: không thành công, stopped, vẫn đóng profile", async () => {
+  const ac = new AbortController();
+  const closed = [];
+  const events = [];
+  const r = await runNurture({
+    profiles: [{ id: "a", gpmProfileId: "a", source: { type: "mixed", channels: [], keywords: [], videos: ["v1", "v2"] } }],
+    settings: { ...settings, keepBrowserOpen: false, videosPerRun: 2 },
+    gpmHost: "h",
+    signal: ac.signal,
+    deps: {
+      withProfileLock: (id, fn) => fn(),
+      connectProfile: async () => ({ browser: {}, page: {} }),
+      closeProfile: async (h, id) => { closed.push(id); },
+      collectCandidates: async () => ({ imported: [], channelVideos: {}, keywordVideos: {} }),
+      watchVideo: async () => { setTimeout(() => ac.abort(), 100); },
+      planInteractions: () => ({ like: false, dislike: false, comment: false }),
+      likeVideo: async () => {},
+      dislikeVideo: async () => {},
+      trySuggestionComment: async () => ({ ok: false }),
+      totalsForDay: () => ({ liked: 0, commented: 0 }),
+    },
+    onProgress: (e) => events.push(e),
+  });
+  const statuses = events.map((e) => e.status);
+  assert.equal(r.stopped, true);
+  assert.equal(r.results[0].ok, false);
+  assert.equal(r.results[0].stopped, true);
+  assert.ok(closed.includes("a"));
+  assert.ok(statuses.includes("stopped"), JSON.stringify(statuses));
+  assert.ok(!statuses.includes("done"), JSON.stringify(statuses));
+});

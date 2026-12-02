@@ -79,13 +79,16 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
     };
     const emitStatus = (status, extra = {}) => emit({ type: "nurture", profileId: pid, gpmProfileId: gpmId, status, ...extra });
 
+    // Đánh dấu đã connect để `finally` biết có cần đóng profile hay không.
+    let connected = false;
+    let browser = null;
+
     try {
       // Stagger giữa các lần bắt đầu để không mở nhiều Chrome cùng lúc (spec §6.4.3).
       if (index > 0) await interruptibleSleep(randInt(STAGGER_MIN_MS, STAGGER_MAX_MS), signal);
       if (aborted()) {
         result.stopped = true;
         result.errors.push("Đã dừng trước khi chạy.");
-        emitStatus("stopped");
         return result;
       }
 
@@ -105,8 +108,9 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
 
       const runFn = async () => {
         const conn = await deps.connectProfile(gpmHost, gpmId);
+        connected = true;
+        browser = conn && conn.browser;
         const page = conn && conn.page;
-        const browser = conn && conn.browser;
 
         emitStatus("collecting");
         const collected = (await deps.collectCandidates({
@@ -195,11 +199,12 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
           }
         }
 
-        if (!cfg.keepBrowserOpen) {
-          await deps.closeProfile(gpmHost, gpmId, { browser });
+        // Chỉ đánh dấu thành công khi KHÔNG bị hủy giữa chừng (abort => ok giữ false).
+        if (aborted()) {
+          result.stopped = true;
+        } else {
+          result.ok = true;
         }
-
-        result.ok = true;
       };
 
       if (typeof deps.withProfileLock === "function") {
@@ -207,18 +212,31 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
       } else {
         await runFn();
       }
-
-      emitStatus(result.ok ? "done" : "error");
     } catch (err) {
       if (aborted() || (err && err.name === "AbortError")) {
         result.stopped = true;
         result.errors.push("Đã dừng.");
-        emitStatus("stopped");
       } else {
         result.ok = false;
         result.errors.push(String((err && err.message) || err));
-        emitStatus("error", { message: String((err && err.message) || err) });
       }
+    } finally {
+      // Luôn đóng profile sau khi đã connect (kể cả khi lỗi/hủy), trừ khi giữ browser mở.
+      // Lỗi đóng không được che lỗi gốc — chỉ ghi thêm vào errors.
+      if (connected && !cfg.keepBrowserOpen) {
+        try {
+          await deps.closeProfile(gpmHost, gpmId, { browser });
+        } catch (closeErr) {
+          result.errors.push(`closeProfile: ${String((closeErr && closeErr.message) || closeErr)}`);
+        }
+      }
+
+      // Trạng thái cuối: stopped > error > done. Kèm thông báo lỗi gần nhất nếu có.
+      const finalStatus = result.stopped ? "stopped" : result.ok ? "done" : "error";
+      const finalMessage = !result.stopped && !result.ok && result.errors.length
+        ? { message: result.errors[result.errors.length - 1] }
+        : {};
+      emitStatus(finalStatus, finalMessage);
     }
 
     return result;
