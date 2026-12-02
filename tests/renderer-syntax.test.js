@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
 
-for (const file of ["renderer.js", "account-badge.js", "competitor-ui.js"]) {
+for (const file of ["renderer.js", "account-badge.js", "competitor-ui.js", "nurture-ui.js"]) {
   test(`${file} parse được như classic script`, () => {
     assert.doesNotThrow(() => new Function(read(file)), `${file} có lỗi cú pháp`);
   });
