@@ -234,4 +234,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
     // Clear hot count for a profile
     clearHot: (profileId) => ipcRenderer.invoke("trend:clear-hot", { profileId }),
   },
+  // Nuôi kênh (spec §6) — tự động xem/like/comment trên các GPM profile để giữ tương tác tự nhiên.
+  nurture: {
+    getState: () => ipcRenderer.invoke("nurture:get-state"),
+    saveSettings: (settings) => ipcRenderer.invoke("nurture:save-settings", { settings }),
+    saveProfile: (profile) => ipcRenderer.invoke("nurture:save-profile", { profile }),
+    removeProfile: (id) => ipcRenderer.invoke("nurture:remove-profile", { id }),
+    run: (profileIds) => ipcRenderer.invoke("nurture:run", { profileIds }),
+    stop: () => ipcRenderer.invoke("nurture:stop"),
+    onProgress: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("nurture:progress", h); return () => ipcRenderer.removeListener("nurture:progress", h); },
+  },
 });

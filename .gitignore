@@ -36,3 +36,6 @@ presets/
 
 # Dữ liệu menu Video đối thủ: settings (có YouTube API key), danh sách kênh, video đã quét - không bao giờ commit
 .competitor-research/
+
+# Dữ liệu menu Nuôi kênh: settings, profiles, lịch sử chạy - không bao giờ commit
+.channel-nurture/

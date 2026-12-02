@@ -64,6 +64,13 @@ import { rankCompetitorVideos } from "./sheet/competitor-scoring.js";
 import { scanCompetitorChannels, estimateScanUnits } from "./sheet/competitor-scan.js";
 import { downloadCompetitorVideo } from "./sheet/competitor-download.js";
 import { parseChannelInput } from "./sheet/trend-watch.js";
+// Nuôi kênh (spec §6)
+import * as nurtureStore from "./sheet/nurture-store.js";
+import { runNurture } from "./sheet/nurture-runner.js";
+import { collectCandidates } from "./sheet/nurture-collect.js";
+import { watchVideo } from "./sheet/watch-session.js";
+import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment } from "./sheet/interactions.js";
+import { withGpmProfileLock } from "./sheet/gpm-lock.js";
 import { create as createYoutubeDl } from "youtube-dl-exec";
 
 const require = createRequire(import.meta.url);
@@ -3561,6 +3568,188 @@ ipcMain.handle("competitor:test-api-key", async (_event, { apiKey } = {}) => {
 // competitor:send-to-nurture — tạm thời là stub; Task 15 sẽ nối logic nuôi kênh.
 ipcMain.handle("competitor:send-to-nurture", async () => {
   return { ok: false, error: "send-to-nurture sẽ được nối ở Task 15" };
+});
+
+// ============================================================================
+// ==================== Nuôi kênh (nurture) IPC ===============================
+// ============================================================================
+
+/** Gửi sự kiện nurture:progress tới tất cả cửa sổ đang mở. */
+function sendNurtureProgress(payload) {
+  try {
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (!w.isDestroyed()) w.webContents.send("nurture:progress", payload);
+    }
+  } catch (err) {
+    console.error("[nurture:progress] gửi sự kiện lỗi:", err && err.message);
+  }
+}
+
+// Trạng thái chạy nuôi kênh: chỉ cho phép một lần chạy tại một thời điểm.
+let nurtureRunning = false;
+let nurtureAbortController = null;
+
+// nurture:get-state — trả về settings, profiles và runs
+ipcMain.handle("nurture:get-state", async () => {
+  try {
+    const settings = nurtureStore.loadSettings();
+    const profiles = nurtureStore.loadProfiles();
+    const runs = nurtureStore.loadRuns();
+    return { ok: true, settings, profiles, runs, running: nurtureRunning };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// nurture:save-settings — chuẩn hóa và lưu settings
+ipcMain.handle("nurture:save-settings", async (_event, { settings } = {}) => {
+  try {
+    const saved = nurtureStore.saveSettings(settings);
+    return { ok: true, settings: saved };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// nurture:save-profile — thêm hoặc cập nhật một profile
+ipcMain.handle("nurture:save-profile", async (_event, { profile } = {}) => {
+  try {
+    const { profile: saved, profiles } = nurtureStore.upsertProfile(profile);
+    return { ok: true, profile: saved, profiles };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// nurture:remove-profile — xóa một profile
+ipcMain.handle("nurture:remove-profile", async (_event, { id } = {}) => {
+  try {
+    const profiles = nurtureStore.removeProfile(id);
+    return { ok: true, profiles };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// nurture:run — chạy nuôi kênh cho danh sách profile ID
+ipcMain.handle("nurture:run", async (_event, { profileIds } = {}) => {
+  try {
+    if (nurtureRunning) {
+      return { ok: false, error: "Đang có một phiên nuôi kênh chạy. Vui lòng đợi hoặc dừng trước khi chạy lại." };
+    }
+
+    const allProfiles = nurtureStore.loadProfiles();
+    const ids = Array.isArray(profileIds) ? profileIds.map(String) : [];
+    const profiles = allProfiles.filter((p) => ids.includes(String(p.id)) || ids.includes(String(p.gpmProfileId)));
+
+    if (profiles.length === 0) {
+      return { ok: false, error: "Không có profile nào hợp lệ để chạy." };
+    }
+
+    const settings = nurtureStore.loadSettings();
+    const gpmHost = settings.gpmHost || "127.0.0.1:19995";
+
+    nurtureRunning = true;
+    nurtureAbortController = new AbortController();
+    const signal = nurtureAbortController.signal;
+
+    const deps = {
+      connectProfile,
+      closeProfile,
+      withProfileLock: withGpmProfileLock,
+      collectCandidates,
+      watchVideo,
+      planInteractions,
+      likeVideo,
+      dislikeVideo,
+      trySuggestionComment,
+      totalsForDay: nurtureStore.totalsForDay,
+      loadRuns: () => nurtureStore.loadRuns(),
+    };
+
+    let results;
+    let stopped = false;
+    try {
+      const out = await runNurture({
+        profiles,
+        settings,
+        gpmHost,
+        deps,
+        onProgress: sendNurtureProgress,
+        signal,
+      });
+      results = out.results;
+      stopped = out.stopped;
+    } catch (runErr) {
+      results = profiles.map((p) => ({
+        profileId: String(p.id || ""),
+        gpmProfileId: String(p.gpmProfileId || ""),
+        ok: false,
+        watched: 0, liked: 0, disliked: 0, commented: 0,
+        errors: [String((runErr && runErr.message) || runErr)],
+        stopped,
+      }));
+    }
+
+    // Lưu kết quả từng profile vào runs.json và cập nhật lastRunAt/lastResult.
+    const nowIso = new Date().toISOString();
+    for (const r of results) {
+      try {
+        nurtureStore.appendRun({
+          profileId: r.profileId,
+          gpmProfileId: r.gpmProfileId,
+          watched: r.watched,
+          liked: r.liked,
+          disliked: r.disliked,
+          commented: r.commented,
+          errors: r.errors || [],
+          stopped: r.stopped || stopped,
+        });
+      } catch (e) {
+        console.error("[nurture:run] appendRun lỗi:", e && e.message);
+      }
+      try {
+        nurtureStore.upsertProfile({
+          id: r.profileId,
+          gpmProfileId: r.gpmProfileId,
+          lastRunAt: nowIso,
+          lastResult: {
+            ok: !!r.ok,
+            stopped: !!(r.stopped || stopped),
+            watched: r.watched,
+            liked: r.liked,
+            disliked: r.disliked,
+            commented: r.commented,
+            errors: r.errors || [],
+          },
+        });
+      } catch (e) {
+        console.error("[nurture:run] upsertProfile lỗi:", e && e.message);
+      }
+    }
+
+    nurtureRunning = false;
+    nurtureAbortController = null;
+
+    return { ok: true, results, stopped };
+  } catch (err) {
+    nurtureRunning = false;
+    nurtureAbortController = null;
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// nurture:stop — hủy phiên nuôi kênh đang chạy
+ipcMain.handle("nurture:stop", async () => {
+  try {
+    if (!nurtureRunning || !nurtureAbortController) {
+      return { ok: true, message: "Không có phiên nuôi kênh nào đang chạy." };
+    }
+    nurtureAbortController.abort();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
 });
 
 // Copy link video vào clipboard (chỉ nhận mã video hợp lệ, tự dựng link, không nhận chuỗi tùy ý)
