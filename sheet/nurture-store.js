@@ -1,0 +1,352 @@
+/**
+ * Kho dữ liệu cho menu "Nuôi kênh" (spec §6.1).
+ *
+ * Ba file JSON trong thư mục dữ liệu `.channel-nurture/`:
+ *   - settings.json : cấu hình chạy (số luồng, ngân sách like/comment, adapter bình luận)
+ *   - profiles.json : một bản ghi cho mỗi GPM profile (nguồn video, kết quả lần chạy gần nhất)
+ *   - runs.json     : lịch sử 50 lần chạy gần nhất (dùng tính ngân sách theo ngày)
+ *
+ * Thư mục dữ liệu: `.channel-nurture/` (env NURTURE_DATA_DIR để test).
+ * Module này chỉ đọc/ghi đĩa, không gọi mạng.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { createRequire } from "node:module";
+
+// Lịch sử chạy chỉ giữ 50 lần gần nhất (spec §6.1).
+export const MAX_RUNS = 50;
+
+/** Cấu hình mặc định (spec §6.1). */
+export const DEFAULT_NURTURE_SETTINGS = {
+  concurrency: 2,
+  videosPerRun: 5,
+  watchMinSec: 45,
+  watchMaxSec: 120,
+  skipAds: true,
+  seekChance: 0.3,
+  suggestedChance: 0.2,
+  likeRate: 0.2,
+  dislikeRate: 0,
+  commentRate: 0.1,
+  maxLikesPerRun: 3,
+  maxCommentsPerRun: 1,
+  maxLikesPerDay: 10,
+  maxCommentsPerDay: 3,
+  maxSuggestedPerRun: 1,
+  keepBrowserOpen: false,
+  gpmHost: "127.0.0.1:19995",
+  commentAdapter: {
+    enabled: false,
+    openSelector: "",
+    suggestionSelector: "",
+    sendSelector: "",
+    waitMs: 4000,
+  },
+};
+
+// ---- thư mục dữ liệu ----
+
+// Lấy electron app nếu chạy trong main process (dynamic require để không throw khi chạy trong plain Node).
+const nodeRequire = createRequire(import.meta.url);
+let _electronApp = null;
+let _electronChecked = false;
+
+function getElectronApp() {
+  if (_electronChecked) return _electronApp;
+  _electronChecked = true;
+  try {
+    if (process.versions && process.versions.electron) {
+      _electronApp = nodeRequire("electron").app;
+    }
+  } catch {
+    // Không phải electron environment hoặc không require được -> dùng process.cwd()
+  }
+  return _electronApp;
+}
+
+/**
+ * Thư mục lưu data. Env NURTURE_DATA_DIR override cho tests.
+ * Tính lại mỗi lần gọi (lazy) để test đổi env giữa chừng vẫn đúng.
+ */
+export function getDataDir() {
+  const override = process.env.NURTURE_DATA_DIR;
+  let dir;
+  if (override) {
+    dir = path.resolve(override);
+  } else {
+    let base = process.cwd();
+    const electronApp = getElectronApp();
+    if (electronApp) {
+      base = electronApp.isPackaged ? electronApp.getPath("userData") : process.cwd();
+    }
+    dir = path.join(base, ".channel-nurture");
+  }
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+const settingsFile = () => path.join(getDataDir(), "settings.json");
+const profilesFile = () => path.join(getDataDir(), "profiles.json");
+const runsFile = () => path.join(getDataDir(), "runs.json");
+
+// ---- đọc/ghi JSON ----
+
+/** Đọc file JSON. File thiếu/hỏng thì trả về `fallback` (không ném lỗi ra ngoài). */
+function readJson(file, fallback) {
+  try {
+    if (!fs.existsSync(file)) return fallback;
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    console.error(`nurture-store: đọc ${path.basename(file)} lỗi, dùng giá trị mặc định:`, e && e.message);
+    return fallback;
+  }
+}
+
+/** Ghi file JSON (đè). */
+function writeJson(file, value) {
+  fs.writeFileSync(file, JSON.stringify(value, null, 2), "utf8");
+}
+
+// ---- helpers ----
+
+/** Số hợp lệ trong khoảng [min, max]; sai kiểu thì lấy `fallback`. */
+function numIn(v, fallback, { min = -Infinity, max = Infinity, integer = false } = {}) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  let x = integer ? Math.floor(n) : n;
+  if (x < min) x = min;
+  if (x > max) x = max;
+  return x;
+}
+
+/** Bỏ các trường có giá trị `undefined` (để không xoá nhầm dữ liệu cũ khi gộp). */
+function definedOnly(obj) {
+  const out = {};
+  for (const key of Object.keys(obj)) {
+    if (obj[key] !== undefined) out[key] = obj[key];
+  }
+  return out;
+}
+
+/** Bộ đếm là số nguyên >= 0 (thiếu/sai thì 0). */
+function count(v) {
+  const n = Math.floor(Number(v));
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return n;
+}
+
+// ---- settings ----
+
+/**
+ * Chuẩn hóa settings: bù trường thiếu bằng mặc định, ép kiểu số về khoảng hợp lý.
+ * - `concurrency` kẹp trong 1..10.
+ * - Tỉ lệ (seek/suggested/like/dislike/comment) kẹp trong 0..1.
+ * - Ngân sách (maxLikes..., maxComments..., maxSuggested...) là số nguyên >= 0.
+ * Không mutate input và không chia sẻ object lồng với DEFAULT_NURTURE_SETTINGS.
+ */
+export function normalizeSettings(settings) {
+  const s = settings && typeof settings === "object" ? settings : {};
+  const d = DEFAULT_NURTURE_SETTINGS;
+  const ca = s.commentAdapter && typeof s.commentAdapter === "object" ? s.commentAdapter : {};
+  const watchMinSec = numIn(s.watchMinSec, d.watchMinSec, { min: 0, max: 3600, integer: true });
+  const watchMaxSec = Math.max(
+    watchMinSec,
+    numIn(s.watchMaxSec, d.watchMaxSec, { min: 0, max: 3600, integer: true })
+  );
+  return {
+    concurrency: numIn(s.concurrency, d.concurrency, { min: 1, max: 10, integer: true }),
+    videosPerRun: numIn(s.videosPerRun, d.videosPerRun, { min: 1, max: 100, integer: true }),
+    watchMinSec,
+    watchMaxSec,
+    skipAds: s.skipAds !== false,
+    seekChance: numIn(s.seekChance, d.seekChance, { min: 0, max: 1 }),
+    suggestedChance: numIn(s.suggestedChance, d.suggestedChance, { min: 0, max: 1 }),
+    likeRate: numIn(s.likeRate, d.likeRate, { min: 0, max: 1 }),
+    dislikeRate: numIn(s.dislikeRate, d.dislikeRate, { min: 0, max: 1 }),
+    commentRate: numIn(s.commentRate, d.commentRate, { min: 0, max: 1 }),
+    maxLikesPerRun: numIn(s.maxLikesPerRun, d.maxLikesPerRun, { min: 0, integer: true }),
+    maxCommentsPerRun: numIn(s.maxCommentsPerRun, d.maxCommentsPerRun, { min: 0, integer: true }),
+    maxLikesPerDay: numIn(s.maxLikesPerDay, d.maxLikesPerDay, { min: 0, integer: true }),
+    maxCommentsPerDay: numIn(s.maxCommentsPerDay, d.maxCommentsPerDay, { min: 0, integer: true }),
+    maxSuggestedPerRun: numIn(s.maxSuggestedPerRun, d.maxSuggestedPerRun, { min: 0, integer: true }),
+    keepBrowserOpen: s.keepBrowserOpen === true,
+    gpmHost: typeof s.gpmHost === "string" && s.gpmHost.trim() ? s.gpmHost.trim() : d.gpmHost,
+    commentAdapter: {
+      enabled: ca.enabled === true,
+      openSelector: typeof ca.openSelector === "string" ? ca.openSelector : d.commentAdapter.openSelector,
+      suggestionSelector: typeof ca.suggestionSelector === "string" ? ca.suggestionSelector : d.commentAdapter.suggestionSelector,
+      sendSelector: typeof ca.sendSelector === "string" ? ca.sendSelector : d.commentAdapter.sendSelector,
+      waitMs: numIn(ca.waitMs, d.commentAdapter.waitMs, { min: 0, max: 120000, integer: true }),
+    },
+  };
+}
+
+/** Đọc settings (file thiếu/hỏng -> mặc định). */
+export function loadSettings() {
+  const raw = readJson(settingsFile(), null);
+  return normalizeSettings(raw && typeof raw === "object" ? raw : {});
+}
+
+/**
+ * Lưu settings: gộp `patch` vào settings hiện có rồi ghi xuống. Trả settings đã lưu.
+ * `commentAdapter` được gộp sâu (giữ các selector không nhắc tới).
+ */
+export function saveSettings(patch) {
+  const current = loadSettings();
+  const p = patch && typeof patch === "object" ? patch : {};
+  const merged = { ...current, ...p };
+  merged.commentAdapter = {
+    ...current.commentAdapter,
+    ...(p.commentAdapter && typeof p.commentAdapter === "object" ? p.commentAdapter : {}),
+  };
+  const next = normalizeSettings(merged);
+  writeJson(settingsFile(), next);
+  return next;
+}
+
+// ---- profiles ----
+
+/** Danh sách profile nuôi kênh (file thiếu/hỏng -> mảng rỗng). */
+export function loadProfiles() {
+  const raw = readJson(profilesFile(), []);
+  return Array.isArray(raw) ? raw.filter((p) => p && typeof p === "object") : [];
+}
+
+/** Ghi danh sách profile. Trả về danh sách đã ghi. */
+export function saveProfiles(list) {
+  const arr = Array.isArray(list) ? list.filter((p) => p && typeof p === "object") : [];
+  writeJson(profilesFile(), arr);
+  return arr;
+}
+
+/**
+ * Thêm/cập nhật một profile, khoá theo `gpmProfileId` (mỗi GPM profile chỉ có một bản ghi).
+ * Trả `{ profile, profiles }`:
+ *   - profile  : bản ghi vừa lưu.
+ *   - profiles : toàn bộ danh sách sau khi lưu.
+ * Profile mới tự sinh `id` (uuid) và `createdAt`; khi cập nhật thì giữ nguyên `id`/`createdAt`
+ * và các trường không được nhắc tới.
+ */
+export function upsertProfile(profile) {
+  const src = profile && typeof profile === "object" ? profile : {};
+  const gpmProfileId = String(src.gpmProfileId || "").trim();
+  const profiles = loadProfiles();
+  const now = new Date().toISOString();
+
+  // Khoá theo gpmProfileId; nếu không có gpmProfileId thì thử khoá theo id của bản ghi cũ.
+  const idx = gpmProfileId
+    ? profiles.findIndex((p) => String(p.gpmProfileId || "").trim() === gpmProfileId)
+    : src.id
+      ? profiles.findIndex((p) => String(p.id || "") === String(src.id))
+      : -1;
+
+  if (idx >= 0) {
+    const old = profiles[idx];
+    const merged = {
+      ...old,
+      ...definedOnly(src),
+      id: old.id,
+      gpmProfileId: old.gpmProfileId,
+      createdAt: old.createdAt || src.createdAt || now,
+    };
+    if (merged.source !== undefined && (merged.source === null || typeof merged.source !== "object")) {
+      merged.source = {};
+    }
+    profiles[idx] = merged;
+    saveProfiles(profiles);
+    return { profile: merged, profiles };
+  }
+
+  const rec = {
+    id: src.id || crypto.randomUUID(),
+    gpmProfileId,
+    name: String(src.name || "").trim(),
+    groupId: src.groupId === undefined ? null : src.groupId,
+    source: src.source && typeof src.source === "object" ? src.source : {},
+    createdAt: src.createdAt || now,
+    lastRunAt: src.lastRunAt || null,
+    lastResult: src.lastResult || null,
+  };
+  const next = [...profiles, rec];
+  saveProfiles(next);
+  return { profile: rec, profiles: next };
+}
+
+/**
+ * Xoá một profile theo `id` (uuid của bản ghi nuôi kênh; cũng chấp nhận `gpmProfileId`).
+ * Trả về danh sách còn lại (đã lưu).
+ */
+export function removeProfile(id) {
+  const profiles = loadProfiles();
+  const target = String(id === undefined || id === null ? "" : id).trim();
+  const next = profiles.filter(
+    (p) => String(p.id || "") !== target && String(p.gpmProfileId || "") !== target
+  );
+  if (next.length !== profiles.length) saveProfiles(next);
+  return next;
+}
+
+// ---- runs ----
+
+/** Lịch sử chạy (file thiếu/hỏng -> mảng rỗng). */
+export function loadRuns() {
+  const raw = readJson(runsFile(), []);
+  return Array.isArray(raw) ? raw.filter((r) => r && typeof r === "object") : [];
+}
+
+/** Ghi danh sách lần chạy. Trả về danh sách đã ghi. */
+export function saveRuns(list) {
+  const arr = Array.isArray(list) ? list.filter((r) => r && typeof r === "object") : [];
+  writeJson(runsFile(), arr);
+  return arr;
+}
+
+/**
+ * Ghi thêm một lần chạy vào lịch sử (mới nhất nối đuôi) và chỉ giữ 50 lần gần nhất.
+ * Bộ đếm thiếu/sai thì coi như 0; `at` thiếu thì lấy thời điểm hiện tại.
+ * Trả về danh sách lần chạy sau khi ghi.
+ */
+export function appendRun(run) {
+  const src = run && typeof run === "object" ? run : {};
+  const rec = {
+    ...src,
+    at: typeof src.at === "string" && src.at ? src.at : new Date().toISOString(),
+    profileId: src.profileId === undefined ? null : src.profileId,
+    gpmProfileId: src.gpmProfileId === undefined ? null : src.gpmProfileId,
+    watched: count(src.watched),
+    liked: count(src.liked),
+    disliked: count(src.disliked),
+    commented: count(src.commented),
+    errors: Array.isArray(src.errors) ? src.errors : [],
+  };
+  const next = [...loadRuns(), rec].slice(-MAX_RUNS);
+  saveRuns(next);
+  return next;
+}
+
+/**
+ * Tổng số like/comment của một profile trong một ngày — dùng tính ngân sách ngày.
+ * Ngày lấy theo `at.slice(0, 10)` (YYYY-MM-DD), so khớp `profileId`.
+ *
+ * @param {Array} runs - danh sách lần chạy (thường là kết quả `loadRuns()`)
+ * @param {string} profileId - id profile cần tính
+ * @param {string} dayKey - ngày dạng "YYYY-MM-DD"
+ * @returns {{ liked: number, commented: number }}
+ */
+export function totalsForDay(runs, profileId, dayKey) {
+  const pid = String(profileId === undefined || profileId === null ? "" : profileId).trim();
+  const day = String(dayKey === undefined || dayKey === null ? "" : dayKey).slice(0, 10);
+  if (!pid || !day) return { liked: 0, commented: 0 };
+  let liked = 0;
+  let commented = 0;
+  for (const r of Array.isArray(runs) ? runs : []) {
+    if (!r || typeof r !== "object") continue;
+    if (String(r.profileId === undefined || r.profileId === null ? "" : r.profileId).trim() !== pid) continue;
+    if (String(r.at || "").slice(0, 10) !== day) continue;
+    liked += count(r.liked);
+    commented += count(r.commented);
+  }
+  return { liked, commented };
+}
