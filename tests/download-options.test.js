@@ -208,6 +208,36 @@ test("buildYtdlOptions chỉ gắn proxy khi được truyền", () => {
   assert.equal("proxy" in buildYtdlOptions({ outputDir: "C:\\out" }), false);
 });
 
+// --- phụ đề + output template ------------------------------------------------
+// Task 4 dựng bộ tải video đối thủ trên nền buildYtdlOptions nên các cờ phụ đề
+// phải là TUỲ CHỌN: không truyền thì không có cờ nào được thêm vào dòng lệnh.
+test("buildYtdlOptions thêm phụ đề và output template khi được yêu cầu", () => {
+  const o = buildYtdlOptions({
+    outputDir: "C:\\out",
+    outputTemplate: "C:\\out\\%(title)s [%(id)s].%(ext)s",
+    writeSubs: true,
+    writeAutoSubs: true,
+    subLangs: "vi.*,en.*",
+    convertSubs: "srt",
+    windowsFilenames: true,
+  });
+  assert.equal(o.output, "C:\\out\\%(title)s [%(id)s].%(ext)s");
+  assert.equal(o.writeSubs, true);
+  assert.equal(o.writeAutoSubs, true);
+  assert.equal(o.subLangs, "vi.*,en.*");
+  assert.equal(o.convertSubs, "srt");
+  assert.equal(o.windowsFilenames, true);
+});
+
+test("buildYtdlOptions không thêm cờ phụ đề khi không yêu cầu", () => {
+  const o = buildYtdlOptions({ outputDir: "C:\\out" });
+  assert.equal(o.writeSubs, undefined);
+  assert.equal(o.writeAutoSubs, undefined);
+  assert.equal(o.subLangs, undefined);
+  assert.equal(o.convertSubs, undefined);
+  assert.equal(o.windowsFilenames, undefined);
+});
+
 // --- PO token (bgutil) ------------------------------------------------------
 // Thiếu --plugin-dirs thì yt-dlp báo "PO Token Providers: none" và YouTube âm thầm
 // chỉ trả về format rác (đo được: 360p thay vì 2160p), không có lỗi nào rõ ràng.
