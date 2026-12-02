@@ -26,7 +26,7 @@ export function sanitizeFilePart(name, max = 150) {
  */
 export function buildCompetitorOutputTemplate(outputDir, channelTitle) {
   const channelDir = sanitizeFilePart(channelTitle);
-  return path.join(outputDir, channelDir, "% (title).150B [%(id)s].%(ext)s");
+  return path.join(outputDir, channelDir, "%(title).150B [%(id)s].%(ext)s");
 }
 
 /**
