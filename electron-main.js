@@ -3565,9 +3565,105 @@ ipcMain.handle("competitor:test-api-key", async (_event, { apiKey } = {}) => {
   }
 });
 
-// competitor:send-to-nurture — tạm thời là stub; Task 15 sẽ nối logic nuôi kênh.
-ipcMain.handle("competitor:send-to-nurture", async () => {
-  return { ok: false, error: "send-to-nurture sẽ được nối ở Task 15" };
+// competitor:send-to-nurture — gửi video đã chọn từ tab "Video đối thủ" sang tab "Nuôi kênh".
+// Mỗi video được gắn vào profile nuôi kênh tương ứng GPM profile, kèm link kênh gốc để
+// nurture có thể quét thêm video cùng kênh. Không lưu link video vào source.channels
+// (channels chỉ chứa URL kênh chuẩn https://www.youtube.com/channel/<id>).
+ipcMain.handle("competitor:send-to-nurture", async (_event, { videoIds, gpmProfileIds } = {}) => {
+  try {
+    // Validate videoIds: mảng các YouTube ID 11 ký tự.
+    const ids = Array.isArray(videoIds)
+      ? videoIds.map((v) => String(v || "").trim()).filter((v) => v.length === 11)
+      : [];
+    if (!ids.length) {
+      return { ok: false, error: "Chọn ít nhất một video hợp lệ (mã video 11 ký tự)" };
+    }
+    // Validate gpmProfileIds: không rỗng.
+    const profileIds = Array.isArray(gpmProfileIds)
+      ? gpmProfileIds.map((v) => String(v || "").trim()).filter(Boolean)
+      : [];
+    if (!profileIds.length) {
+      return { ok: false, error: "Chọn ít nhất một kênh nuôi (GPM profile)" };
+    }
+
+    // Load videos từ competitor store để lấy channelId của mỗi video.
+    const allVideos = competitorStore.loadVideos();
+    const byId = new Map();
+    for (const v of allVideos) {
+      if (v && v.videoId) byId.set(String(v.videoId), v);
+    }
+
+    // Lấy tên GPM profile (best-effort): nếu không gọi được thì lùi về id.
+    let nameById = new Map();
+    try {
+      const gpmHost = getTrendGpmHost();
+      if (gpmHost) {
+        const list = await listGpmProfilesFull(gpmHost);
+        for (const p of list) {
+          if (p && p.id) nameById.set(String(p.id), String(p.name || "").trim());
+        }
+      }
+    } catch (err) {
+      console.error("[competitor:send-to-nurture] không lấy được tên GPM profile, dùng id:", err && err.message);
+    }
+
+    let addedCount = 0;
+
+    for (const gpmProfileId of profileIds) {
+      // Lấy bản ghi hiện có (nếu có) để giữ nguyên keywords/channels/videos cũ.
+      const existingList = nurtureStore.loadProfiles();
+      const existing = existingList.find((p) => String(p.gpmProfileId || "").trim() === gpmProfileId);
+      const prevSource = existing && existing.source && typeof existing.source === "object" ? existing.source : {};
+      const prevChannels = Array.isArray(prevSource.channels) ? prevSource.channels.slice() : [];
+      const prevKeywords = Array.isArray(prevSource.keywords) ? prevSource.keywords.slice() : [];
+      const prevVideos = Array.isArray(prevSource.videos) ? prevSource.videos.slice() : [];
+
+      const newChannels = [];
+      const newVideos = [];
+      const channelSeen = new Set(prevChannels.map((c) => String(c || "").trim()).filter(Boolean));
+      const videoSeen = new Set(prevVideos.map((v) => String(v || "").trim()).filter(Boolean));
+
+      for (const vid of ids) {
+        const v = byId.get(vid);
+        const channelId = v && typeof v.channelId === "string" ? v.channelId.trim() : "";
+        if (channelId) {
+          const url = `https://www.youtube.com/channel/${channelId}`;
+          if (!channelSeen.has(url)) {
+            channelSeen.add(url);
+            newChannels.push(url);
+          }
+        }
+        if (!videoSeen.has(vid)) {
+          videoSeen.add(vid);
+          newVideos.push(vid);
+          addedCount += 1;
+        }
+      }
+
+      const channels = [...prevChannels, ...newChannels];
+      const videos = [...prevVideos, ...newVideos];
+      const keywords = prevKeywords;
+
+      // Xác định type: "mixed" khi có nhiều hơn một nhóm (channels/keywords/videos cùng tồn tại).
+      const hasChannels = channels.length > 0;
+      const hasKeywords = keywords.length > 0;
+      const hasVideos = videos.length > 0;
+      const kinds = [hasChannels, hasKeywords, hasVideos].filter(Boolean).length;
+      const type = kinds > 1 ? "mixed" : prevSource.type || (hasChannels ? "channels" : hasKeywords ? "keywords" : hasVideos ? "videos" : "mixed");
+
+      const name = nameById.get(gpmProfileId) || existing?.name || gpmProfileId;
+
+      nurtureStore.upsertProfile({
+        gpmProfileId,
+        name,
+        source: { type, channels, keywords, videos },
+      });
+    }
+
+    return { ok: true, added: addedCount, profiles: profileIds.length };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
 });
 
 // ============================================================================

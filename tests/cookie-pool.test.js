@@ -101,6 +101,10 @@ test("isBotCheckError bỏ qua lỗi thường", () => {
   assert.equal(isBotCheckError(null), false);
 });
 
+test("coi 'page needs to be reloaded' là bot-check để còn xoay cookie", () => {
+  assert.equal(isBotCheckError({ stderr: "ERROR: [youtube] abc: The page needs to be reloaded." }), true);
+});
+
 // --- nguồn cookie cho luồng Sheet -------------------------------------------
 // Có người CHỈ dùng Sheet, không bao giờ mở tab "Tải video", nên cookie phải set
 // được ngay trong settings Sheet. Nhưng ai đang chạy Sheet bằng cookie ở tab Tải
