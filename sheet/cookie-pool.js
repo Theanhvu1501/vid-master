@@ -97,6 +97,7 @@ const BOT_CHECK_PATTERNS = [
   /not a bot/i,
   /http error 403/i,
   /requested format is not available/i,
+  /page needs to be reloaded/i,
 ];
 
 export function isBotCheckError(err) {

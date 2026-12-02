@@ -200,9 +200,23 @@ export function buildYtdlOptions({
   pluginDirs = null,
   potBaseUrl = null,
   potScriptPath = null,
+  // --- phụ đề + mẫu tên file (tuỳ chọn) ---
+  // Task 4 dựng bộ tải video đối thủ trên nền hàm này. Không truyền thì không có
+  // cờ nào được thêm: hành vi cũ của luồng tải thủ công phải giữ nguyên.
+  writeSubs = false,
+  writeAutoSubs = false,
+  subLangs = null,
+  convertSubs = null,
+  outputTemplate = null,
+  windowsFilenames = false,
 } = {}) {
   const options = {
-    output: buildOutputTemplate(outputDir, { downloadDrive, driveLanguage }),
+    // Mẫu tên file do người gọi chỉ định được ưu tiên, kèm luôn: nó là chuỗi
+    // template đầy đủ (đường dẫn + %(title)s/%(id)s/%(ext)s) chứ không phải
+    // tên thư mục, nên không ghép path.join.
+    output: outputTemplate
+      ? outputTemplate
+      : buildOutputTemplate(outputDir, { downloadDrive, driveLanguage }),
     format: DOWNLOAD_FORMAT,
     mergeOutputFormat: "mp4",
     writeThumbnail: true,
@@ -239,6 +253,18 @@ export function buildYtdlOptions({
   if (descDir && fs.existsSync(descDir)) options.writeDescription = true;
 
   if (proxyUrl) options.proxy = proxyUrl;
+
+  // Cờ phụ đề. CHỈ gắn khi giá trị truthy: dargs đổi false thành --no-<key> và
+  // đổi "" thành cờ rỗng — cả hai đều là cờ sai, nên khoá phải vắng mặt hẳn.
+  // camelCase được dargs tự đổi thành kebab-case:
+  //   writeSubs -> --write-subs, writeAutoSubs -> --write-auto-subs,
+  //   subLangs -> --sub-langs, convertSubs -> --convert-subs,
+  //   windowsFilenames -> --windows-filenames.
+  if (writeSubs) options.writeSubs = true;
+  if (writeAutoSubs) options.writeAutoSubs = true;
+  if (subLangs) options.subLangs = subLangs;
+  if (convertSubs) options.convertSubs = convertSubs;
+  if (windowsFilenames) options.windowsFilenames = true;
 
   return options;
 }

@@ -1,0 +1,256 @@
+/**
+ * Chạy "Nuôi kênh" cho nhiều GPM profile song song (spec §6.4).
+ *
+ * Orchestration: mở GPM profile, thu thập queue, xem video như người thật, like/dislike/comment
+ * theo ngân sách run + ngày. Lỗi một profile không dừng profile khác; `signal` dừng giữa các bước.
+ *
+ * Toàn bộ phần chạm browser/mạng đi qua `deps` (inject để test không cần GPM/trình duyệt thật):
+ *   { connectProfile, closeProfile, withProfileLock, collectCandidates, watchVideo,
+ *     planInteractions, likeVideo, dislikeVideo, trySuggestionComment, totalsForDay, loadRuns,
+ *     now?, sleep? }
+ * `deps.sleep(ms)` là tuỳ chọn — chỉ dùng để test không phải chờ thật (mặc định `interruptibleSleep`).
+ */
+
+import pLimit from "p-limit";
+import { normalizeSource, buildNurtureQueue } from "./nurture-queue.js";
+import { interruptibleSleep } from "./watch-session.js";
+import { normalizeSettings } from "./nurture-store.js";
+
+const STAGGER_MIN_MS = 3000;
+const STAGGER_MAX_MS = 10000;
+const BETWEEN_VIDEOS_MIN_MS = 3000;
+const BETWEEN_VIDEOS_MAX_MS = 8000;
+
+/** Số nguyên ngẫu nhiên trong [min, max]. */
+const randInt = (min, max) => Math.floor(min + Math.random() * (max - min + 1));
+
+/** `YYYY-MM-DD` của thời điểm hiện tại (hoặc của `deps.now()`). */
+function todayKeyOf(now) {
+  const n = typeof now === "function" ? now() : Date.now();
+  return new Date(n).toISOString().slice(0, 10);
+}
+
+/** Tên GPM profile để khoá/connect — thiếu `gpmProfileId` thì lấy `id`. */
+function gpmIdOf(profile) {
+  return String(profile?.gpmProfileId ?? profile?.id ?? "").trim();
+}
+
+/** Giá trị số nguyên >= 0 (thiếu/rác -> 0). */
+function count(v) {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * Chạy nuôi kênh cho danh sách profile.
+ *
+ * @param {object} opts
+ * @param {Array} opts.profiles
+ * @param {object} [opts.settings]
+ * @param {string} opts.gpmHost
+ * @param {object} [opts.deps]
+ * @param {function} [opts.onProgress]
+ * @param {AbortSignal} [opts.signal]
+ * @returns {Promise<{ results: Array, stopped: boolean }>}
+ */
+export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, onProgress, signal } = {}) {
+  const cfg = normalizeSettings(settings);
+  const list = Array.isArray(profiles) ? profiles : [];
+  const emit = typeof onProgress === "function" ? onProgress : () => {};
+  const aborted = () => !!(signal && signal.aborted);
+  // Hàm ngủ: mặc định `interruptibleSleep` (dừng được khi abort); test có thể inject `deps.sleep`.
+  const nap = typeof deps.sleep === "function"
+    ? (ms) => deps.sleep(ms)
+    : (ms) => interruptibleSleep(ms, signal);
+
+  // Dừng sạch ngay khi đã bị hủy trước khi chạy — không chạm vào deps (ruling).
+  if (aborted()) return { results: [], stopped: true };
+
+  const limit = pLimit(cfg.concurrency || 1);
+
+  const runOne = async (profile, index) => {
+    const pid = String(profile?.id ?? "");
+    const gpmId = gpmIdOf(profile);
+    const result = {
+      profileId: pid,
+      gpmProfileId: gpmId,
+      ok: false,
+      watched: 0,
+      liked: 0,
+      disliked: 0,
+      commented: 0,
+      errors: [],
+      warnings: [],
+      stopped: false,
+    };
+    const emitStatus = (status, extra = {}) => emit({ type: "nurture", profileId: pid, gpmProfileId: gpmId, status, ...extra });
+
+    // Đánh dấu đã connect để `finally` biết có cần đóng profile hay không.
+    let connected = false;
+    let browser = null;
+
+    try {
+      // Stagger giữa các lần bắt đầu để không mở nhiều Chrome cùng lúc (spec §6.4.3).
+      if (index > 0) await nap(randInt(STAGGER_MIN_MS, STAGGER_MAX_MS));
+      if (aborted()) {
+        result.stopped = true;
+        result.errors.push("Đã dừng trước khi chạy.");
+        return result;
+      }
+
+      const src = normalizeSource(profile?.source);
+      const need = Math.max(0, cfg.videosPerRun - src.videos.length);
+
+      // Ngân sách tương tác còn lại trong NGÀY của profile (spec §6.4.6).
+      // `let` vì sẽ bị trừ dần sau mỗi like/comment thành công.
+      const todayKey = todayKeyOf(deps.now);
+      const runs = typeof deps.loadRuns === "function" ? deps.loadRuns() : [];
+      const totals = typeof deps.totalsForDay === "function"
+        ? deps.totalsForDay(runs, pid, todayKey)
+        : { liked: 0, commented: 0 };
+      let remainingLikesToday = Math.max(0, cfg.maxLikesPerDay - count(totals.liked));
+      let remainingCommentsToday = Math.max(0, cfg.maxCommentsPerDay - count(totals.commented));
+
+      emitStatus("connecting");
+
+      const runFn = async () => {
+        const conn = await deps.connectProfile(gpmHost, gpmId);
+        connected = true;
+        browser = conn && conn.browser;
+        const page = conn && conn.page;
+
+        emitStatus("collecting");
+        const collected = (await deps.collectCandidates({
+          page,
+          source: src,
+          need,
+          onProgress: (e) => emit({
+            type: "nurture",
+            profileId: pid,
+            gpmProfileId: gpmId,
+            status: "collecting",
+            message: e && e.key ? `${e.phase === "keyword" ? "Từ khóa" : "Kênh"} "${e.key}": ${e.collected} video` : undefined,
+          }),
+        })) || {};
+
+        const queue = buildNurtureQueue({
+          source: src,
+          channelVideos: collected.channelVideos || {},
+          keywordVideos: collected.keywordVideos || {},
+          videosPerRun: cfg.videosPerRun,
+          rng: Math.random,
+        });
+        const videos = queue.videos;
+        result.warnings = queue.warnings;
+
+        // Bộ đếm run cho ngân sách "theo run".
+        let runLikes = 0;
+        let runComments = 0;
+        let runSuggested = 0;
+
+        // Quyết định + thực hiện like/dislike/comment, trừ ngân sách run + ngày khi thành công.
+        const interact = async () => {
+          const plan = deps.planInteractions({
+            likeRate: cfg.likeRate,
+            dislikeRate: cfg.dislikeRate,
+            commentRate: cfg.commentRate,
+            maxLikes: cfg.maxLikesPerRun,
+            maxComments: cfg.maxCommentsPerRun,
+            remainingLikesToday,
+            remainingCommentsToday,
+            state: { likes: runLikes, comments: runComments },
+          }, Math.random);
+
+          if (plan.like) {
+            emitStatus("liking");
+            const r = await deps.likeVideo(page, Math.random);
+            // `already: true` = nút like đã bật sẵn (không phải hành động mới) → không trừ ngân sách.
+            if (r && r.ok && !r.already) { result.liked++; runLikes++; remainingLikesToday--; }
+          } else if (plan.dislike) {
+            const r = await deps.dislikeVideo(page, Math.random);
+            if (r && r.ok && !r.already) result.disliked++;
+          }
+
+          if (plan.comment) {
+            emitStatus("commenting");
+            const r = await deps.trySuggestionComment(page, cfg.commentAdapter, Math.random);
+            if (r && r.ok) { result.commented++; runComments++; remainingCommentsToday--; }
+          }
+        };
+
+        for (let i = 0; i < videos.length; i++) {
+          if (aborted()) { result.stopped = true; break; }
+          const video = videos[i];
+          emitStatus("watching", { videoId: video.videoId, watched: result.watched, total: videos.length });
+
+          const watchRes = await deps.watchVideo(page, {
+            url: video.url,
+            watchMinSec: cfg.watchMinSec,
+            watchMaxSec: cfg.watchMaxSec,
+            skipAds: cfg.skipAds,
+            seekChance: cfg.seekChance,
+            suggestedChance: cfg.suggestedChance,
+          }, Math.random);
+
+          result.watched++;
+          await interact();
+
+          // Video gợi ý là watch thêm: không cộng `total`, tối đa `maxSuggestedPerRun`, không chain.
+          // Tương tác trên video gợi ý vẫn trừ ngân sách run/ngày (spec §6.4.8).
+          if (watchRes && watchRes.suggestedClicked && runSuggested < cfg.maxSuggestedPerRun) {
+            runSuggested++;
+            await interact();
+          }
+
+          if (i < videos.length - 1) {
+            await nap(randInt(BETWEEN_VIDEOS_MIN_MS, BETWEEN_VIDEOS_MAX_MS));
+          }
+        }
+
+        // Chỉ đánh dấu thành công khi KHÔNG bị hủy giữa chừng (abort => ok giữ false).
+        if (aborted()) {
+          result.stopped = true;
+        } else {
+          result.ok = true;
+        }
+      };
+
+      if (typeof deps.withProfileLock === "function") {
+        await deps.withProfileLock(gpmId, runFn);
+      } else {
+        await runFn();
+      }
+    } catch (err) {
+      if (aborted() || (err && err.name === "AbortError")) {
+        result.stopped = true;
+        result.errors.push("Đã dừng.");
+      } else {
+        result.ok = false;
+        result.errors.push(String((err && err.message) || err));
+      }
+    } finally {
+      // Luôn đóng profile sau khi đã connect (kể cả khi lỗi/hủy), trừ khi giữ browser mở.
+      // Lỗi đóng không được che lỗi gốc — chỉ ghi thêm vào errors.
+      if (connected && !cfg.keepBrowserOpen) {
+        try {
+          await deps.closeProfile(gpmHost, gpmId, { browser });
+        } catch (closeErr) {
+          result.errors.push(`closeProfile: ${String((closeErr && closeErr.message) || closeErr)}`);
+        }
+      }
+
+      // Trạng thái cuối: stopped > error > done. Kèm thông báo lỗi gần nhất nếu có.
+      const finalStatus = result.stopped ? "stopped" : result.ok ? "done" : "error";
+      const finalMessage = !result.stopped && !result.ok && result.errors.length
+        ? { message: result.errors[result.errors.length - 1] }
+        : {};
+      emitStatus(finalStatus, finalMessage);
+    }
+
+    return result;
+  };
+
+  const results = await Promise.all(list.map((profile, index) => limit(() => runOne(profile, index))));
+  const stopped = aborted() || results.some((r) => r.stopped);
+  return { results, stopped };
+}

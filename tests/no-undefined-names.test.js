@@ -19,7 +19,8 @@ let ts = null;
 try { ts = require("typescript"); } catch { /* không có typescript thì bỏ qua */ }
 
 // 2304 = Cannot find name 'x'; 2552 = Cannot find name 'x'. Did you mean 'y'?
-const UNDEFINED_NAME = new Set([2304, 2552]);
+// 18004 = No value exists in scope for the shorthand property (bare `{ closeProfile }` without import).
+const UNDEFINED_NAME = new Set([2304, 2552, 18004]);
 
 /**
  * Kiểm tra một đoạn mã. Trả về mảng { name, line }.
@@ -111,7 +112,7 @@ test("không có tên chưa khai báo: preload.cjs", { skip: !ts }, () => {
   assert.deepEqual(bad, [], fmt(bad));
 });
 
-for (const rel of ["renderer.js", "composer-ui.js"]) {
+for (const rel of ["renderer.js", "composer-ui.js", "competitor-ui.js", "nurture-ui.js"]) {
   test(`không có tên chưa khai báo: ${rel}`, { skip: !ts }, () => {
     const code = fs.readFileSync(path.join(ROOT, rel), "utf8").replace(/^﻿/, "");
     // appToast/appConfirm do app-dialog.cjs cấp, nạp trước renderer.js (xem renderer.html)

@@ -6,6 +6,7 @@
 import { google } from "googleapis";
 import { baselineFromUploads } from "./trend-metrics.js";
 import { isQuotaError } from "./yt-quota.js";
+import { parseDuration } from "./trend-digest.js";
 
 // YouTube category names (phổ biến)
 export const CATEGORY_NAMES = {
@@ -474,7 +475,29 @@ export async function resolveChannel(apiKey, parsed) {
 }
 
 /**
- * Các video đăng gần đây của một kênh (playlist uploads), kèm số view. Tốn 2 đơn vị. Trả [{ videoId, title, thumbnail, publishedAt, views }] mới nhất trước.
+ * Map raw YouTube API items (part: snippet,statistics,contentDetails) to the
+ * flat shape used everywhere in the app.
+ * Pure function — easy to test and reused by getChannelRecentUploads.
+ */
+export function mapRecentUploadItems(items) {
+  return (Array.isArray(items) ? items : []).map((i) => ({
+    videoId: i.id || "",
+    title: (i.snippet && i.snippet.title) || "",
+    thumbnail:
+      (i.snippet && i.snippet.thumbnails && i.snippet.thumbnails.medium && i.snippet.thumbnails.medium.url) ||
+      (i.snippet && i.snippet.thumbnails && i.snippet.thumbnails.high && i.snippet.thumbnails.high.url) ||
+      "",
+    publishedAt: (i.snippet && i.snippet.publishedAt) || null,
+    views: parseInt((i.statistics && i.statistics.viewCount) || "0", 10),
+    likes: parseInt((i.statistics && i.statistics.likeCount) || "0", 10),
+    comments: parseInt((i.statistics && i.statistics.commentCount) || "0", 10),
+    durationSec: parseDuration(i.contentDetails && i.contentDetails.duration),
+  })).sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt));
+}
+
+/**
+ * Các video đăng gần đây của một kênh (playlist uploads), kèm số view. Tốn 2 đơn vị.
+ * Trả [{ videoId, title, thumbnail, publishedAt, views, likes, comments, durationSec }] mới nhất trước.
  */
 export async function getChannelRecentUploads(apiKey, channelId, maxResults = 20) {
   if (!/^UC[\w-]{22}$/.test(String(channelId || ""))) throw new Error("Mã kênh không hợp lệ");
@@ -482,14 +505,8 @@ export async function getChannelRecentUploads(apiKey, channelId, maxResults = 20
   const pl = await youtube.playlistItems.list({ part: "contentDetails", playlistId: "UU" + channelId.slice(2), maxResults: Math.min(Math.max(1, maxResults), 50) });
   const ids = (pl.data.items || []).map((i) => i.contentDetails?.videoId).filter(Boolean);
   if (!ids.length) return [];
-  const det = await youtube.videos.list({ part: "snippet,statistics", id: ids.join(",") });
-  return (det.data.items || []).map((i) => ({
-    videoId: i.id,
-    title: i.snippet?.title || "",
-    thumbnail: i.snippet?.thumbnails?.medium?.url || i.snippet?.thumbnails?.high?.url || "",
-    publishedAt: i.snippet?.publishedAt,
-    views: parseInt(i.statistics?.viewCount || "0", 10),
-  })).sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt));
+  const det = await youtube.videos.list({ part: "snippet,statistics,contentDetails", id: ids.join(",") });
+  return mapRecentUploadItems(det.data.items || []);
 }
 
 /**

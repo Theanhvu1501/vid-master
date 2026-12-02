@@ -182,6 +182,21 @@ contextBridge.exposeInMainWorld("electronAPI", {
     onLog: (cb) => ipcRenderer.on("automation:log", (event, msg) => cb(msg)),
     removeLogListener: () => ipcRenderer.removeAllListeners("automation:log"),
   },
+  // Video đối thủ — quét + tải video nổi bật từ các kênh Youtube đối thủ (spec §5).
+  competitor: {
+    getState: () => ipcRenderer.invoke("competitor:get-state"),
+    saveSettings: (settings) => ipcRenderer.invoke("competitor:save-settings", { settings }),
+    addChannel: (input) => ipcRenderer.invoke("competitor:add-channel", { input }),
+    removeChannel: (channelId) => ipcRenderer.invoke("competitor:remove-channel", { channelId }),
+    scan: () => ipcRenderer.invoke("competitor:scan"),
+    scanChannel: (channelId) => ipcRenderer.invoke("competitor:scan-channel", { channelId }),
+    download: (videoIds, options) => ipcRenderer.invoke("competitor:download", { videoIds, options }),
+    chooseFolder: () => ipcRenderer.invoke("competitor:choose-folder"),
+    openVideo: (videoId) => ipcRenderer.invoke("competitor:open-video", { videoId }),
+    sendToNurture: (videoIds, gpmProfileIds) => ipcRenderer.invoke("competitor:send-to-nurture", { videoIds, gpmProfileIds }),
+    testApiKey: (apiKey) => ipcRenderer.invoke("competitor:test-api-key", { apiKey }),
+    onProgress: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("competitor:progress", h); return () => ipcRenderer.removeListener("competitor:progress", h); },
+  },
   // Trend Research - Nghiên cứu video tiềm năng
   trend: {
     listProfiles: () => ipcRenderer.invoke("trend:list-profiles"),
@@ -218,5 +233,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
     onScanComplete: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("trend:scan-complete", h); return () => ipcRenderer.removeListener("trend:scan-complete", h); },
     // Clear hot count for a profile
     clearHot: (profileId) => ipcRenderer.invoke("trend:clear-hot", { profileId }),
+  },
+  // Nuôi kênh (spec §6) — tự động xem/like/comment trên các GPM profile để giữ tương tác tự nhiên.
+  nurture: {
+    getState: () => ipcRenderer.invoke("nurture:get-state"),
+    saveSettings: (settings) => ipcRenderer.invoke("nurture:save-settings", { settings }),
+    saveProfile: (profile) => ipcRenderer.invoke("nurture:save-profile", { profile }),
+    removeProfile: (id) => ipcRenderer.invoke("nurture:remove-profile", { id }),
+    run: (profileIds) => ipcRenderer.invoke("nurture:run", { profileIds }),
+    stop: () => ipcRenderer.invoke("nurture:stop"),
+    onProgress: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("nurture:progress", h); return () => ipcRenderer.removeListener("nurture:progress", h); },
   },
 });
