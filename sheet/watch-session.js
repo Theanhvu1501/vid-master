@@ -38,6 +38,11 @@ export function normalizeWatchOptions(options) {
   // skipAds stays boolean
   o.skipAds = Boolean(o.skipAds);
 
+  // Preserve url if passed (not in DEFAULT_WATCH_OPTIONS)
+  if (options && typeof options === "object" && "url" in options) {
+    o.url = options.url;
+  }
+
   return o;
 }
 
@@ -225,15 +230,14 @@ export async function openSuggestedVideo(page) {
 /**
  * Xem video như người thật.
  * @param {object} page - Playwright page
- * @param {string|null} url - URL video (null nếu đã mở sẵn)
- * @param {object} [options] - Watch options (merged with DEFAULT_WATCH_OPTIONS)
- * @param {function} [rng] - Random function [0,1) → number (default Math.random)
+ * @param {object} [options={}] - Watch options merged over DEFAULT_WATCH_OPTIONS; `url` (string|null) opens that video first.
+ * @param {function} [rng=Math.random] - Random function [0,1) → number
  * @returns {Promise<{suggestedClicked: boolean}>}
  */
-export async function watchVideo(page, url, options, rng) {
-  // Support both old signature watchVideo(page, url) and new watchVideo(page, url, options, rng)
+export async function watchVideo(page, options = {}, rng = Math.random) {
   const opts = normalizeWatchOptions(options || {});
-  const random = rng || Math.random;
+  const url = options?.url ?? null;
+  const random = rng;
 
   if (url) await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
   await sleep(rand(2000, 4000));

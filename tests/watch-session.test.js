@@ -25,3 +25,13 @@ test("interruptibleSleep dừng khi signal aborted", async () => {
   ac.abort();
   await assert.rejects(() => interruptibleSleep(10000, ac.signal), /Abort/);
 });
+
+test("normalizeWatchOptions: suggestedChance: 0 giữ nguyên 0 (không bị default đè)", () => {
+  const o = normalizeWatchOptions({ suggestedChance: 0 });
+  assert.equal(o.suggestedChance, 0);
+});
+
+test("normalizeWatchOptions giữ lại url khi truyền vào", () => {
+  const o = normalizeWatchOptions({ url: "https://www.youtube.com/watch?v=abc" });
+  assert.equal(o.url, "https://www.youtube.com/watch?v=abc");
+});

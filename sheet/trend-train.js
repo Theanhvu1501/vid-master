@@ -104,14 +104,14 @@ async function trainProfileUnlocked({ gpmProfileId, gpmHost = GPM_HOST, keywords
           });
 
           try {
-            await watchVideo(page, url);
+            await watchVideo(page, { url, suggestedChance: 0 });
             watched++;
             if (onSuggested) { try { onSuggested(await parseRelatedColumn(page)); } catch { /* thu không được thì thôi */ } }
             // Lướt tiếp sang video gợi ý cùng chủ đề ở cột bên phải để YouTube hiểu rõ sở thích hơn
             for (let si = 0; si < suggestedPerVideo; si++) {
               onProgress({ step: "suggested", message: `Bấm video gợi ý ${si + 1}/${suggestedPerVideo} (từ khóa "${kw}")`, keyword: kw });
               if (!(await openSuggestedVideo(page))) { errors.push("Không bấm được video gợi ý bên phải"); break; }
-              await watchVideo(page, null);
+              await watchVideo(page, { url: null, suggestedChance: 0 });
               watched++;
               if (onSuggested) { try { onSuggested(await parseRelatedColumn(page)); } catch { /* bỏ qua */ } }
             }
@@ -165,7 +165,7 @@ async function getHomepageVideosUnlocked({ gpmProfileId, gpmHost = GPM_HOST, rou
       await sleep(rand(800, 2000));
       await target.click({ timeout: 5000 });
       await pg.waitForLoadState("domcontentloaded", { timeout: 15000 }).catch(() => {});
-      await watchVideo(pg, null);
+      await watchVideo(pg, { url: null, suggestedChance: 0 });
       if (onSuggested) { try { onSuggested(await parseRelatedColumn(pg)); } catch { /* bỏ qua */ } }
     } : null;
 
