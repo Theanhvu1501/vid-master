@@ -321,7 +321,7 @@ Expected: FAIL vì module chưa có.
 
 - [ ] **Step 3: Implement downloader**
 
-Theo spec mục 5.4. Dùng `buildYtdlOptions` với `outputTemplate`, `writeSubs`, `writeAutoSubs`, `subLangs: "vi.*,en.*"`, `convertSubs: "srt"`, `writeDescription`, `windowsFilenames: true`. Gọi `downloadWithRetry`. Sau khi tải:
+Theo spec mục 5.4. Nếu `settings.download.video === false`, trả ngay `{ videoId, ok: true, skipped: true, files: [], errors: [] }` và không gọi yt-dlp. Dùng `buildYtdlOptions` với `outputTemplate`, `writeSubs`, `writeAutoSubs`, `subLangs: "vi.*,en.*"`, `convertSubs: "srt"`, `writeDescription`, `windowsFilenames: true`. Gọi `downloadWithRetry`. Sau khi tải:
 
 - Tìm file video theo `[videoId]` + `.mp4`.
 - Tìm thumbnail `.jpg`, description `.description`.
@@ -358,9 +358,21 @@ test("downloadCompetitorVideo truyền cờ phụ đề và trả file thực t�
 });
 ```
 
-- [ ] **Step 5: Thêm test không có phụ đề**
+- [ ] **Step 5: Thêm test video=false và không có phụ đề**
 
 ```js
+test("video=false thì bỏ qua toàn bộ, không gọi yt-dlp", async () => {
+  let called = 0;
+  const r = await downloadCompetitorVideo({
+    video: { videoId: "abc123", title: "T", channelTitle: "Kênh A" },
+    settings: { download: { folder: "C:\\out", video: false, thumbnail: true, description: true, transcript: true, audio: true, concurrency: 1 } },
+    paths: { ytdlpPath: "yt-dlp.exe", ffmpegPath: "ffmpeg.exe" },
+    deps: { ytdlFactory: () => async () => { called++; } },
+  });
+  assert.equal(called, 0);
+  assert.equal(r.skipped, true);
+});
+
 test("không có phụ đề thì vẫn tải xong, không tạo file transcript rỗng", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "comp-dl-nosub-"));
   const ytdlFactory = () => async () => {
@@ -398,16 +410,48 @@ git commit -m "feat(competitor): tai video kem transcript va audio"
 
 **Files:**
 - Create: `sheet/competitor-scan.js`
+- Modify: `sheet/trend-api.js` (mở rộng `getChannelRecentUploads` trả thêm like/comment/duration)
 - Test: `tests/competitor-scan.test.js`
+- Test: `tests/trend-api-recent.test.js`
 
 **Interfaces:**
 - Produces:
   - `estimateScanUnits(channelCount) -> number`
   - `scanCompetitorChannels({ apiKey, channels, settings, deps, onProgress, signal }) -> Promise<{ videos, scanned, found, stoppedByQuota, errors }>`
+  - `mapRecentUploadItems(items) -> [{ videoId, title, thumbnail, publishedAt, views, likes, comments, durationSec }]` (trong `sheet/trend-api.js`)
 
   `deps` = `{ getChannelRecentUploads, now? }`.
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **Step 1: Viết test cho mapping like/comment/duration**
+
+`tests/trend-api-recent.test.js`:
+
+```js
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mapRecentUploadItems } from "../sheet/trend-api.js";
+
+test("mapRecentUploadItems giữ like/comment/duration", () => {
+  const out = mapRecentUploadItems([{
+    id: "abc123",
+    snippet: { title: "T", thumbnails: { medium: { url: "u" } }, publishedAt: "2026-12-01T00:00:00Z" },
+    statistics: { viewCount: "1000", likeCount: "50", commentCount: "10" },
+    contentDetails: { duration: "PT1M30S" },
+  }]);
+  assert.deepEqual(out[0], { videoId: "abc123", title: "T", thumbnail: "u", publishedAt: "2026-12-01T00:00:00Z", views: 1000, likes: 50, comments: 10, durationSec: 90 });
+});
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `node --test tests/trend-api-recent.test.js`
+Expected: FAIL vì `mapRecentUploadItems` chưa có.
+
+- [ ] **Step 3: Mở rộng `getChannelRecentUploads`**
+
+Trong `sheet/trend-api.js`, request `part: "snippet,statistics,contentDetails"`, tách hàm thuần `mapRecentUploadItems(items)` (dùng `parseDuration` từ `sheet/trend-digest.js`), và để `getChannelRecentUploads` trả về kết quả của hàm này. Giữ nguyên các trường cũ để caller Trend không đổi.
+
+- [ ] **Step 4: Viết test scan**
 
 ```js
 import test from "node:test";
@@ -435,16 +479,16 @@ test("quét tính baseline, outlier, score và lọc", async () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [ ] **Step 5: Run test to verify it fails**
 
 Run: `node --test tests/competitor-scan.test.js`
 Expected: FAIL vì module chưa có.
 
-- [ ] **Step 3: Implement scan**
+- [ ] **Step 6: Implement scan**
 
 Theo spec mục 5.3. Với mỗi kênh gọi `getChannelRecentUploads(apiKey, channelId, 50)`; tính `ageDays`, baseline, `outlierRatio`, `engagementRate`, `score`; gọi `rankCompetitorVideos`. Lỗi một kênh ghi `errors` và tiếp tục. Lỗi quota dừng sớm, `stoppedByQuota = true`. `signal.aborted` dừng trước kênh kế tiếp. `onProgress({ type: "scan", channel, done, total, found, error })` sau mỗi kênh.
 
-- [ ] **Step 4: Thêm test cho quota và lỗi từng kênh**
+- [ ] **Step 7: Thêm test cho quota và lỗi từng kênh**
 
 ```js
 test("hết quota giữa chừng thì dừng và giữ kết quả", async () => {
@@ -471,15 +515,15 @@ test("lỗi một kênh không làm hỏng kênh khác", async () => {
 });
 ```
 
-- [ ] **Step 5: Run test to verify it passes**
+- [ ] **Step 8: Run test to verify it passes**
 
-Run: `node --test tests/competitor-scan.test.js`
+Run: `node --test tests/competitor-scan.test.js tests/trend-api-recent.test.js`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 9: Commit**
 
 ```bash
-git add sheet/competitor-scan.js tests/competitor-scan.test.js
+git add sheet/competitor-scan.js sheet/trend-api.js tests/competitor-scan.test.js tests/trend-api-recent.test.js
 git commit -m "feat(competitor): quet kenh va cham diem video"
 ```
 
@@ -582,6 +626,7 @@ git commit -m "feat(competitor): IPC va preload cho menu video doi thu"
 - Nút "Tải đã chọn": kiểm tra thư mục, gọi `api().download([...selected], settings.download)`.
 - Nút "Gửi sang Nuôi kênh": mở dialog DOM chọn GPM profile (lấy từ `window.electronAPI.sheet.gpmListProfilesFull(settings.gpmHost || "127.0.0.1:19995")`), gọi `sendToNurture`.
 - Cài đặt: API key, recentDays, maxVideos, minViews, minOutlier, minEngagementRate, folder, checkbox video/thumbnail/description/transcript/audio, concurrency.
+- Khi bỏ tick `video`, disable các ô thumbnail/description/transcript/audio và hiển thị ghi chú "Tắt video = không tải gì".
 - Hiển thị `hasApiKey`, quota; không hiển thị key.
 - Dùng `textContent` cho title/channel; không `innerHTML` với dữ liệu ngoài.
 
@@ -645,6 +690,7 @@ git commit -m "feat(competitor): giao dien menu video doi thu"
   - `loadSettings()`, `saveSettings(patch)`, `normalizeSettings(settings)`
   - `loadProfiles()`, `saveProfiles(list)`, `upsertProfile(profile) -> { profile, profiles }`, `removeProfile(id) -> array`
   - `loadRuns()`, `appendRun(run) -> array`
+  - `totalsForDay(runs, profileId, dayKey) -> { liked, commented }` (dùng cho ngân sách ngày)
 
 - [ ] **Step 1: Write the failing test**
 
@@ -677,6 +723,16 @@ test("appendRun giữ tối đa 50 lần", () => {
   for (let i = 0; i < 55; i++) store.appendRun({ at: new Date().toISOString(), profileId: "p" + i });
   assert.equal(store.loadRuns().length, 50);
 });
+
+test("totalsForDay chỉ cộng đúng profile và đúng ngày", () => {
+  const runs = [
+    { at: "2026-12-02T01:00:00", profileId: "p", liked: 1, commented: 0 },
+    { at: "2026-12-02T02:00:00", profileId: "p", liked: 2, commented: 1 },
+    { at: "2026-12-01T23:00:00", profileId: "p", liked: 9, commented: 9 },
+    { at: "2026-12-02T03:00:00", profileId: "q", liked: 9, commented: 9 },
+  ];
+  assert.deepEqual(store.totalsForDay(runs, "p", "2026-12-02"), { liked: 3, commented: 1 });
+});
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -686,7 +742,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implement store**
 
-Theo spec mục 6.1. `normalizeSettings` clamp các số; `upsertProfile` tạo `id` bằng `crypto.randomUUID()` nếu chưa có, giữ `createdAt`. `appendRun` cắt còn 50 mới nhất.
+Theo spec mục 6.1. `normalizeSettings` clamp các số và thêm mặc định `maxLikesPerDay: 10`, `maxCommentsPerDay: 3`, `maxSuggestedPerRun: 1`, `commentAdapter.openSelector: ""`. `upsertProfile` tạo `id` bằng `crypto.randomUUID()` nếu chưa có, giữ `createdAt`. `appendRun` cắt còn 50 mới nhất. `totalsForDay` so khớp `at.slice(0, 10) === dayKey`.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -790,7 +846,7 @@ git commit -m "feat(nurture): dung queue video theo kenh/tu khoa/import"
   - `interruptibleSleep(ms, signal) -> Promise<void>`
   - `searchYouTube(page, keyword)`
   - `skipAdsIfAny(page)`, `seekVideoRandomly(page)`, `moveMouseRandomly(page)`, `scrollByPx(page, dy)`, `openSuggestedVideo(page)`
-  - `watchVideo(page, options, rng)`
+  - `watchVideo(page, options, rng) -> { suggestedClicked }` (tối đa 1 lần gợi ý/lần gọi; runner quyết định tổng số run)
 
 - [ ] **Step 1: Write failing tests**
 
@@ -831,7 +887,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Chuyển code từ `trend-train.js`**
 
-Chuyển nguyên các hàm `searchYouTube`, `skipAdsIfAny`, `seekVideoRandomly`, `moveMouseRandomly`, `scrollByPx`, `openSuggestedVideo`, `watchVideo` sang `watch-session.js`. `watchVideo` nhận `options` thay vì hằng số; giữ hành vi cũ khi gọi với mặc định. `trend-train.js` import lại các hàm và bỏ bản sao.
+Chuyển nguyên các hàm `searchYouTube`, `skipAdsIfAny`, `seekVideoRandomly`, `moveMouseRandomly`, `scrollByPx`, `openSuggestedVideo`, `watchVideo` sang `watch-session.js`. `watchVideo` nhận `options` thay vì hằng số; trả `{ suggestedClicked }`; chỉ bấm tối đa 1 video gợi ý mỗi lần gọi. Giữ hành vi cũ khi gọi với mặc định. `trend-train.js` import lại các hàm và bỏ bản sao, nhưng bỏ qua giá trị trả về (tương thích cũ).
 
 - [ ] **Step 4: Chạy test**
 
@@ -860,7 +916,7 @@ git commit -m "refactor(watch): tach watch-session dung chung cho trend va nuoi 
 
 **Interfaces:**
 - Produces:
-  - `planInteractions({ likeRate, dislikeRate, commentRate, maxLikes, maxComments, state }, rng) -> { like, dislike, comment }`
+  - `planInteractions({ likeRate, dislikeRate, commentRate, maxLikes, maxComments, remainingLikesToday, remainingCommentsToday, state }, rng) -> { like, dislike, comment }`
   - `likeVideo(page, rng)`, `dislikeVideo(page, rng)`
   - `trySuggestionComment(page, adapter, rng) -> { ok, clickedSuggestion, sent, message }`
 
@@ -882,6 +938,11 @@ test("tôn trọng maxLikes/maxComments", () => {
   const p = planInteractions({ likeRate: 1, dislikeRate: 0, commentRate: 1, maxLikes: 1, maxComments: 1, state: { likes: 1, comments: 1 } }, () => 0);
   assert.deepEqual(p, { like: false, dislike: false, comment: false });
 });
+
+test("tôn trọng ngân sách ngày còn lại", () => {
+  const p = planInteractions({ likeRate: 1, dislikeRate: 0, commentRate: 1, maxLikes: 9, maxComments: 9, remainingLikesToday: 0, remainingCommentsToday: 0, state: {} }, () => 0);
+  assert.deepEqual(p, { like: false, dislike: false, comment: false });
+});
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -890,6 +951,8 @@ Run: `node --test tests/interactions.test.js`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement pure planner và browser helpers**
+
+`planInteractions` chỉ trả `like/comment = true` khi còn cả ngân sách run (`maxLikes - state.likes`, `maxComments - state.comments`) và ngân sách ngày (`remainingLikesToday`, `remainingCommentsToday`).
 
 Like/dislike selectors theo spec mục 6.6. `trySuggestionComment`:
 
@@ -932,11 +995,13 @@ git commit -m "feat(nurture): tuong tac like dislike comment co gioi han"
 - Test: `tests/nurture-runner.test.js`
 
 **Interfaces:**
-- `collectChannelVideos(page, input) -> Promise<[{ videoId, url }]>`
-- `collectKeywordVideos(page, keyword) -> Promise<[{ videoId, url }]>`
+- `normalizeChannelRef(input) -> string | null` (URL kênh chuẩn hoặc link video)
+- `collectChannelVideos(page, input, max = 20) -> Promise<[{ videoId, url }]>`
+- `collectKeywordVideos(page, keyword, max = 10) -> Promise<[{ videoId, url }]>`
+- `collectCandidates({ page, source, need, deps, onProgress }) -> Promise<{ channelVideos, keywordVideos, imported }>` (dừng khi đủ `need`)
 - `runNurture({ profiles, settings, gpmHost, deps, onProgress, signal }) -> Promise<{ results, stopped }>`
 
-  `deps` = `{ connectProfile, closeProfile, withProfileLock, collectChannelVideos, collectKeywordVideos, watchVideo, planInteractions, likeVideo, dislikeVideo, trySuggestionComment, now? }`.
+  `deps` = `{ connectProfile, closeProfile, withProfileLock, collectCandidates, watchVideo, planInteractions, likeVideo, dislikeVideo, trySuggestionComment, totalsForDay, loadRuns, now? }`.
 
 - [ ] **Step 1: Write failing tests**
 
@@ -958,13 +1023,13 @@ test("một profile lỗi không dừng profile khác", async () => {
       withProfileLock: (id, fn) => fn(),
       connectProfile: async (h, id) => { if (id === "a") throw new Error("bận"); return { browser: {}, page: {} }; },
       closeProfile: async () => {},
-      collectChannelVideos: async () => [],
-      collectKeywordVideos: async () => [],
+      collectCandidates: async () => ({ imported: [{ videoId: "v1" }], channelVideos: {}, keywordVideos: {} }),
       watchVideo: async () => {},
       planInteractions: () => ({ like: false, dislike: false, comment: false }),
       likeVideo: async () => {},
       dislikeVideo: async () => {},
       trySuggestionComment: async () => ({ ok: false }),
+      totalsForDay: () => ({ liked: 0, commented: 0 }),
     },
     onProgress: (e) => events.push(e),
   });
@@ -988,16 +1053,25 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implement collect**
 
+`normalizeChannelRef(input)`:
+- `parseChannelInput(input)`; `id` → `https://www.youtube.com/channel/<id>`; `handle` → `https://www.youtube.com/@<handle>`; `video` → `https://www.youtube.com/watch?v=<id>`; không nhận ra → null.
+
 `collectChannelVideos`:
-- `parseChannelInput(input)`; nếu `id` mở `/channel/UC.../videos`; nếu `handle` mở `/@handle/videos`; nếu `video` lấy luôn video đó.
-- Scroll 2–3 lần, lấy `a[href*="/watch?v="]`, tối đa 20, chống trùng.
+- Chuẩn hoá ref; nếu là link video thì trả luôn video đó (không mở trang kênh).
+- Nếu là URL kênh: mở `<url>/videos`; scroll 2–3 lần, lấy `a[href*="/watch?v="]`, tối đa `max`, chống trùng.
 
 `collectKeywordVideos`:
-- Dùng `searchYouTube(page, keyword)`; lấy link watch, tối đa 10, chống trùng.
+- Dùng `searchYouTube(page, keyword)`; lấy link watch, tối đa `max`, chống trùng.
+
+`collectCandidates`:
+- `need = max(0, settings.videosPerRun - source.videos.length)`.
+- Với `mixed`: lấy lần lượt 1 video từ kênh tiếp theo, 1 video từ từ khóa tiếp theo, cho đến khi đủ `need` hoặc hết nguồn. Không tải hết 20/kênh trước khi cắt.
+- Với `channels`/`keywords`: lấy lần lượt từng nguồn, mỗi nguồn tối đa `need` còn thiếu.
+- Trả map `channelVideos`/`keywordVideos` chỉ chứa các mục đã thu.
 
 - [ ] **Step 4: Implement runner**
 
-Theo spec mục 6.4. Dùng `pLimit(settings.concurrency)`, `withProfileLock`, stagger 3–10s, `connectProfile`; dựng queue bằng `buildNurtureQueue`; với mỗi video gọi `watchVideo`, `planInteractions`, like/dislike/comment; ghi progress; nếu `keepBrowserOpen = false` gọi `closeProfile`. Bắt lỗi từng profile. Trả `{ results, stopped }`.
+Theo spec mục 6.4. Trước khi chạy, gọi `deps.totalsForDay(deps.loadRuns(), profile.id, todayKey)` để tính ngân sách ngày còn lại. Dùng `pLimit(settings.concurrency)`, `withProfileLock`, stagger 3–10s, `connectProfile`; `collectCandidates`; dựng queue bằng `buildNurtureQueue` (video import đứng đầu); với mỗi video gọi `watchVideo`, `planInteractions` (truyền ngân sách run + ngày), like/dislike/comment; tăng bộ đếm run/ngày khi thành công; ghi progress. Nếu `suggestedChance` bật, `watchVideo` trả `suggestedClicked`; runner chỉ cho tối đa `settings.maxSuggestedPerRun` lần và vẫn trừ ngân sách tương tác. Nếu `keepBrowserOpen = false` gọi `closeProfile`. Bắt lỗi từng profile. Trả `{ results, stopped }`.
 
 - [ ] **Step 5: Run test to verify it passes**
 
@@ -1052,7 +1126,7 @@ Handlers:
 - `nurture:save-settings`: normalize và lưu.
 - `nurture:save-profile`: `upsertProfile`.
 - `nurture:remove-profile`.
-- `nurture:run`: nếu đang chạy báo lỗi; tạo `AbortController`; gọi `runNurture` với deps thật (`connectProfile`, `closeProfile`, `withProfileLock`, `collectChannelVideos`, `collectKeywordVideos`, `watchVideo`, `planInteractions`, `likeVideo`, `dislikeVideo`, `trySuggestionComment`); gửi `nurture:progress`; lưu runs.
+- `nurture:run`: nếu đang chạy báo lỗi; tạo `AbortController`; gọi `runNurture` với deps thật (`connectProfile`, `closeProfile`, `withProfileLock`, `collectCandidates`, `watchVideo`, `planInteractions`, `likeVideo`, `dislikeVideo`, `trySuggestionComment`, `totalsForDay`, `loadRuns`); gửi `nurture:progress`; lưu runs.
 - `nurture:stop`: abort controller.
 
 - [ ] **Step 3: Kiểm tra cú pháp và undefined names**
@@ -1095,9 +1169,9 @@ State:
 - Bên phải: editor cho profile đang chọn:
   - Nguồn: kênh đối thủ / từ khóa / cả hai.
   - Textarea kênh, textarea từ khóa; hiển thị số video import.
-  - Watch min/max, skip ads, seek chance, like/dislike/comment rates, max likes/comments.
+  - Watch min/max, skip ads, seek chance, like/dislike/comment rates, max likes/comments theo run và theo ngày, max suggested/run.
   - Comment adapter: enabled, openSelector, suggestionSelector, sendSelector, waitMs.
-- Thanh trên: concurrency, videosPerRun, "Chạy đã chọn", "Dừng".
+- Thanh trên: concurrency, videosPerRun, maxSuggestedPerRun, "Chạy đã chọn", "Dừng".
 - Log realtime qua `nurture.onProgress`.
 - Lưu cấu hình khi blur/change; lưu profile khi sửa nguồn.
 - Không nội suy HTML từ tên GPM.
@@ -1174,7 +1248,7 @@ Trong handler `competitor:send-to-nurture`:
 - Lấy video từ `competitorStore.loadVideos()`.
 - Với mỗi GPM profile:
   - `nurtureStore.upsertProfile({ gpmProfileId, name: gpm profile name nếu lấy được, source: { type: "mixed", channels: [], keywords: [], videos: [] } })`.
-  - Thêm `channelId` (dạng `UC...` hoặc link channel) và `videoId` vào source, chống trùng.
+  - Thêm URL kênh chuẩn `https://www.youtube.com/channel/<channelId>` vào `source.channels` và `videoId` vào `source.videos`, chống trùng. Không lưu link video trong `channels`.
 - Trả `{ ok: true, added: number }`.
 
 - [ ] **Step 5: Ghi chú yt-dlp**

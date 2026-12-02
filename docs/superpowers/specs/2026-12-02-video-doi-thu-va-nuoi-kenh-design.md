@@ -177,7 +177,7 @@ Dùng lại `parseChannelInput()` từ `sheet/trend-watch.js`:
 
 `sheet/competitor-scan.js`:
 
-1. Với từng kênh: `getChannelRecentUploads(apiKey, channelId, 50)` (2 đơn vị quota).
+1. Với từng kênh: gọi `getChannelRecentUploads(apiKey, channelId, 50)` (2 đơn vị quota). Mở rộng hàm này trả thêm `likes`, `comments`, `durationSec` từ `statistics` + `contentDetails.duration` (vẫn một lệnh `videos.list`, không tăng quota). Các caller Trend cũ bỏ qua trường mới nên không đổi hành vi.
 2. Tính baseline bằng `baselineFromUploads()` (bỏ video < 3 ngày, lấy tối đa 10 video cũ; dưới 3 video thì baseline = null).
 3. Với từng video:
    - `outlierRatio = outlierRatio(views, baseline.median)` (null nếu không có baseline).
@@ -223,6 +223,8 @@ D:\Competitor\Kenh-A\Bi-mat-kinh-doanh [abc123].srt
 D:\Competitor\Kenh-A\Bi-mat-kinh-doanh [abc123].txt
 D:\Competitor\Kenh-A\Bi-mat-kinh-doanh [abc123].mp3
 ```
+
+**Phụ thuộc giữa các tuỳ chọn tải:** `video` là công tắc chính. Nếu `video = false` thì bỏ qua **toàn bộ** video đó (không tải thumbnail/description/transcript/audio), vì mọi phần đều đi kèm một lần tải video. UI disable các ô còn lại khi tắt video. Bản này không hỗ trợ tải description/transcript đơn lẻ.
 
 - Transcript:
   - Ưu tiên sub người làm; nếu không có thì `--write-auto-subs`.
@@ -291,9 +293,10 @@ Bố cục:
 - Mở dialog chọn một hoặc nhiều GPM profile (danh sách lấy từ `sheet.gpmListProfilesFull`).
 - Với mỗi GPM profile:
   - Nếu chưa có bản ghi nurture: tạo mới.
-  - Thêm `channelId`/`input` của các video đã chọn vào `source.channels` (chống trùng).
+  - Thêm **URL kênh chuẩn** `https://www.youtube.com/channel/<channelId>` vào `source.channels` (chống trùng). Không lưu link video vào `channels`; link video chỉ nằm trong `source.videos`.
   - Thêm `videoId` đã chọn vào `source.videos` (chống trùng).
   - Nếu profile đang để `source.type = "keywords"` thì đổi thành `"mixed"`.
+- `collectChannelVideos()` chấp nhận cả URL kênh chuẩn, `@handle`, mã `UC...`, và link video; tự chuẩn hoá trước khi mở trang.
 - Không tự chạy nuôi kênh; chỉ thêm dữ liệu.
 
 ## 6. Menu 2 — Nuôi kênh
@@ -318,9 +321,13 @@ Thư mục dữ liệu: `.channel-nurture/` (env `NURTURE_DATA_DIR` cho test).
   "commentRate": 0.1,
   "maxLikesPerRun": 3,
   "maxCommentsPerRun": 1,
+  "maxLikesPerDay": 10,
+  "maxCommentsPerDay": 3,
+  "maxSuggestedPerRun": 1,
   "keepBrowserOpen": false,
   "commentAdapter": {
     "enabled": false,
+    "openSelector": "",
     "suggestionSelector": "",
     "sendSelector": "",
     "waitMs": 4000
@@ -387,10 +394,13 @@ Thư mục dữ liệu: `.channel-nurture/` (env `NURTURE_DATA_DIR` cho test).
   - Từ khóa: danh sách video lấy từ trang kết quả tìm kiếm (tối đa 10/từ khóa).
 - Quy tắc:
   - Chống trùng videoId.
-  - `mixed`: luân phiên video từ kênh và từ khóa, sau đó mới đến video import.
-  - Xáo trộn nhẹ nhưng ưu tiên video import trước.
+  - **Video import luôn đứng đầu**, sau đó mới đến video từ kênh/từ khóa.
+  - `mixed`: sau phần import, luân phiên một video kênh → một video từ khóa → lặp lại.
+  - Xáo trộn nhẹ trong từng nhóm, không đổi thứ tự import.
   - Cắt còn `videosPerRun`.
   - Nếu không đủ video: trả những gì có, kèm cảnh báo.
+
+**Thu thập vừa đủ:** `nurture-collect` chỉ lấy tối đa `videosPerRun` ứng viên (trừ số video import đã có), dừng ngay khi đủ. Với `mixed`, thu theo thứ tự luân phiên kênh/từ khóa. Không tải hết 20 video/kênh rồi mới cắt, để giảm số trang phải mở.
 
 Phần thu thập video từ trang (browser) nằm trong `sheet/nurture-collect.js`:
 
@@ -413,16 +423,18 @@ Luồng:
 3. Stagger ngẫu nhiên 3–10 giây giữa các lần bắt đầu để không mở nhiều Chrome cùng lúc.
 4. `connectProfile(gpmHost, gpmProfileId)` (đã có).
 5. Mở YouTube, thu thập queue theo `source`.
-6. Với từng video:
+6. Trước khi chạy, tính ngân sách tương tác còn lại trong NGÀY của từng profile bằng cách cộng `liked`/`commented` trong `runs.json` của ngày hôm đó; trừ vào `maxLikesPerDay`/`maxCommentsPerDay`.
+7. Với từng video trong queue:
    - `watchVideo(page, config)`.
-   - Quyết định like/dislike/comment bằng `interactions.js`.
-   - Ghi log + progress.
+   - Quyết định like/dislike/comment bằng `interactions.js`, dùng ngân sách còn lại của cả run và của ngày.
+   - Ghi log + progress; tăng bộ đếm run/ngày ngay khi hành động thành công.
    - Nghỉ 3–8 giây giữa các video.
-7. Cuối run:
+8. Video gợi ý (nếu bật `suggestedChance`) là **watch thêm**, không thay video trong queue và không cộng vào `total`. Tối đa `maxSuggestedPerRun` lần/run, không bấm gợi ý từ video gợi ý (không chain). Like/comment trên video gợi ý vẫn tính vào ngân sách run/ngày.
+9. Cuối run:
    - Nếu `keepBrowserOpen = false`: `closeProfile(gpmHost, gpmProfileId)`.
    - Lưu `runs.json` và `lastResult`.
-8. Lỗi một profile không dừng profile khác; ghi vào `errors`.
-9. `signal.aborted` dừng giữa các video và trong lúc chờ (interruptible sleep).
+10. Lỗi một profile không dừng profile khác; ghi vào `errors`.
+11. `signal.aborted` dừng giữa các video và trong lúc chờ (interruptible sleep).
 
 Progress event:
 
@@ -463,8 +475,9 @@ Tách từ `sheet/trend-train.js` sang `sheet/watch-session.js`:
 - Hàm thuần `planInteractions({ likeRate, dislikeRate, commentRate, maxLikes, maxComments, watched }, rng)` trả `{ like, dislike, comment }`.
 - Quy tắc:
   - Không bao giờ like và dislike cùng một video.
-  - Đã đạt `maxLikesPerRun`/`maxCommentsPerRun` thì bỏ qua.
+  - Đã đạt `maxLikesPerRun`/`maxCommentsPerRun` **hoặc** `maxLikesPerDay`/`maxCommentsPerDay` thì bỏ qua.
   - Tỉ lệ mặc định: like 20%, dislike 0%, comment 10%.
+  - Hành động trên video gợi ý cũng trừ vào cùng ngân sách run/ngày.
 - Like/dislike bằng click nút trên player:
   - Selector ưu tiên: `like-button-view-model button`, `#segmented-like-button button`, `button[aria-label*="like"]`; dislike tương tự.
   - Kiểm tra `aria-pressed` để không bấm lại.
@@ -495,7 +508,10 @@ Bố cục:
 │ ...              │ Video import: 3                          │
 │                  │ Xem: 45–120s  ☑ Bỏ quảng cáo  Tua 30%    │
 │                  │ Like 20%  Dislike 0%  Comment 10%        │
+│                  │ Tối đa/run: 3 like, 1 comment            │
+│                  │ Tối đa/ngày: 10 like, 3 comment          │
 │                  │ Comment adapter: [ ] bật                 │
+│                  │   selector mở ô:  [........]             │
 │                  │   selector gợi ý: [........]             │
 │                  │   selector gửi:   [........]             │
 ├──────────────────┴──────────────────────────────────────────┤
@@ -560,7 +576,7 @@ Namespace `nurture`:
 
 ## 8. An toàn và giới hạn
 
-- Like/dislike/comment mặc định thấp; có giới hạn/ngày.
+- Like/dislike/comment mặc định thấp; có giới hạn **cả theo run và theo ngày**. Giới hạn ngày tính bằng cách cộng `liked`/`commented` trong `runs.json` của ngày hiện tại, trước khi chạy.
 - Comment chỉ hoạt động khi adapter được bật và selector đúng; nếu extension đổi UI, log lỗi và bỏ qua, không thử lại liên tục.
 - Không chạy 2 tác vụ trên cùng GPM profile nhờ `gpm-lock`.
 - Concurrency mặc định 2, tối đa 10; cảnh báo nếu chọn > 5.
@@ -615,3 +631,8 @@ Tích hợp nhẹ (không cần mạng):
 - Menu 2 hỗ trợ cả kênh đối thủ, từ khóa và video import.
 - Comment qua adapter selector, không tự sinh nội dung.
 - Chạy tay hàng loạt trong bản này; chưa hẹn giờ.
+- Like/comment có giới hạn theo run **và** theo ngày; ngân sách ngày tính từ `runs.json`.
+- Video gợi ý là watch thêm, tối đa `maxSuggestedPerRun` lần/run, không chain.
+- `video` là công tắc chính của tải xuống; tắt video thì bỏ toàn bộ video đó.
+- `source.channels` lưu URL kênh chuẩn; video cụ thể nằm ở `source.videos`.
+- Thu thập video dừng ngay khi đủ `videosPerRun`; video import luôn đứng đầu queue.
