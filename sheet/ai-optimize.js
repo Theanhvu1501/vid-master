@@ -13,7 +13,8 @@ function withTimeout(promise, ms, label) {
   let t;
   return Promise.race([
     Promise.resolve(promise),
-    new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`${label} quá thời gian chờ`)), ms); t.unref?.(); }),
+    // KHÔNG unref: nếu promise gốc treo, timer phải giữ event loop sống để kịp báo quá thời gian chờ.
+    new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`${label} quá thời gian chờ`)), ms); }),
   ]).finally(() => clearTimeout(t));
 }
 
