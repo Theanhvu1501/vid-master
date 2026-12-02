@@ -215,9 +215,13 @@
       title: "GPM API host (host:port)",
     });
     hostInp.style.width = "170px";
-    hostInp.addEventListener("change", () => {
+    hostInp.addEventListener("change", async () => {
       const val = hostInp.value.trim();
-      if (val) saveSettings({ gpmHost: val });
+      if (!val) return;
+      const ok = await saveSettings({ gpmHost: val });
+      if (!ok) return;
+      await loadGpm();
+      render();
     });
 
     return el("div", { class: "nn-topbar" },
@@ -270,72 +274,8 @@
     aside.appendChild(groupSel);
 
     const list = el("div", { id: "nurture-profile-list", class: "auto-profile-list" });
+    populateProfileList(list);
     aside.appendChild(list);
-
-    // Render profile list items
-    const q = (st.search || "").toLowerCase().trim();
-    const gf = st.groupFilter;
-    const filtered = st.gpm.filter((p) => {
-      if (gf) {
-        const gId = String(p.groupId == null ? "" : p.groupId);
-        if (gId !== gf) return false;
-      }
-      if (!q) return true;
-      const name = toText(p.name || "").toLowerCase();
-      const pid = toText(p.profileId || p.id || "").toLowerCase();
-      return name.includes(q) || pid.includes(q);
-    });
-
-    if (!filtered.length) {
-      list.appendChild(el("div", { class: "auto-profile-empty", text: st.gpm.length ? "Không khớp bộ lọc" : "Chưa có profile GPM. Kiểm tra host." }));
-    } else {
-      // Group by groupId if filtering is not active
-      const byGroup = new Map();
-      for (const p of filtered) {
-        const gId = String(p.groupId == null ? "_ungrouped" : p.groupId);
-        if (!byGroup.has(gId)) byGroup.set(gId, []);
-        byGroup.get(gId).push(p);
-      }
-      for (const [gId, items] of byGroup) {
-        const gObj = st.groups.find((g) => String(g.id || g) === gId);
-        if (gId !== "_ungrouped" && gObj) {
-          list.appendChild(el("div", { class: "auto-profile-group", text: toText(gObj.name || gId) }));
-        }
-        for (const p of items) {
-          const pid = String(p.profileId || p.id);
-          const checked = st.selected.has(pid);
-          const nurtureP = nurtureProfileForGpm(pid);
-          const missingProxy = !!(p.proxy == null || p.proxy === "" || p.proxy === "default");
-          const item = el("label", { class: "auto-profile-item" + (st.curGpmId === pid ? " selected" : "") });
-          const cb = el("input", {
-            type: "checkbox",
-            checked: checked ? true : false,
-            onclick: (e) => {
-              e.stopPropagation();
-              if (e.target.checked) st.selected.add(pid);
-              else st.selected.delete(pid);
-              render();
-            },
-          });
-          item.appendChild(cb);
-          const nameDiv = el("div", { class: "nm" });
-          nameDiv.appendChild(el("span", { text: toText(p.name || pid) }));
-          if (nurtureP) {
-            nameDiv.appendChild(el("small", { text: "Đã cấu hình nuôi kênh" }));
-          }
-          if (missingProxy) {
-            nameDiv.appendChild(el("span", { class: "warn-icon", title: "Chưa gắn proxy", text: " ⚠" }));
-          }
-          item.appendChild(nameDiv);
-          item.addEventListener("click", (e) => {
-            if (e.target && e.target.type === "checkbox") return;
-            st.curGpmId = pid;
-            render();
-          });
-          list.appendChild(item);
-        }
-      }
-    }
 
     // Pick foot
     const pickFoot = el("div", { class: "pick-foot" });
@@ -357,6 +297,74 @@
     aside.appendChild(pickFoot);
 
     return aside;
+  }
+
+  /** Đổ danh sách profile đã lọc (theo search + groupFilter) vào container cho trước. */
+  function populateProfileList(list) {
+    if (!list) return;
+    list.replaceChildren();
+    const q = (st.search || "").toLowerCase().trim();
+    const gf = st.groupFilter;
+    const filtered = st.gpm.filter((p) => {
+      if (gf) {
+        const gId = String(p.groupId == null ? "" : p.groupId);
+        if (gId !== gf) return false;
+      }
+      if (!q) return true;
+      const name = toText(p.name || "").toLowerCase();
+      const pid = toText(p.profileId || p.id || "").toLowerCase();
+      return name.includes(q) || pid.includes(q);
+    });
+
+    if (!filtered.length) {
+      list.appendChild(el("div", { class: "auto-profile-empty", text: st.gpm.length ? "Không khớp bộ lọc" : "Chưa có profile GPM. Kiểm tra host." }));
+      return;
+    }
+    const byGroup = new Map();
+    for (const p of filtered) {
+      const gId = String(p.groupId == null ? "_ungrouped" : p.groupId);
+      if (!byGroup.has(gId)) byGroup.set(gId, []);
+      byGroup.get(gId).push(p);
+    }
+    for (const [gId, items] of byGroup) {
+      const gObj = st.groups.find((g) => String(g.id || g) === gId);
+      if (gId !== "_ungrouped" && gObj) {
+        list.appendChild(el("div", { class: "auto-profile-group", text: toText(gObj.name || gId) }));
+      }
+      for (const p of items) {
+        const pid = String(p.profileId || p.id);
+        const checked = st.selected.has(pid);
+        const nurtureP = nurtureProfileForGpm(pid);
+        const missingProxy = !!(p.proxy == null || p.proxy === "" || p.proxy === "default");
+        const item = el("label", { class: "auto-profile-item" + (st.curGpmId === pid ? " selected" : "") });
+        const cb = el("input", {
+          type: "checkbox",
+          checked: checked ? true : false,
+          onclick: (e) => {
+            e.stopPropagation();
+            if (e.target.checked) st.selected.add(pid);
+            else st.selected.delete(pid);
+            render();
+          },
+        });
+        item.appendChild(cb);
+        const nameDiv = el("div", { class: "nm" });
+        nameDiv.appendChild(el("span", { text: toText(p.name || pid) }));
+        if (nurtureP) {
+          nameDiv.appendChild(el("small", { text: "Đã cấu hình nuôi kênh" }));
+        }
+        if (missingProxy) {
+          nameDiv.appendChild(el("span", { class: "warn-icon", title: "Chưa gắn proxy", text: " ⚠" }));
+        }
+        item.appendChild(nameDiv);
+        item.addEventListener("click", (e) => {
+          if (e.target && e.target.type === "checkbox") return;
+          st.curGpmId = pid;
+          render();
+        });
+        list.appendChild(item);
+      }
+    }
   }
 
   function renderEditor() {
@@ -563,39 +571,57 @@
     const section = el("div", { class: "card-section nn-log-section" },
       el("div", { class: "card-section-title", text: "📜 Nhật ký (" + runs.length + " lần chạy gần nhất)" }));
     const logEl = el("div", { class: "nn-log", id: "nn-log" });
-    if (!runs.length && !st.log.length) {
-      logEl.appendChild(el("div", { class: "nn-empty", text: "Chưa có lần chạy nào." }));
-    } else {
-      for (const entry of st.log) {
-        logEl.appendChild(el("div", { class: "nn-log-live" },
-          el("span", { class: "nn-time", text: fmtDate(entry.t) }),
-          " ",
-          el("span", { text: entry.text || "" })));
-      }
-      for (const r of runs) {
-        const ok = !(r.errors && r.errors.length);
-        const line = el("div", { class: "nn-log-entry" + (ok ? "" : " err") });
-        line.appendChild(el("span", { class: "nn-time", text: fmtDate(r.at) }));
-        line.appendChild(el("span", { text: " profile " + (r.gpmProfileId || r.profileId || "?") }));
-        line.appendChild(el("span", { text: " — xem " + (r.watched || 0) }));
-        if (r.liked) line.appendChild(el("span", { text: " · like " + r.liked }));
-        if (r.commented) line.appendChild(el("span", { text: " · cmt " + r.commented }));
-        if (!ok) {
-          line.appendChild(el("span", { class: "nn-err-badge", text: " " + r.errors.length + " lỗi" }));
-        }
-        logEl.appendChild(line);
-      }
-    }
+    populateLogNode(logEl);
     section.appendChild(logEl);
     return section;
   }
 
-  // Re-render only profile list (for search/group filter without full rerender)
+  /** Đổ nội dung log (live events + runs lịch sử) vào node cho trước. Dùng chung cho full render và cập nhật nhanh. */
+  function populateLogNode(logEl) {
+    if (!logEl) return;
+    logEl.replaceChildren();
+    const runs = st.runs.slice().reverse();
+    if (!runs.length && !st.log.length) {
+      logEl.appendChild(el("div", { class: "nn-empty", text: "Chưa có lần chạy nào." }));
+      return;
+    }
+    for (const entry of st.log) {
+      logEl.appendChild(el("div", { class: "nn-log-live" },
+        el("span", { class: "nn-time", text: fmtDate(entry.t) }),
+        " ",
+        el("span", { text: entry.text || "" })));
+    }
+    for (const r of runs) {
+      const ok = !(r.errors && r.errors.length);
+      const line = el("div", { class: "nn-log-entry" + (ok ? "" : " err") });
+      line.appendChild(el("span", { class: "nn-time", text: fmtDate(r.at) }));
+      line.appendChild(el("span", { text: " profile " + (r.gpmProfileId || r.profileId || "?") }));
+      line.appendChild(el("span", { text: " — xem " + (r.watched || 0) }));
+      if (r.liked) line.appendChild(el("span", { text: " · like " + r.liked }));
+      if (r.commented) line.appendChild(el("span", { text: " · cmt " + r.commented }));
+      if (!ok) {
+        line.appendChild(el("span", { class: "nn-err-badge", text: " " + r.errors.length + " lỗi" }));
+      }
+      logEl.appendChild(line);
+    }
+  }
+
+  // Cập nhật nhanh danh sách profile: chỉ dựng lại #nurture-profile-list, không rebuild toàn bộ DOM.
+  // Giữ focus cho ô tìm kiếm và select khi người dùng đang gõ/chọn.
   function renderProfileList() {
-    const list = st.root && st.root.querySelector("#nurture-profile-list");
+    if (!st.root) return;
+    const list = st.root.querySelector("#nurture-profile-list");
     if (!list) { render(); return; }
-    // Full rerender is fine for this size
-    render();
+    populateProfileList(list);
+  }
+
+  // Cập nhật nhanh vùng log: chỉ dựng lại #nn-log khi có progress event mới, không rebuild toàn bộ DOM.
+  // Giữ focus cho textarea/input khi người dùng đang nhập liệu trong khi run đang chạy.
+  function refreshLog() {
+    if (!st.root) return;
+    const logEl = st.root.querySelector("#nn-log");
+    if (!logEl) return;
+    populateLogNode(logEl);
   }
 
   function numberInput(value, onChange, opts) {
@@ -634,13 +660,14 @@
             (data.error ? " · " + data.error : "");
           st.log.unshift({ t: data.at || new Date().toISOString(), text });
           if (st.log.length > 200) st.log.length = 200;
+          // Cập nhật vùng log trực tiếp — không rebuild toàn bộ DOM để giữ focus cho các input đang nhập.
+          refreshLog();
           if (data.done || data.finished) {
             st.busy = false;
-            // Refresh runs
+            // Refresh runs và rebuild toàn bộ UI khi run kết thúc.
             load().then(render);
             return;
           }
-          render();
         });
       }
     } catch (e) { /* bỏ qua */ }
