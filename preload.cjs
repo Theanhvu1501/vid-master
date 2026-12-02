@@ -182,6 +182,21 @@ contextBridge.exposeInMainWorld("electronAPI", {
     onLog: (cb) => ipcRenderer.on("automation:log", (event, msg) => cb(msg)),
     removeLogListener: () => ipcRenderer.removeAllListeners("automation:log"),
   },
+  // Video đối thủ — quét + tải video nổi bật từ các kênh Youtube đối thủ (spec §5).
+  competitor: {
+    getState: () => ipcRenderer.invoke("competitor:get-state"),
+    saveSettings: (settings) => ipcRenderer.invoke("competitor:save-settings", { settings }),
+    addChannel: (input) => ipcRenderer.invoke("competitor:add-channel", { input }),
+    removeChannel: (channelId) => ipcRenderer.invoke("competitor:remove-channel", { channelId }),
+    scan: () => ipcRenderer.invoke("competitor:scan"),
+    scanChannel: (channelId) => ipcRenderer.invoke("competitor:scan-channel", { channelId }),
+    download: (videoIds, options) => ipcRenderer.invoke("competitor:download", { videoIds, options }),
+    chooseFolder: () => ipcRenderer.invoke("competitor:choose-folder"),
+    openVideo: (videoId) => ipcRenderer.invoke("competitor:open-video", { videoId }),
+    sendToNurture: (videoIds, gpmProfileIds) => ipcRenderer.invoke("competitor:send-to-nurture", { videoIds, gpmProfileIds }),
+    testApiKey: (apiKey) => ipcRenderer.invoke("competitor:test-api-key", { apiKey }),
+    onProgress: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("competitor:progress", h); return () => ipcRenderer.removeListener("competitor:progress", h); },
+  },
   // Trend Research - Nghiên cứu video tiềm năng
   trend: {
     listProfiles: () => ipcRenderer.invoke("trend:list-profiles"),

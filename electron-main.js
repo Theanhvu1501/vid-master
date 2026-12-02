@@ -58,6 +58,13 @@ import { runScan, getDashboardData, searchByKeyword, exportToExcel, sanitizeExpo
 import { createQuotaTracker, quotaLevel } from "./sheet/yt-quota.js";
 import { startScheduler, stopScheduler } from "./sheet/trend-scheduler.js";
 import { analyzeVideos } from "./sheet/trend-ai-analysis.js";
+// Competitor (Video đối thủ — spec §5)
+import * as competitorStore from "./sheet/competitor-store.js";
+import { rankCompetitorVideos } from "./sheet/competitor-scoring.js";
+import { scanCompetitorChannels, estimateScanUnits } from "./sheet/competitor-scan.js";
+import { downloadCompetitorVideo } from "./sheet/competitor-download.js";
+import { parseChannelInput } from "./sheet/trend-watch.js";
+import { create as createYoutubeDl } from "youtube-dl-exec";
 
 const require = createRequire(import.meta.url);
 const { autoUpdater } = require("electron-updater");
@@ -3240,6 +3247,320 @@ ipcMain.handle("trend:open-video", async (event, { profileId, videoId } = {}) =>
   if (!profile) throw new Error("Profile không tồn tại");
   const { openVideoInProfile } = await import("./sheet/trend-train.js");
   return await openVideoInProfile({ gpmProfileId: profile.gpmProfileId, gpmHost: getTrendGpmHost(), videoId });
+});
+
+// ============================================================================
+// ==================== Video đối thủ (competitor) IPC ========================
+// ============================================================================
+
+/** Gửi sự kiện competitor:progress tới tất cả cửa sổ đang mở. */
+function sendCompetitorProgress(payload) {
+  try {
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (!w.isDestroyed()) w.webContents.send("competitor:progress", payload);
+    }
+  } catch (err) {
+    console.error("[competitor:progress] gửi sự kiện lỗi:", err && err.message);
+  }
+}
+
+/** Ép về số nguyên hợp lệ; sai kiểu thì trả về fallback. */
+function competitorInt(v, fallback, { min = -Infinity, max = Infinity } = {}) {
+  const n = parseInt(v, 10);
+  if (!Number.isFinite(n)) return fallback;
+  if (n < min) return min;
+  if (n > max) return max;
+  return n;
+}
+
+/** Chuẩn hoá settings từ renderer: clamp các trường về khoảng hợp lệ (spec §5.1). */
+function clampCompetitorSettings(raw) {
+  const s = raw && typeof raw === "object" ? raw : {};
+  const dl = s.download && typeof s.download === "object" ? s.download : {};
+  return {
+    ...(typeof s.apiKey === "string" ? { apiKey: s.apiKey } : {}),
+    recentDays: competitorInt(s.recentDays, 30, { min: 1, max: 365 }),
+    maxVideos: competitorInt(s.maxVideos, 20, { min: 1, max: 100 }),
+    minViews: Math.max(0, competitorInt(s.minViews, 1000, { min: 0 })),
+    minOutlier: Number.isFinite(Number(s.minOutlier)) ? Math.max(0, Number(s.minOutlier)) : 1.5,
+    minEngagementRate: (() => {
+      const n = Number(s.minEngagementRate);
+      if (!Number.isFinite(n)) return 0.01;
+      return Math.min(1, Math.max(0, n));
+    })(),
+    download: {
+      folder: typeof dl.folder === "string" ? dl.folder : "",
+      video: dl.video !== false,
+      thumbnail: dl.thumbnail !== false,
+      description: dl.description !== false,
+      transcript: dl.transcript !== false,
+      audio: dl.audio !== false,
+      concurrency: competitorInt(dl.concurrency, 1, { min: 1, max: 2 }),
+    },
+  };
+}
+
+/** Dựng paths cho downloadCompetitorVideo (giống luồng tải kênh trong sheet-runner). */
+function buildCompetitorPaths() {
+  const { extractorArgs } = loadYtdlpSettings(getConfigDir());
+  const dl = loadDownloadConfig(getProjectsDir(), getCurrentProjectName());
+  const ckSrc = resolveSheetCookieSource(loadSheetSettings(), dl);
+  const cookiePool = getCookiePool(ckSrc);
+  const pot = potOptions();
+  const jsRuntime = getNodeExecutable(getAppPath());
+  const { ffmpegPath } = resolveFfmpegPaths();
+  return {
+    ytdlpPath: YTDLP_PATH,
+    ffmpegPath,
+    cookiesFile: ckSrc.file || null,
+    cookiePool,
+    extractorArgs,
+    pluginDirs: pot.pluginDirs,
+    potBaseUrl: pot.potBaseUrl,
+    potScriptPath: pot.potScriptPath,
+    jsRuntime,
+    proxyUrl: null,
+  };
+}
+
+/** spawnFn cho downloadCompetitorVideo: chạy ffmpeg và trả về Promise. */
+function competitorSpawnFn(cmd, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { stdio: "ignore" });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`ffmpeg thoát với mã ${code}`));
+    });
+  });
+}
+
+// competitor:get-state — trả settings (ẩn apiKey) + danh sách kênh + video đã chấm điểm (cắt maxVideos)
+ipcMain.handle("competitor:get-state", async () => {
+  try {
+    const settings = competitorStore.loadSettings();
+    const pub = competitorStore.publicSettings(settings);
+    const channels = competitorStore.loadChannels();
+    const ranked = rankCompetitorVideos(competitorStore.loadVideos(), settings);
+    const videos = ranked.slice(0, pub.maxVideos);
+    let quota = null;
+    if (settings.apiKey) {
+      try {
+        const st = ytQuota.status(settings.apiKey);
+        quota = { hasKey: true, ...st, level: quotaLevel(st) };
+      } catch { /* bỏ qua */ }
+    }
+    return { ok: true, settings: pub, channels, videos, quota };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// competitor:save-settings — merge patch, apiKey rỗng thì giữ key cũ, clamp về khoảng hợp lệ
+ipcMain.handle("competitor:save-settings", async (_event, { settings } = {}) => {
+  try {
+    const clamped = clampCompetitorSettings(settings);
+    const current = competitorStore.loadSettings();
+    // apiKey rỗng (người dùng xoá) thì GIỮ key cũ — không lưu rỗng.
+    if (typeof clamped.apiKey === "string" && clamped.apiKey.trim() === "") {
+      delete clamped.apiKey;
+    }
+    const saved = competitorStore.saveSettings(clamped);
+    return { ok: true, settings: competitorStore.publicSettings(saved) };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// competitor:add-channel — parse input (UC... / @handle / URL), resolve qua YouTube API, lưu vào store
+ipcMain.handle("competitor:add-channel", async (_event, { input } = {}) => {
+  try {
+    const settings = competitorStore.loadSettings();
+    if (!settings.apiKey) return { ok: false, error: "Chưa cấu hình YouTube API key. Mở Cài đặt và nhập key trước." };
+    const parsed = parseChannelInput(input);
+    if (!parsed) return { ok: false, error: "Không nhận ra kênh. Dán link dạng youtube.com/@tên-kênh, mã UC..., hoặc link một video của kênh." };
+    if (parsed.type === "unsupported") return { ok: false, error: parsed.reason };
+    const info = await trendApi.resolveChannel(settings.apiKey, parsed);
+    const res = competitorStore.addChannel({ ...info, input: String(input || "").trim() });
+    if (!res.added) return { ok: false, error: res.reason || "Không thêm được kênh" };
+    return { ok: true, channel: res.list.find((c) => c.channelId === info.channelId), channels: res.list };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// competitor:remove-channel
+ipcMain.handle("competitor:remove-channel", async (_event, { channelId } = {}) => {
+  try {
+    const list = competitorStore.removeChannel(channelId);
+    return { ok: true, channels: list };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// competitor:scan — quét toàn bộ kênh đối thủ, upsertVideos kết quả
+ipcMain.handle("competitor:scan", async () => {
+  try {
+    const settings = competitorStore.loadSettings();
+    if (!settings.apiKey) return { ok: false, error: "Chưa cấu hình YouTube API key. Mở Cài đặt và nhập key trước." };
+    const channels = competitorStore.loadChannels();
+    if (channels.length === 0) return { ok: false, error: "Chưa có kênh đối thủ nào. Hãy thêm kênh trước." };
+    // Kiểm tra quota ước tính
+    const estimated = estimateScanUnits(channels.length);
+    const quotaStatus = ytQuota.status(settings.apiKey);
+    if (quotaStatus && Number.isFinite(quotaStatus.remaining) && quotaStatus.remaining < estimated) {
+      return { ok: false, error: `Hạn mức API còn khoảng ${quotaStatus.remaining} đơn vị, cần ~${estimated} để quét ${channels.length} kênh. Hãy đợi qua ngày hôm sau hoặc đổi key khác.` };
+    }
+    sendCompetitorProgress({ type: "scan-start", total: channels.length });
+    const result = await scanCompetitorChannels({
+      apiKey: settings.apiKey,
+      channels,
+      settings,
+      deps: { getChannelRecentUploads: trendApi.getChannelRecentUploads },
+      onProgress: (p) => sendCompetitorProgress({ type: "scan", ...p }),
+    });
+    if (result.videos && result.videos.length) {
+      competitorStore.upsertVideos(result.videos);
+    }
+    sendCompetitorProgress({ type: "scan-done", found: result.found, scanned: result.scanned, stoppedByQuota: result.stoppedByQuota });
+    return { ok: true, ...result };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// competitor:scan-channel — quét một kênh cụ thể
+ipcMain.handle("competitor:scan-channel", async (_event, { channelId } = {}) => {
+  try {
+    const settings = competitorStore.loadSettings();
+    if (!settings.apiKey) return { ok: false, error: "Chưa cấu hình YouTube API key." };
+    const channels = competitorStore.loadChannels();
+    const target = channels.find((c) => c && String(c.channelId) === String(channelId));
+    if (!target) return { ok: false, error: "Không tìm thấy kênh này trong danh sách." };
+    sendCompetitorProgress({ type: "scan-start", total: 1 });
+    const result = await scanCompetitorChannels({
+      apiKey: settings.apiKey,
+      channels: [target],
+      settings,
+      deps: { getChannelRecentUploads: trendApi.getChannelRecentUploads },
+      onProgress: (p) => sendCompetitorProgress({ type: "scan", ...p }),
+    });
+    if (result.videos && result.videos.length) {
+      competitorStore.upsertVideos(result.videos);
+    }
+    sendCompetitorProgress({ type: "scan-done", found: result.found, scanned: result.scanned, stoppedByQuota: result.stoppedByQuota });
+    return { ok: true, ...result };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// competitor:download — tải video theo IDs, cập nhật downloadedAt/downloadDir/files, phát progress
+ipcMain.handle("competitor:download", async (_event, { videoIds, options } = {}) => {
+  try {
+    const settings = competitorStore.loadSettings();
+    const ids = Array.isArray(videoIds) ? videoIds.map(String) : [];
+    if (ids.length === 0) return { ok: false, error: "Chưa chọn video nào để tải." };
+    const allVideos = competitorStore.loadVideos();
+    const targets = ids.map((id) => allVideos.find((v) => v && String(v.videoId) === id)).filter(Boolean);
+    if (targets.length === 0) return { ok: false, error: "Không tìm thấy video nào trong danh sách đã quét." };
+    if (!settings.download || !settings.download.folder) {
+      return { ok: false, error: "Chưa chọn thư mục lưu. Mở Cài đặt và chọn thư mục trước." };
+    }
+    if (!fs.existsSync(settings.download.folder)) {
+      fs.mkdirSync(settings.download.folder, { recursive: true });
+    }
+    const paths = buildCompetitorPaths();
+    const ytdlFactory = () => createYoutubeDl(paths.ytdlpPath);
+    const deps = { ytdlFactory, spawnFn: competitorSpawnFn };
+    const concurrency = Math.min(2, Math.max(1, Number(settings.download.concurrency) || 1));
+    const results = [];
+    // Giới hạn concurrency: dùng p-limit (đã import ở đầu file).
+    const limit = pLimit(concurrency);
+    const total = targets.length;
+    await Promise.all(targets.map((video, idx) => limit(async () => {
+      const startedAt = Date.now();
+      sendCompetitorProgress({ type: "download-start", videoId: video.videoId, title: video.title, index: idx, total });
+      let res;
+      try {
+        res = await downloadCompetitorVideo({ video, settings, paths, deps });
+      } catch (err) {
+        res = { videoId: video.videoId, ok: false, files: [], errors: [(err && err.message) || String(err)] };
+      }
+      // Cập nhật downloadedAt/downloadDir/files vào store cho video này
+      const update = { videoId: video.videoId };
+      if (res.ok && !res.skipped) {
+        update.downloadedAt = new Date().toISOString();
+        update.downloadDir = settings.download.folder;
+        update.files = Array.isArray(res.files) ? res.files : [];
+      }
+      try { competitorStore.upsertVideos([update]); } catch (e) { console.error("[competitor:download] upsert lỗi:", e && e.message); }
+      results.push(res);
+      sendCompetitorProgress({
+        type: "download-done",
+        videoId: video.videoId,
+        index: idx,
+        total,
+        ok: res.ok,
+        skipped: !!res.skipped,
+        files: res.files || [],
+        errors: res.errors || [],
+        durationMs: Date.now() - startedAt,
+      });
+    })));
+    const downloadedCount = results.filter((r) => r.ok && !r.skipped).length;
+    const skippedCount = results.filter((r) => r.skipped).length;
+    const failedCount = results.filter((r) => !r.ok).length;
+    return { ok: true, downloaded: downloadedCount, skipped: skippedCount, failed: failedCount, results };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// competitor:choose-folder — mở dialog chọn thư mục lưu video
+ipcMain.handle("competitor:choose-folder", async () => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    return { ok: true, folder: result.filePaths[0] };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// competitor:open-video — mở video trên YouTube bằng trình duyệt mặc định
+ipcMain.handle("competitor:open-video", async (_event, { videoId } = {}) => {
+  try {
+    if (!/^[a-zA-Z0-9_-]{11}$/.test(String(videoId || ""))) {
+      return { ok: false, error: "Mã video không hợp lệ" };
+    }
+    await shell.openExternal("https://www.youtube.com/watch?v=" + videoId);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// competitor:test-api-key — kiểm tra API key có hoạt động không (qua trendApi.testApiKey)
+ipcMain.handle("competitor:test-api-key", async (_event, { apiKey } = {}) => {
+  try {
+    if (typeof apiKey !== "string" || !apiKey.trim()) {
+      return { ok: false, error: "Chưa nhập API key" };
+    }
+    return await trendApi.testApiKey(apiKey);
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// competitor:send-to-nurture — tạm thời là stub; Task 15 sẽ nối logic nuôi kênh.
+ipcMain.handle("competitor:send-to-nurture", async () => {
+  return { ok: false, error: "send-to-nurture sẽ được nối ở Task 15" };
 });
 
 // Copy link video vào clipboard (chỉ nhận mã video hợp lệ, tự dựng link, không nhận chuỗi tùy ý)

@@ -33,3 +33,6 @@ presets/
 
 # Dữ liệu tab Nghiên cứu Trend: profile (có YouTube API key dạng chữ thường) và video đã thu thập - không bao giờ commit
 .trend-research/
+
+# Dữ liệu menu Video đối thủ: settings (có YouTube API key), danh sách kênh, video đã quét - không bao giờ commit
+.competitor-research/
