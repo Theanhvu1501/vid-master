@@ -112,7 +112,7 @@ test("không có tên chưa khai báo: preload.cjs", { skip: !ts }, () => {
   assert.deepEqual(bad, [], fmt(bad));
 });
 
-for (const rel of ["renderer.js", "composer-ui.js"]) {
+for (const rel of ["renderer.js", "composer-ui.js", "competitor-ui.js", "nurture-ui.js"]) {
   test(`không có tên chưa khai báo: ${rel}`, { skip: !ts }, () => {
     const code = fs.readFileSync(path.join(ROOT, rel), "utf8").replace(/^﻿/, "");
     // appToast/appConfirm do app-dialog.cjs cấp, nạp trước renderer.js (xem renderer.html)

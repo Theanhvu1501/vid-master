@@ -6,7 +6,9 @@
  *
  * Toàn bộ phần chạm browser/mạng đi qua `deps` (inject để test không cần GPM/trình duyệt thật):
  *   { connectProfile, closeProfile, withProfileLock, collectCandidates, watchVideo,
- *     planInteractions, likeVideo, dislikeVideo, trySuggestionComment, totalsForDay, loadRuns, now? }
+ *     planInteractions, likeVideo, dislikeVideo, trySuggestionComment, totalsForDay, loadRuns,
+ *     now?, sleep? }
+ * `deps.sleep(ms)` là tuỳ chọn — chỉ dùng để test không phải chờ thật (mặc định `interruptibleSleep`).
  */
 
 import pLimit from "p-limit";
@@ -56,6 +58,10 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
   const list = Array.isArray(profiles) ? profiles : [];
   const emit = typeof onProgress === "function" ? onProgress : () => {};
   const aborted = () => !!(signal && signal.aborted);
+  // Hàm ngủ: mặc định `interruptibleSleep` (dừng được khi abort); test có thể inject `deps.sleep`.
+  const nap = typeof deps.sleep === "function"
+    ? (ms) => deps.sleep(ms)
+    : (ms) => interruptibleSleep(ms, signal);
 
   // Dừng sạch ngay khi đã bị hủy trước khi chạy — không chạm vào deps (ruling).
   if (aborted()) return { results: [], stopped: true };
@@ -85,7 +91,7 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
 
     try {
       // Stagger giữa các lần bắt đầu để không mở nhiều Chrome cùng lúc (spec §6.4.3).
-      if (index > 0) await interruptibleSleep(randInt(STAGGER_MIN_MS, STAGGER_MAX_MS), signal);
+      if (index > 0) await nap(randInt(STAGGER_MIN_MS, STAGGER_MAX_MS));
       if (aborted()) {
         result.stopped = true;
         result.errors.push("Đã dừng trước khi chạy.");
@@ -96,13 +102,14 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
       const need = Math.max(0, cfg.videosPerRun - src.videos.length);
 
       // Ngân sách tương tác còn lại trong NGÀY của profile (spec §6.4.6).
+      // `let` vì sẽ bị trừ dần sau mỗi like/comment thành công.
       const todayKey = todayKeyOf(deps.now);
       const runs = typeof deps.loadRuns === "function" ? deps.loadRuns() : [];
       const totals = typeof deps.totalsForDay === "function"
         ? deps.totalsForDay(runs, pid, todayKey)
         : { liked: 0, commented: 0 };
-      const remainingLikesToday = Math.max(0, cfg.maxLikesPerDay - count(totals.liked));
-      const remainingCommentsToday = Math.max(0, cfg.maxCommentsPerDay - count(totals.commented));
+      let remainingLikesToday = Math.max(0, cfg.maxLikesPerDay - count(totals.liked));
+      let remainingCommentsToday = Math.max(0, cfg.maxCommentsPerDay - count(totals.commented));
 
       emitStatus("connecting");
 
@@ -157,10 +164,11 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
           if (plan.like) {
             emitStatus("liking");
             const r = await deps.likeVideo(page, Math.random);
-            if (r && r.ok) { result.liked++; runLikes++; remainingLikesToday--; }
+            // `already: true` = nút like đã bật sẵn (không phải hành động mới) → không trừ ngân sách.
+            if (r && r.ok && !r.already) { result.liked++; runLikes++; remainingLikesToday--; }
           } else if (plan.dislike) {
             const r = await deps.dislikeVideo(page, Math.random);
-            if (r && r.ok) result.disliked++;
+            if (r && r.ok && !r.already) result.disliked++;
           }
 
           if (plan.comment) {
@@ -195,7 +203,7 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
           }
 
           if (i < videos.length - 1) {
-            await interruptibleSleep(randInt(BETWEEN_VIDEOS_MIN_MS, BETWEEN_VIDEOS_MAX_MS), signal);
+            await nap(randInt(BETWEEN_VIDEOS_MIN_MS, BETWEEN_VIDEOS_MAX_MS));
           }
         }
 

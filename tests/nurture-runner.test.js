@@ -5,6 +5,24 @@ import { normalizeChannelRef, collectCandidates } from "../sheet/nurture-collect
 
 const settings = { concurrency: 2, videosPerRun: 1, keepBrowserOpen: true, commentAdapter: { enabled: false } };
 const profile = (id) => ({ id, gpmProfileId: id, source: { type: "mixed", channels: [], keywords: [], videos: ["v1"] } });
+const profileWith = (id, videos) => ({ id, gpmProfileId: id, source: { type: "mixed", channels: [], keywords: [], videos } });
+
+/** deps tối thiểu: không chạm browser/mạng, không ngủ thật. */
+const baseDeps = (over = {}) => ({
+  sleep: async () => {},
+  withProfileLock: (id, fn) => fn(),
+  connectProfile: async () => ({ browser: {}, page: {} }),
+  closeProfile: async () => {},
+  collectCandidates: async () => ({ imported: [], channelVideos: {}, keywordVideos: {} }),
+  watchVideo: async () => ({}),
+  planInteractions: () => ({ like: false, dislike: false, comment: false }),
+  likeVideo: async () => ({ ok: true }),
+  dislikeVideo: async () => ({ ok: false }),
+  trySuggestionComment: async () => ({ ok: false }),
+  totalsForDay: () => ({ liked: 0, commented: 0 }),
+  loadRuns: () => [],
+  ...over,
+});
 
 test("một profile lỗi không dừng profile khác", async () => {
   const events = [];
@@ -183,4 +201,114 @@ test("abort giữa lúc nghỉ giữa các video: không thành công, stopped, 
   assert.ok(closed.includes("a"));
   assert.ok(statuses.includes("stopped"), JSON.stringify(statuses));
   assert.ok(!statuses.includes("done"), JSON.stringify(statuses));
+});
+
+// ---- ngân sách ngày / run ----
+
+test("ngân sách ngày: totalsForDay được truyền vào planInteractions và giảm sau mỗi like", async () => {
+  const plans = [];
+  const r = await runNurture({
+    profiles: [profile("a")],
+    // 1 video + bấm video gợi ý => 2 lần tương tác (không cần ngủ giữa các video).
+    settings: { ...settings, maxLikesPerDay: 5, maxCommentsPerDay: 3, maxSuggestedPerRun: 1 },
+    gpmHost: "h",
+    deps: baseDeps({
+      watchVideo: async () => ({ suggestedClicked: true }),
+      planInteractions: (cfg) => { plans.push(cfg); return { like: true, dislike: false, comment: false }; },
+      likeVideo: async () => ({ ok: true }),
+      totalsForDay: () => ({ liked: 2, commented: 1 }),
+    }),
+  });
+  assert.equal(plans.length, 2);
+  // Ngân sách ngày còn lại = maxLikesPerDay - đã like hôm nay.
+  assert.equal(plans[0].remainingLikesToday, 3);
+  assert.equal(plans[0].remainingCommentsToday, 2);
+  // Sau 1 like thành công, ngân sách ngày giảm 1.
+  assert.equal(plans[1].remainingLikesToday, 2);
+  assert.equal(r.results[0].liked, 2);
+});
+
+test("video đã like sẵn (already) không tiêu ngân sách và không tính vào kết quả", async () => {
+  const plans = [];
+  const r = await runNurture({
+    profiles: [profile("a")],
+    settings: { ...settings, maxLikesPerDay: 5, maxLikesPerRun: 3, maxSuggestedPerRun: 1 },
+    gpmHost: "h",
+    deps: baseDeps({
+      watchVideo: async () => ({ suggestedClicked: true }),
+      planInteractions: (cfg) => { plans.push(cfg); return { like: true, dislike: false, comment: false }; },
+      likeVideo: async () => ({ ok: true, already: true, message: "đã like rồi" }),
+      totalsForDay: () => ({ liked: 0, commented: 0 }),
+    }),
+  });
+  assert.equal(plans.length, 2);
+  assert.equal(plans[0].remainingLikesToday, 5);
+  assert.equal(plans[1].remainingLikesToday, 5); // không bị trừ
+  assert.equal(r.results[0].liked, 0);
+});
+
+test("dislike đã bật sẵn (already) không tính vào kết quả", async () => {
+  const r = await runNurture({
+    profiles: [profile("a")],
+    settings: { ...settings, dislikeRate: 1 },
+    gpmHost: "h",
+    deps: baseDeps({
+      planInteractions: () => ({ like: false, dislike: true, comment: false }),
+      dislikeVideo: async () => ({ ok: true, already: true }),
+    }),
+  });
+  assert.equal(r.results[0].disliked, 0);
+});
+
+test("maxSuggestedPerRun giới hạn số video gợi ý được bấm trong một lần chạy", async () => {
+  let interacts = 0;
+  const r = await runNurture({
+    profiles: [profileWith("a", ["v1", "v2"])],
+    settings: { ...settings, videosPerRun: 2, maxSuggestedPerRun: 1 },
+    gpmHost: "h",
+    deps: baseDeps({
+      watchVideo: async () => ({ suggestedClicked: true }),
+      planInteractions: () => { interacts++; return { like: false, dislike: false, comment: false }; },
+    }),
+  });
+  // 2 video + 1 lần gợi ý (bị chặn bởi maxSuggestedPerRun = 1).
+  assert.equal(interacts, 3);
+  assert.equal(r.results[0].watched, 2);
+});
+
+test("maxSuggestedPerRun = 0 thì không bấm video gợi ý nào", async () => {
+  let interacts = 0;
+  await runNurture({
+    profiles: [profileWith("a", ["v1", "v2"])],
+    settings: { ...settings, videosPerRun: 2, maxSuggestedPerRun: 0 },
+    gpmHost: "h",
+    deps: baseDeps({
+      watchVideo: async () => ({ suggestedClicked: true }),
+      planInteractions: () => { interacts++; return { like: false, dislike: false, comment: false }; },
+    }),
+  });
+  assert.equal(interacts, 2);
+});
+
+test("keepBrowserOpen: true thì không đóng profile", async () => {
+  const closed = [];
+  const r = await runNurture({
+    profiles: [profile("a")],
+    settings: { ...settings, keepBrowserOpen: true },
+    gpmHost: "h",
+    deps: baseDeps({ closeProfile: async (h, id) => { closed.push(id); } }),
+  });
+  assert.deepEqual(closed, []);
+  assert.equal(r.results[0].ok, true);
+});
+
+test("keepBrowserOpen: false thì đóng profile sau khi chạy", async () => {
+  const closed = [];
+  await runNurture({
+    profiles: [profile("a")],
+    settings: { ...settings, keepBrowserOpen: false },
+    gpmHost: "h",
+    deps: baseDeps({ closeProfile: async (h, id) => { closed.push(id); } }),
+  });
+  assert.deepEqual(closed, ["a"]);
 });

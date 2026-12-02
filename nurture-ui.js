@@ -132,16 +132,24 @@
   async function doRun() {
     const ids = [...st.selected];
     if (!ids.length) { toast("Chưa chọn GPM profile nào.", "warning"); return; }
-    st.busy = true; render();
+    st.busy = true;
+    st.log.unshift({ t: new Date().toISOString(), text: "Bắt đầu chạy " + ids.length + " profile" });
+    render();
     try {
+      // `run()` chỉ resolve sau khi cả lần chạy + ghi runs.json đã xong.
       const r = await api().run(ids);
       if (!r || !r.ok) throw new Error(r && r.error);
-      toast("Đã bắt đầu nuôi kênh cho " + ids.length + " profile.");
-      st.log.unshift({ t: new Date().toISOString(), text: "Bắt đầu chạy " + ids.length + " profile" });
+      st.log.unshift({ t: new Date().toISOString(), text: "Xong " + ids.length + " profile" });
+      toast("Đã chạy xong nuôi kênh cho " + ids.length + " profile.");
     } catch (e) {
-      toast(cleanError(e), "error");
+      const msg = cleanError(e);
+      st.log.unshift({ t: new Date().toISOString(), text: "Lỗi: " + msg, err: true });
+      toast(msg, "error");
     } finally {
-      // Không reset busy ở đây vì runner gửi progress; để onProgress xử lý
+      // Tải lại để có settings/profiles/runs mới nhất, rồi thoát trạng thái busy
+      // (nút "Chạy đã chọn" phải bật lại và lịch sử chạy phải được làm mới).
+      await load();
+      st.busy = false;
       render();
     }
   }
@@ -159,6 +167,38 @@
   }
 
   // ------------------------------------------------------------------ helpers
+  /**
+   * Định dạng 1 sự kiện progress của runner thành dòng log.
+   * Runner gửi `{ type:"nurture", status, message, profileId, gpmProfileId, videoId, ... }`
+   * — dùng `status`/`message` (runner KHÔNG gửi `done`/`finished`).
+   */
+  function formatNurtureEvent(data) {
+    const d = data || {};
+    const status = d.status || d.type || "progress";
+    const bits = [status];
+    const pid = d.profileId || d.gpmProfileId || "";
+    if (pid) bits.push(pid);
+    if (d.videoId) bits.push(d.videoId);
+    if (d.message) {
+      bits.push(String(d.message));
+    } else {
+      if (d.watched != null) bits.push("xem " + d.watched);
+      if (d.liked) bits.push("like " + d.liked);
+      if (d.commented) bits.push("cmt " + d.commented);
+      if (d.error) bits.push(String(d.error));
+    }
+    return bits.join(" · ");
+  }
+
+  /**
+   * Profile GPM có thiếu proxy không.
+   * `gpm:list-profiles-full` trả `hasProxy` và BỎ `proxy` khỏi payload
+   * → không được kiểm tra `p.proxy` (sẽ báo thiếu proxy cho mọi profile).
+   */
+  function isMissingProxy(profile) {
+    return !((profile || {}).hasProxy);
+  }
+
   function nurtureProfileForGpm(gpmId) {
     const id = String(gpmId);
     return st.profiles.find((p) => String(p.gpmProfileId) === id) || null;
@@ -335,7 +375,7 @@
         const pid = String(p.profileId || p.id);
         const checked = st.selected.has(pid);
         const nurtureP = nurtureProfileForGpm(pid);
-        const missingProxy = !!(p.proxy == null || p.proxy === "" || p.proxy === "default");
+        const missingProxy = isMissingProxy(p);
         const item = el("label", { class: "auto-profile-item" + (st.curGpmId === pid ? " selected" : "") });
         const cb = el("input", {
           type: "checkbox",
@@ -586,7 +626,7 @@
       return;
     }
     for (const entry of st.log) {
-      logEl.appendChild(el("div", { class: "nn-log-live" },
+      logEl.appendChild(el("div", { class: "nn-log-live" + (entry.err ? " err" : "") },
         el("span", { class: "nn-time", text: fmtDate(entry.t) }),
         " ",
         el("span", { text: entry.text || "" })));
@@ -651,23 +691,15 @@
       if (a && a.onProgress) {
         st.progressUnsub = a.onProgress((data) => {
           if (!data) return;
-          const text = (data.type || "progress") + ": " +
-            (data.profileId || data.gpmProfileId || "") +
-            (data.videoId ? " · " + data.videoId : "") +
-            (data.watched != null ? " · xem " + data.watched : "") +
-            (data.liked ? " · like " + data.liked : "") +
-            (data.commented ? " · cmt " + data.commented : "") +
-            (data.error ? " · " + data.error : "");
-          st.log.unshift({ t: data.at || new Date().toISOString(), text });
+          const status = data.status || data.type || "progress";
+          st.log.unshift({
+            t: data.at || new Date().toISOString(),
+            text: formatNurtureEvent(data),
+            err: status === "error",
+          });
           if (st.log.length > 200) st.log.length = 200;
           // Cập nhật vùng log trực tiếp — không rebuild toàn bộ DOM để giữ focus cho các input đang nhập.
           refreshLog();
-          if (data.done || data.finished) {
-            st.busy = false;
-            // Refresh runs và rebuild toàn bộ UI khi run kết thúc.
-            load().then(render);
-            return;
-          }
         });
       }
     } catch (e) { /* bỏ qua */ }
@@ -677,5 +709,5 @@
     };
   }
 
-  window.NurtureUI = { mount };
+  window.NurtureUI = { mount, formatNurtureEvent, isMissingProxy };
 })();

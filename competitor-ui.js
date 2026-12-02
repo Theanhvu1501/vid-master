@@ -215,10 +215,18 @@
   async function pickFolder() {
     try {
       const r = await api().chooseFolder();
-      if (r && r.folderPath != null) {
-        await saveSettings({ download: Object.assign({}, st.settings.download || {}, { folder: r.folderPath }) });
-        render();
+      // Main trả `{ ok, folder }`; cũ chấp nhận `folderPath` cho tương thích.
+      const folder = folderFromChooseResult(r);
+      if (!folder) return;
+      // Hộp cài đặt đang mở: cập nhật cả bản nháp để lần bấm "Lưu" sau không ghi đè.
+      if (st.settingsDraft) {
+        st.settingsDraft.download = Object.assign({}, st.settingsDraft.download || {}, { folder });
       }
+      const currentDownload = (st.settings && st.settings.download) || {};
+      const ok = await saveSettings({ download: Object.assign({}, currentDownload, { folder }) });
+      if (!ok) return;
+      // `saveSettings` đã cập nhật `st.settings` → `doDownload` sẽ thấy thư mục vừa chọn.
+      render();
     } catch (e) { toast(cleanError(e), "error"); }
   }
 
@@ -627,6 +635,48 @@
   }
 
   // ------------------------------------------------------------------ helpers
+  /**
+   * Lấy thư mục đã chọn từ kết quả IPC `competitor:choose-folder`.
+   * Main trả `{ ok, folder }`; `folderPath` là tên cũ (giữ để tương thích).
+   */
+  function folderFromChooseResult(r) {
+    const v = r && (r.folder || r.folderPath);
+    return typeof v === "string" && v ? v : "";
+  }
+
+  /**
+   * Định dạng sự kiện progress của backend thành dòng thông báo.
+   * Backend gửi: scan { channel, done, total, found, error },
+   * scan-start { total }, scan-done { found, scanned },
+   * download-start/download-done { index, total, videoId, title, ok, ... }.
+   */
+  function formatProgress(data) {
+    const d = data || {};
+    if (d.type === "scan") {
+      const done = d.done != null ? d.done : (d.current != null ? d.current : 0);
+      return "Đang quét " + done + " / " + (d.total || 0) + "…";
+    }
+    if (d.type === "scan-start") {
+      return "Bắt đầu quét " + (d.total || 0) + " kênh…";
+    }
+    if (d.type === "download-start" || d.type === "download") {
+      // `index` của backend đếm từ 0; `current` (bản cũ) đếm từ 1.
+      const hasIndex = d.index != null;
+      const raw = hasIndex ? Number(d.index) : Number(d.current);
+      const n = Number.isFinite(raw) ? (hasIndex ? raw + 1 : raw) : 0;
+      const label = d.title ? " · " + d.title : (d.videoId ? " · " + d.videoId : "");
+      return "Đang tải " + n + (d.total ? " / " + d.total : "") + label + "…";
+    }
+    if (d.type === "download-done") {
+      const raw = Number(d.index);
+      const n = Number.isFinite(raw) ? raw + 1 : 0;
+      return "Đã tải " + n + (d.total ? " / " + d.total : "")
+        + (d.ok === false ? " · lỗi" : "");
+    }
+    if (d.type === "scan-done") return "";
+    return "";
+  }
+
   function cloneSettings(s) {
     if (!s) return { recentDays: 30, maxVideos: 20, minViews: 1000, minOutlier: 1.5, minEngagementRate: 0.01, hasApiKey: false, download: { folder: "", video: true, thumbnail: true, description: true, transcript: true, audio: true, concurrency: 1 } };
     const dl = s.download || {};
@@ -680,15 +730,7 @@
       if (a && a.onProgress) {
         st.progressUnsub = a.onProgress((data) => {
           if (!data) return;
-          if (data.type === "scan") {
-            st.progress = "Đang quét " + (data.current || 0) + " / " + (data.total || 0) + "…";
-          } else if (data.type === "scan-start") {
-            st.progress = "Bắt đầu quét " + (data.total || 0) + " kênh…";
-          } else if (data.type === "download") {
-            st.progress = "Đang tải " + (data.current || 0) + " / " + (data.total || 0) + "…";
-          } else if (data.type === "scan-done") {
-            st.progress = "";
-          }
+          st.progress = formatProgress(data);
           render();
         });
       }
@@ -699,5 +741,5 @@
     };
   }
 
-  window.CompetitorUI = { mount };
+  window.CompetitorUI = { mount, folderFromChooseResult, formatProgress };
 })();
