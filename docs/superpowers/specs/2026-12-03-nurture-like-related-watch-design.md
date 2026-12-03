@@ -30,7 +30,9 @@ Người dùng thấy log `liking` nhưng không thấy video nào được like
 - Ưu tiên selector `#top-level-buttons-computed like-button-view-model button`; fallback các selector cũ và XPath trong `#top-level-buttons-computed`.
 - Trước khi click đọc `aria-pressed`; sau click tìm lại nút và kiểm tra `aria-pressed` trong tối đa ~1.5 giây. Chỉ trả `ok: true` khi nút đã bật.
 - Runner truyền `videoId` vào `interact(video)` để log đúng video.
-- Khi `watchVideo` báo `suggestedClicked`, runner gọi `watchVideo` lần hai trên trang hiện tại với `suggestedChance: 0`, rồi `interact` trên video gợi ý.
+- `watchVideo` nhận hook tuỳ chọn `onWatched`, gọi sau khi xem xong video chính và **trước** khi có thể chuyển sang video gợi ý. Runner dùng hook này để like/comment video chính khi vẫn còn ở đúng trang.
+- Khi `watchVideo` báo `suggestedClicked`, runner kiểm tra abort và `maxSuggestedPerRun`, rồi gọi `watchVideo` lần hai với `suggestedChance: 0` và `interact` đúng một lần trên video gợi ý.
+- Chỉ truyền `suggestedChance > 0` cho lần xem video chính khi còn ngân sách `maxSuggestedPerRun`.
 
 ## Alternatives considered
 

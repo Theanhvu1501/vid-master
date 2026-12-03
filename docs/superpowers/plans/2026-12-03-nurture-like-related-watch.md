@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-03-nurture-like-related-watch-design.md`
 
+> **Post-review correction (commit `d603687`):** `watchVideo` now accepts an optional `onWatched` hook and calls it after the main video finishes, before any suggested-video navigation. The runner interacts with the main video through that hook, gates `suggestedChance` by `maxSuggestedPerRun`, and skips the second watch if aborted. Task 2/3 steps below show the original sequencing; the committed code and spec use the corrected order.
+
 ## Global Constraints
 
 - `likeVideo` không ném lỗi; luôn trả `{ ok, already?, message? }`.
