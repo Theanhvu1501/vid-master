@@ -360,6 +360,10 @@ export async function watchVideo(page, options = {}, rng = Math.random) {
     } catch { /* bỏ qua */ }
   }
 
+  // Cho caller tương tác (like/comment) khi vẫn còn ở video chính,
+  // TRƯỚC khi có thể chuyển sang video gợi ý.
+  if (typeof options?.onWatched === "function") await options.onWatched();
+
   // Đôi khi bấm video gợi ý (suggestedChance) – tối đa 1 lần mỗi lần gọi
   if (random() < opts.suggestedChance) {
     const clicked = await openSuggestedVideo(page, sleepFn);

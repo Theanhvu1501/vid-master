@@ -197,33 +197,41 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
           const video = videos[i];
           emitStatus("watching", { videoId: video.videoId, watched: result.watched, total: videos.length });
 
+          const canSuggest = runSuggested < cfg.maxSuggestedPerRun;
           const watchRes = await deps.watchVideo(page, {
             url: video.url,
             watchMinSec: cfg.watchMinSec,
             watchMaxSec: cfg.watchMaxSec,
             skipAds: cfg.skipAds,
             seekChance: cfg.seekChance,
-            suggestedChance: cfg.suggestedChance,
+            // Hết ngân sách gợi ý thì không để watchVideo bấm sang video liên quan nữa.
+            suggestedChance: canSuggest ? cfg.suggestedChance : 0,
+            // Tương tác video chính khi vẫn còn ở trang video chính, trước khi watchVideo
+            // có thể chuyển sang video gợi ý.
+            onWatched: async () => { if (!aborted()) await interact(video); },
           }, Math.random);
 
           result.watched++;
-          await interact(video);
 
           // Video gợi ý là watch thêm: không cộng `total`, tối đa `maxSuggestedPerRun`, không chain.
           // Phải xem tiếp video gợi ý (không phải chỉ đứng vài giây) rồi mới tương tác.
           // Tương tác trên video gợi ý vẫn trừ ngân sách run/ngày (spec §6.4.8).
           if (watchRes && watchRes.suggestedClicked && runSuggested < cfg.maxSuggestedPerRun) {
-            runSuggested++;
-            const suggestedId = videoIdFromUrl(typeof page?.url === "function" ? page.url() : "");
-            emitStatus("watching", { videoId: suggestedId, suggested: true, watched: result.watched, total: videos.length });
-            await deps.watchVideo(page, {
-              watchMinSec: cfg.watchMinSec,
-              watchMaxSec: cfg.watchMaxSec,
-              skipAds: cfg.skipAds,
-              seekChance: cfg.seekChance,
-              suggestedChance: 0,
-            }, Math.random);
-            await interact({ videoId: suggestedId, suggested: true });
+            if (aborted()) {
+              result.stopped = true;
+            } else {
+              runSuggested++;
+              const suggestedId = videoIdFromUrl(typeof page?.url === "function" ? page.url() : "");
+              emitStatus("watching", { videoId: suggestedId, suggested: true, watched: result.watched, total: videos.length });
+              await deps.watchVideo(page, {
+                watchMinSec: cfg.watchMinSec,
+                watchMaxSec: cfg.watchMaxSec,
+                skipAds: cfg.skipAds,
+                seekChance: cfg.seekChance,
+                suggestedChance: 0,
+              }, Math.random);
+              if (!aborted()) await interact({ videoId: suggestedId, suggested: true });
+            }
           }
 
           if (i < videos.length - 1) {

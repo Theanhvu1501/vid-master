@@ -7,6 +7,11 @@ const settings = { concurrency: 2, videosPerRun: 1, keepBrowserOpen: true, comme
 const profile = (id) => ({ id, gpmProfileId: id, source: { type: "mixed", channels: [], keywords: [], videos: ["v1"] } });
 const profileWith = (id, videos) => ({ id, gpmProfileId: id, source: { type: "mixed", channels: [], keywords: [], videos } });
 
+const watchWithHook = (result = {}) => async (page, opts) => {
+  if (opts && typeof opts.onWatched === "function") await opts.onWatched();
+  return result;
+};
+
 /** deps tối thiểu: không chạm browser/mạng, không ngủ thật. */
 const baseDeps = (over = {}) => ({
   sleep: async () => {},
@@ -14,7 +19,7 @@ const baseDeps = (over = {}) => ({
   connectProfile: async () => ({ browser: {}, page: {} }),
   closeProfile: async () => {},
   collectCandidates: async () => ({ imported: [], channelVideos: {}, keywordVideos: {} }),
-  watchVideo: async () => ({}),
+  watchVideo: watchWithHook(),
   planInteractions: () => ({ like: false, dislike: false, comment: false }),
   likeVideo: async () => ({ ok: true }),
   dislikeVideo: async () => ({ ok: false }),
@@ -213,7 +218,7 @@ test("ngân sách ngày: totalsForDay được truyền vào planInteractions v�
     settings: { ...settings, maxLikesPerDay: 5, maxCommentsPerDay: 3, maxSuggestedPerRun: 1 },
     gpmHost: "h",
     deps: baseDeps({
-      watchVideo: async () => ({ suggestedClicked: true }),
+      watchVideo: watchWithHook({ suggestedClicked: true }),
       planInteractions: (cfg) => { plans.push(cfg); return { like: true, dislike: false, comment: false }; },
       likeVideo: async () => ({ ok: true }),
       totalsForDay: () => ({ liked: 2, commented: 1 }),
@@ -235,7 +240,7 @@ test("video đã like sẵn (already) không tiêu ngân sách và không tính 
     settings: { ...settings, maxLikesPerDay: 5, maxLikesPerRun: 3, maxSuggestedPerRun: 1 },
     gpmHost: "h",
     deps: baseDeps({
-      watchVideo: async () => ({ suggestedClicked: true }),
+      watchVideo: watchWithHook({ suggestedClicked: true }),
       planInteractions: (cfg) => { plans.push(cfg); return { like: true, dislike: false, comment: false }; },
       likeVideo: async () => ({ ok: true, already: true, message: "đã like rồi" }),
       totalsForDay: () => ({ liked: 0, commented: 0 }),
@@ -267,7 +272,7 @@ test("maxSuggestedPerRun giới hạn số video gợi ý được bấm trong m
     settings: { ...settings, videosPerRun: 2, maxSuggestedPerRun: 1 },
     gpmHost: "h",
     deps: baseDeps({
-      watchVideo: async () => ({ suggestedClicked: true }),
+      watchVideo: watchWithHook({ suggestedClicked: true }),
       planInteractions: () => { interacts++; return { like: false, dislike: false, comment: false }; },
     }),
   });
@@ -283,7 +288,7 @@ test("maxSuggestedPerRun = 0 thì không bấm video gợi ý nào", async () =>
     settings: { ...settings, videosPerRun: 2, maxSuggestedPerRun: 0 },
     gpmHost: "h",
     deps: baseDeps({
-      watchVideo: async () => ({ suggestedClicked: true }),
+      watchVideo: watchWithHook({ suggestedClicked: true }),
       planInteractions: () => { interacts++; return { like: false, dislike: false, comment: false }; },
     }),
   });
@@ -298,7 +303,7 @@ test("video gợi ý được xem đủ bằng watchVideo lần hai với sugges
     settings: { ...settings, videosPerRun: 1, maxSuggestedPerRun: 1, watchMinSec: 30, watchMaxSec: 60 },
     gpmHost: "h",
     deps: baseDeps({
-      watchVideo: async (page, opts) => { calls.push(opts); return calls.length === 1 ? { suggestedClicked: true } : {}; },
+      watchVideo: async (page, opts) => { calls.push(opts); if (opts?.onWatched) await opts.onWatched(); return calls.length === 1 ? { suggestedClicked: true } : {}; },
       planInteractions: () => { interacts++; return { like: false, dislike: false, comment: false }; },
     }),
   });
@@ -308,6 +313,74 @@ test("video gợi ý được xem đủ bằng watchVideo lần hai với sugges
   assert.equal(calls[1].watchMaxSec, 60);
   assert.equal(interacts, 2); // video chính + video gợi ý
   assert.equal(r.results[0].watched, 1); // không đếm video gợi ý
+});
+
+test("tương tác video chính trước khi chuyển sang video gợi ý, mỗi video đúng một lần", async () => {
+  const mainId = "aaaaaaaaaaa";
+  const suggestedId = "bbbbbbbbbbb";
+  const main = `https://www.youtube.com/watch?v=${mainId}`;
+  const suggested = `https://www.youtube.com/watch?v=${suggestedId}`;
+  let current = main;
+  const page = { url: () => current, setUrl: (u) => { current = u; } };
+  const seen = [];
+  const events = [];
+  const r = await runNurture({
+    profiles: [profileWith("a", [mainId])],
+    settings: { ...settings, videosPerRun: 1, maxSuggestedPerRun: 1, suggestedChance: 1 },
+    gpmHost: "h",
+    deps: baseDeps({
+      connectProfile: async () => ({ browser: {}, page }),
+      watchVideo: async (p, opts) => {
+        if (opts?.onWatched) await opts.onWatched();
+        if (p.url() === main) { p.setUrl(suggested); return { suggestedClicked: true }; }
+        return {};
+      },
+      planInteractions: () => ({ like: true, dislike: false, comment: false }),
+      likeVideo: async (p) => { seen.push(p.url()); return { ok: true }; },
+    }),
+    onProgress: (e) => events.push(e),
+  });
+  assert.deepEqual(seen, [main, suggested]);
+  assert.equal(r.results[0].liked, 2);
+  assert.deepEqual(events.filter((e) => e.status === "liked").map((e) => e.videoId), [mainId, suggestedId]);
+});
+
+test("maxSuggestedPerRun = 0: không truyền suggestedChance cho lần xem video chính", async () => {
+  const calls = [];
+  await runNurture({
+    profiles: [profileWith("a", ["v1"])],
+    settings: { ...settings, videosPerRun: 1, maxSuggestedPerRun: 0, suggestedChance: 0.9 },
+    gpmHost: "h",
+    deps: baseDeps({
+      watchVideo: async (page, opts) => {
+        calls.push(opts);
+        if (opts?.onWatched) await opts.onWatched();
+        return { suggestedClicked: true };
+      },
+    }),
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].suggestedChance, 0);
+});
+
+test("abort trong lúc xem video chính: không mở/xem tiếp video gợi ý", async () => {
+  const ac = new AbortController();
+  let calls = 0;
+  await runNurture({
+    profiles: [profileWith("a", ["v1"])],
+    settings: { ...settings, videosPerRun: 1, maxSuggestedPerRun: 1 },
+    gpmHost: "h",
+    signal: ac.signal,
+    deps: baseDeps({
+      watchVideo: async (page, opts) => {
+        calls++;
+        if (opts?.onWatched) await opts.onWatched();
+        ac.abort();
+        return { suggestedClicked: true };
+      },
+    }),
+  });
+  assert.equal(calls, 1);
 });
 
 test("keepBrowserOpen: true thì không đóng profile", async () => {

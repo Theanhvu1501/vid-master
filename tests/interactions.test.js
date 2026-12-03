@@ -58,3 +58,20 @@ test("likeVideo: không tìm thấy nút -> lỗi, không ném", async () => {
   const r = await likeVideo(fakePage(null), () => 0, noSleep);
   assert.equal(r.ok, false); assert.match(r.message, /không tìm thấy/);
 });
+
+test("likeVideo: tìm lại nút mới sau khi YouTube render lại", async () => {
+  let pressed = false, clicks = 0, queries = 0;
+  const oldBtn = {
+    async getAttribute() { return "false"; },
+    async click() { clicks++; pressed = true; },
+  };
+  const newBtn = {
+    async getAttribute() { return pressed ? "true" : "false"; },
+    async click() {},
+  };
+  const page = { async $() { queries++; return queries === 1 ? oldBtn : newBtn; } };
+  const r = await likeVideo(page, () => 0, noSleep);
+  assert.equal(r.ok, true);
+  assert.equal(clicks, 1);
+  assert.ok(queries >= 2, "phải query lại nút sau click");
+});
