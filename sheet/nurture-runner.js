@@ -24,6 +24,12 @@ const BETWEEN_VIDEOS_MAX_MS = 8000;
 /** Số nguyên ngẫu nhiên trong [min, max]. */
 const randInt = (min, max) => Math.floor(min + Math.random() * (max - min + 1));
 
+/** Bóc videoId 11 ký tự từ URL watch hiện tại; rỗng nếu không đọc được. */
+const videoIdFromUrl = (url) => {
+  const m = /[?&]v=([\w-]{11})/.exec(String(url || ""));
+  return m ? m[1] : "";
+};
+
 /** `YYYY-MM-DD` của thời điểm hiện tại (hoặc của `deps.now()`). */
 function todayKeyOf(now) {
   const n = typeof now === "function" ? now() : Date.now();
@@ -204,10 +210,20 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
           await interact(video);
 
           // Video gợi ý là watch thêm: không cộng `total`, tối đa `maxSuggestedPerRun`, không chain.
+          // Phải xem tiếp video gợi ý (không phải chỉ đứng vài giây) rồi mới tương tác.
           // Tương tác trên video gợi ý vẫn trừ ngân sách run/ngày (spec §6.4.8).
           if (watchRes && watchRes.suggestedClicked && runSuggested < cfg.maxSuggestedPerRun) {
             runSuggested++;
-            await interact();
+            const suggestedId = videoIdFromUrl(typeof page?.url === "function" ? page.url() : "");
+            emitStatus("watching", { videoId: suggestedId, suggested: true, watched: result.watched, total: videos.length });
+            await deps.watchVideo(page, {
+              watchMinSec: cfg.watchMinSec,
+              watchMaxSec: cfg.watchMaxSec,
+              skipAds: cfg.skipAds,
+              seekChance: cfg.seekChance,
+              suggestedChance: 0,
+            }, Math.random);
+            await interact({ videoId: suggestedId, suggested: true });
           }
 
           if (i < videos.length - 1) {

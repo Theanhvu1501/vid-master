@@ -290,6 +290,26 @@ test("maxSuggestedPerRun = 0 thì không bấm video gợi ý nào", async () =>
   assert.equal(interacts, 2);
 });
 
+test("video gợi ý được xem đủ bằng watchVideo lần hai với suggestedChance 0", async () => {
+  const calls = [];
+  let interacts = 0;
+  const r = await runNurture({
+    profiles: [profileWith("a", ["v1"])],
+    settings: { ...settings, videosPerRun: 1, maxSuggestedPerRun: 1, watchMinSec: 30, watchMaxSec: 60 },
+    gpmHost: "h",
+    deps: baseDeps({
+      watchVideo: async (page, opts) => { calls.push(opts); return calls.length === 1 ? { suggestedClicked: true } : {}; },
+      planInteractions: () => { interacts++; return { like: false, dislike: false, comment: false }; },
+    }),
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].suggestedChance, 0);
+  assert.equal(calls[1].watchMinSec, 30);
+  assert.equal(calls[1].watchMaxSec, 60);
+  assert.equal(interacts, 2); // video chính + video gợi ý
+  assert.equal(r.results[0].watched, 1); // không đếm video gợi ý
+});
+
 test("keepBrowserOpen: true thì không đóng profile", async () => {
   const closed = [];
   const r = await runNurture({
