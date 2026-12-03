@@ -10,9 +10,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── Selectors cho like/dislike (spec §6.6) ───────────────────────────────────
 const LIKE_SELECTORS = [
+  "#top-level-buttons-computed like-button-view-model button",
   "like-button-view-model button",
   "#segmented-like-button button",
   'button[aria-label*="like" i]',
+  'xpath=//*[@id="top-level-buttons-computed"]//like-button-view-model//button',
 ];
 
 const DISLIKE_SELECTORS = [
@@ -95,18 +97,27 @@ async function isPressed(el) {
 /**
  * Like video trên trang YouTube hiện tại.
  * - Nghỉ 1–3s trước khi bấm.
- * - Kiểm tra aria-pressed để không bấm lại.
- * - Không ném lỗi.
+ * - Kiểm tra aria-pressed để không bấm lại / không unlike.
+ * - Sau khi bấm, tìm lại nút và chỉ báo thành công khi aria-pressed="true".
+ *   (Click có thể bị chặn hoặc mở hộp đăng nhập, khi đó like không xảy ra.)
+ * - Không ném lỗi. `sleepFn` chỉ dùng cho test.
  */
-export async function likeVideo(page, rng = Math.random) {
+export async function likeVideo(page, rng = Math.random, sleepFn = sleep) {
   try {
     const delay = 1000 + Math.floor(rng() * 2000);
-    await sleep(delay);
+    await sleepFn(delay);
     const btn = await findFirst(page, LIKE_SELECTORS);
     if (!btn) return { ok: false, message: "không tìm thấy nút like" };
     if (await isPressed(btn)) return { ok: true, already: true, message: "đã like rồi" };
     await btn.click();
-    return { ok: true };
+
+    // YouTube render lại nút sau click: tìm lại phần tử mới thay vì đọc node cũ.
+    for (let i = 0; i < 10; i++) {
+      const cur = (await findFirst(page, LIKE_SELECTORS)) || btn;
+      if (await isPressed(cur)) return { ok: true };
+      await sleepFn(150);
+    }
+    return { ok: false, message: "nút like không bật — có thể chưa đăng nhập hoặc YouTube chặn" };
   } catch (err) {
     return { ok: false, message: String(err?.message || err) };
   }
