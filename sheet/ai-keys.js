@@ -52,6 +52,17 @@ export function createChannelKeyStore({ io, crypto }) {
   /** Kiểm tra tên có phải reserved slot không (bắt đầu và kết thúc bằng __). */
   const isReserved = (n) => /^__.+__$/.test(n);
 
+  /** Đổi tên kênh: chuyển khóa đang lưu sang tên mới (giữ nguyên bản mã hóa). */
+  function rename(from, to) {
+    const a = nameOf(from), b = nameOf(to);
+    if (!a || !b || a === b) return { ok: true };
+    const all = readAll();
+    if (!(a in all)) return { ok: true };
+    all[b] = all[a]; delete all[a];
+    try { io.write(FILE, all); } catch (e) { return { ok: false, error: String(e?.message || e) }; }
+    return { ok: true };
+  }
+
   /** Kênh bị đổi tên/xóa thì khóa cũ không còn ai dùng: gỡ những tên không còn trong danh sách.
    *  Reserved slots (tên dạng __xxx__) không bị xóa để dùng cho các mục đích nội bộ như __trend-ai__. */
   function prune(validNames) {
@@ -64,5 +75,5 @@ export function createChannelKeyStore({ io, crypto }) {
     if (changed) io.write(FILE, all);
   }
 
-  return { get, set, clear, view, prune };
+  return { get, set, clear, view, rename, prune };
 }

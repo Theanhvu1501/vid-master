@@ -84,7 +84,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   sheet: {
     testConnection: (s) => ipcRenderer.invoke("sheet:test-connection", s),
     channelsList: () => ipcRenderer.invoke("channels:list"),
-    channelsUpdate: (id, body) => ipcRenderer.invoke("channels:update", { id, body }),
+    channelsUpdate: (id, body, oldName) => ipcRenderer.invoke("channels:update", { id, body, oldName }),
     channelsCreate: (body) => ipcRenderer.invoke("channels:create", { body }),
     channelsDelete: (id) => ipcRenderer.invoke("channels:delete", { id }),
     // Proxy tải riêng của kênh (lưu mã hóa trên máy; web chỉ nhận địa chỉ ip:port)
@@ -145,6 +145,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     gpmListChannels: () => ipcRenderer.invoke("gpm:list-channels"),
     gpmListGroups: (gpmHost) => ipcRenderer.invoke("gpm:list-groups", { gpmHost }),
     gpmListProfilesFull: (gpmHost) => ipcRenderer.invoke("gpm:list-profiles-full", { gpmHost }),
+    gpmGetProfileProxy: (profileId) => ipcRenderer.invoke("gpm:get-profile-proxy", { profileId }),
     gpmConnect: (args) => ipcRenderer.invoke("gpm:connect", args),
     gpmTestTelegram: (token, chatId, topicId) => ipcRenderer.invoke("gpm:test-telegram", { token, chatId, topicId }),
   },

@@ -2507,13 +2507,66 @@ ipcMain.handle("dlproxy:get", async (e, { name, gpmProfileId, webProxy, videoSou
 });
 ipcMain.handle("dlproxy:set", (e, { name, proxy } = {}) => downloadProxies.set(name, proxy));
 ipcMain.handle("dlproxy:clear", (e, { name } = {}) => downloadProxies.clear(name));
-ipcMain.handle("channels:update", async (e, { id, body } = {}) => {
+// Đổi tên kênh: dữ liệu cục bộ khoá theo TÊN phải chuyển theo tên mới, nếu không proxy/khóa AI/quota
+// sẽ "biến mất" và lần tải sau có thể chạy bằng IP thật. Server đã đổi tên xong mới gọi hàm này.
+function migrateChannelLocalData(oldName, newName) {
+  const from = String(oldName ?? "").trim(), to = String(newName ?? "").trim();
+  if (!from || !to || from === to) return { ok: true, warnings: [] };
+  const warnings = [];
+  try { const r = downloadProxies.rename(from, to); if (!r.ok) warnings.push("proxy tải: " + r.error); }
+  catch (e) { warnings.push("proxy tải: " + String(e?.message || e)); }
+  try { const r = channelKeys.rename(from, to); if (!r.ok) warnings.push("khóa AI: " + r.error); }
+  catch (e) { warnings.push("khóa AI: " + String(e?.message || e)); }
+  // Số liệu YouTube đã lưu của kênh (đọc từ .channel-stats.json trên máy).
+  try {
+    const rows = loadStatsCache(), next = [];
+    let changed = false;
+    for (const r of rows) {
+      if (r && r.sheetName === to) { changed = true; continue; } // bản cũ trùng tên mới: bỏ
+      if (r && r.sheetName === from) { next.push({ ...r, sheetName: to }); changed = true; }
+      else next.push(r);
+    }
+    if (changed) saveStatsCache(next);
+  } catch (e) { warnings.push("số liệu YouTube: " + String(e?.message || e)); }
+  const root = String(loadSheetSettings().channelsRoot || "").trim();
+  if (root) {
+    const moveKey = (file, load, save, label) => {
+      try {
+        const data = load(file);
+        if (!data || !Object.prototype.hasOwnProperty.call(data, from)) return;
+        data[to] = data[from]; delete data[from];
+        save(file, data);
+      } catch (e) { warnings.push(label + ": " + String(e?.message || e)); }
+    };
+    moveKey(path.join(root, "runner-state.json"), loadState, saveState, "hạn mức hôm nay");
+    moveKey(path.join(root, "resume-state.json"), loadResume, saveResume, "trạng thái tải/render");
+    // Thư mục riêng của kênh (video đã tải/render, background, overlay...). Chỉ đổi khi tên mới chưa có
+    // thư mục; đã có thì KHÔNG gộp để tránh trộn dữ liệu của hai kênh.
+    try {
+      const oldDir = path.join(root, from), newDir = path.join(root, to);
+      if (oldDir !== newDir && fs.existsSync(oldDir)) {
+        if (fs.existsSync(newDir)) warnings.push("Thư mục tên mới đã có sẵn nên không tự đổi tên thư mục kênh.");
+        else fs.renameSync(oldDir, newDir);
+      }
+    } catch (e) { warnings.push("thư mục kênh: " + String(e?.message || e)); }
+  }
+  return { ok: true, warnings };
+}
+ipcMain.handle("channels:update", async (e, { id, body, oldName } = {}) => {
   try {
     if (!webConfigured()) return { ok: false, error: "Chưa đăng nhập." };
-    return { ok: true, channel: await webStore().updateChannelConfig(Number(id), body) };
+    const newName = body && typeof body.name === "string" ? body.name.trim() : "";
+    if (newName && oldName && newName !== oldName && sheetRunner?.isRunning?.()) {
+      return { ok: false, error: "Đang chạy một lượt — dừng lại rồi đổi tên kênh để tránh hỏng file đang tải/render." };
+    }
+    const channel = await webStore().updateChannelConfig(Number(id), body);
+    const local = oldName && channel?.name && String(oldName) !== channel.name
+      ? migrateChannelLocalData(oldName, channel.name)
+      : null;
+    return { ok: true, channel, local };
   } catch (err) {
-    // 409: kênh vừa được sửa ở nơi khác; kèm bản mới để giao diện nạp lại
-    return { ok: false, status: err?.status || 0, offline: !!err?.offline, error: String(err?.message || err) };
+    // 409: kênh vừa được sửa ở nơi khác hoặc trùng tên; kèm code để giao diện báo đúng.
+    return { ok: false, status: err?.status || 0, code: err?.code || "", offline: !!err?.offline, error: String(err?.message || err) };
   }
 });
 
@@ -2795,6 +2848,18 @@ ipcMain.handle("gpm:list-profiles-full", async (e, { gpmHost } = {}) => {
     const profiles = (await listGpmProfilesFull(host)).map(({ rawProxy, ...p }) => ({ ...p, proxyMasked: maskProxy(rawProxy), hasProxy: !!rawProxy }));
     const groups = await listGpmGroups(host);
     return { ok: true, profiles, groups };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+// Proxy ĐẦY ĐỦ (có user/mật khẩu) của một GPM profile, chỉ trả cho giao diện trên máy này khi người dùng
+// chọn profile trong form Proxy tải. Không đi lên web, không nằm trong danh sách profile (danh sách chỉ có địa chỉ).
+ipcMain.handle("gpm:get-profile-proxy", async (e, { profileId } = {}) => {
+  try {
+    const pid = String(profileId || "").trim();
+    if (!pid) return { ok: false, error: "Thiếu GPM Profile" };
+    const raw = await getProfileProxy(pid);
+    return { ok: true, proxy: String(raw || "") };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }

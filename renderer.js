@@ -5990,7 +5990,15 @@ async function runConcat() {
       pushProxyAddr(true).finally(() => window.ChannelConfigUI?.load().then(() => renderAll()).catch(() => {}));
       if (!window.__ccuHooked && window.ChannelConfigUI) {
         window.__ccuHooked = true;
-        window.ChannelConfigUI.onChange(() => { window.ChannelConfigUI.load().then(() => { renderAll(); loaded = false; loadChannelsOnce(); }).catch(() => {}); });
+        window.ChannelConfigUI.onChange((channel, meta) => {
+          if (meta && meta.renamedFrom && meta.renamedTo) {
+            // Kênh đổi tên: giữ đúng kênh đang mở và chuyển các trạng thái UI khoá theo tên sang tên mới.
+            if (selectedName === meta.renamedFrom) selectedName = meta.renamedTo;
+            if (urlView.has(meta.renamedFrom)) { urlView.set(meta.renamedTo, urlView.get(meta.renamedFrom)); urlView.delete(meta.renamedFrom); }
+            if (pending.has(meta.renamedFrom)) { pending.set(meta.renamedTo, pending.get(meta.renamedFrom)); pending.delete(meta.renamedFrom); }
+          }
+          window.ChannelConfigUI.load().then(() => { renderAll(); loaded = false; loadChannelsOnce(); }).catch(() => {});
+        });
       }
     } catch (err) {
       setEmpty("Chưa tải được danh sách kênh.");

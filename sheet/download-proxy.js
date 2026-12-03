@@ -52,7 +52,18 @@ export function createDownloadProxyStore({ io, crypto }) {
     return { ok: true };
   }
 
-  /** Đổi tên kênh không xảy ra (tên không đổi được sau khi tạo), nên chỉ cần dọn tên đã bị xóa. */
+  /** Đổi tên kênh: chuyển proxy đang lưu sang tên mới (giữ nguyên bản mã hóa). */
+  function rename(from, to) {
+    const a = nameOf(from), b = nameOf(to);
+    if (!a || !b || a === b) return { ok: true };
+    const all = readAll();
+    if (!(a in all)) return { ok: true };
+    all[b] = all[a]; delete all[a];
+    try { io.write(FILE, all); } catch (e) { return { ok: false, error: String(e?.message || e) }; }
+    return { ok: true };
+  }
+
+  /** Dọn proxy của kênh không còn tồn tại. */
   function prune(validNames) {
     const keep = new Set((validNames || []).map(nameOf));
     const all = readAll(); let changed = false;
@@ -60,7 +71,7 @@ export function createDownloadProxyStore({ io, crypto }) {
     if (changed) io.write(FILE, all);
   }
 
-  return { get, set, clear, prune };
+  return { get, set, clear, rename, prune };
 }
 
 /**

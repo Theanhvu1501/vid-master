@@ -1,7 +1,7 @@
 /* Tạo / sửa / xóa cấu hình kênh Auto ngay trong app. Server giữ dữ liệu, web chỉ xem (app > server > web).
  *
  * - Form được dựng từ ĐỊNH NGHĨA TRƯỜNG do máy chủ gửi kèm, nên app không giữ bản sao danh sách trường (không bao giờ lệch với web).
- * - Chỉ làm việc với kênh của máy này. Tên kênh đặt lúc tạo, không đổi sau đó (tên là tên thư mục trên máy).
+ * - Chỉ làm việc với kênh của máy này. Tên kênh sửa được; đổi tên thì app đổi luôn thư mục/khoá cục bộ của kênh.
  * - Mất mạng: xem được bản đã lưu nhưng khóa nút Lưu. Hai nơi sửa cùng lúc: máy chủ trả 409, app nạp lại bản mới.
  * - Giao diện chỉ dùng textContent / value (không nội suy HTML) vì mọi chuỗi đều đến từ máy chủ.
  *
@@ -155,11 +155,9 @@
 
     const core = (k) => fieldByKey(k);
     const row = (...fs) => el("div", { class: "ccu-row" }, fs.map((f) => group(core(f), false)));
-    let nameInput = null;
-    if (creating) {
-      nameInput = el("input", { id: "ccu-name", type: "text", autocomplete: "off", maxlength: "60", placeholder: "vd: LOFI_01 (cũng là tên thư mục trên máy)", value: c.name || "" });
-      form.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-name", text: "Tên kênh *" }), nameInput, el("div", { class: "ccu-help", text: "Không đổi được sau khi tạo. Không chứa \\ / : * ? \" < > |" })));
-    }
+    let nameInput = el("input", { id: "ccu-name", type: "text", autocomplete: "off", maxlength: "60", placeholder: "vd: LOFI_01 (cũng là tên thư mục trên máy)", value: c.name || "" });
+    form.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-name", text: "Tên kênh *" }), nameInput,
+      el("div", { class: "ccu-help", text: creating ? "Không chứa \\ / : * ? \" < > |" : "Cũng là tên thư mục kênh trên máy. Đổi tên sẽ đổi thư mục và giữ nguyên video, proxy, khóa AI của kênh." })));
     form.append(
       row("enabled", "uploadEnabled"), row("videosPerDay", "videoSource"), group(core("sourceHandle"), false), group(core("postTimes"), false),
     );
@@ -181,6 +179,8 @@
     // GPM Profile dropdown logic
     let gpmProfiles = [], gpmGroups = {}, gpmSelected = null;
     let proxyAutoFilled = null; // giá trị ô Proxy do app tự điền từ profile (khác giá trị người dùng tự gõ)
+    let proxyAutoSelected = false; // người dùng vừa chọn GPM profile trong form (để gửi kèm địa chỉ proxy lên web)
+    let proxyAutoAddr = ""; // địa chỉ scheme://host:port của profile vừa chọn (không có user/mật khẩu)
     const setGpmDisplay = (p) => {
       gpmSelected = p;
       if (p) {
@@ -221,21 +221,36 @@
         for (const p of ps) {
           const item = el("div", { class: "ccu-gpm-item" + (p.id === gpmHidden.value ? " active" : ""), "data-id": p.id });
           item.append(el("span", { class: "ccu-gpm-name", text: p.name }), el("span", { class: "ccu-gpm-id", text: p.id }));
-          item.addEventListener("click", () => {
+          item.addEventListener("click", async () => {
             setGpmDisplay(p);
-            // Chỉ GỢI Ý khi ô Proxy tải đang TRỐNG: không bao giờ ghi đè proxy người dùng đã nhập/đã lưu cho kênh.
-            // (proxyMasked chỉ có scheme://host:port; muốn có user/mật khẩu thì nhập trực tiếp vào ô.)
-            if (!String(proxyInput.value || "").trim()) {
-              proxyAutoFilled = p.hasProxy ? (p.proxyMasked || "") : "";
-              proxyInput.value = proxyAutoFilled;
-              proxyInput.dispatchEvent(new Event("input", { bubbles: true }));
-              proxyHelpEl.textContent = p.hasProxy
-                ? `Gợi ý từ profile "${p.name}" (chỉ có địa chỉ, chưa có user/mật khẩu). Nhập đủ ip:port:user:pass nếu proxy cần đăng nhập.`
-                : `Profile "${p.name}" không dùng proxy trong GPM. Nhập proxy tải riêng ở ô này nếu cần.`;
-            } else {
-              proxyHelpEl.textContent = "Giữ nguyên proxy tải đã nhập; không lấy từ GPM profile.";
-            }
             gpmDropdown.classList.remove("open");
+            // Chỉ GỢI Ý khi ô Proxy tải đang TRỐNG: không bao giờ ghi đè proxy người dùng đã nhập/đã lưu cho kênh.
+            if (String(proxyInput.value || "").trim()) {
+              proxyHelpEl.textContent = "Giữ nguyên proxy tải đã nhập; không lấy từ GPM profile.";
+              return;
+            }
+            // Lấy proxy ĐẦY ĐỦ (có user/mật khẩu) của profile vừa chọn để hiện đúng cái app sẽ dùng khi tải.
+            // Chỉ đi giữa tiến trình chính và giao diện trên máy này; không lên web.
+            let full = "";
+            if (api() && api().gpmGetProfileProxy) {
+              proxyHelpEl.textContent = `Đang lấy proxy của profile "${p.name}"…`;
+              const r = await api().gpmGetProfileProxy(p.id).catch((er) => ({ ok: false, error: er.message }));
+              if (r && r.ok) full = String(r.proxy || "");
+              // Người dùng chọn profile khác hoặc đã gõ proxy trong lúc chờ: không ghi đè.
+              if (gpmHidden.value !== p.id || String(proxyInput.value || "").trim()) return;
+            }
+            proxyAutoSelected = true;
+            proxyAutoFilled = full || (p.hasProxy ? (p.proxyMasked || "") : "");
+            proxyAutoAddr = p.hasProxy && p.proxyMasked && !String(p.proxyMasked).startsWith("(") ? p.proxyMasked : "";
+            proxyInput.value = proxyAutoFilled;
+            // Đây là giá trị app tự điền từ GPM, không phải người dùng sửa: không tự lưu thành proxy tải riêng.
+            ownProxyLoaded = proxyAutoFilled;
+            proxyInput.dispatchEvent(new Event("input", { bubbles: true }));
+            proxyHelpEl.textContent = full
+              ? `Đã điền proxy đầy đủ (có user/mật khẩu) từ GPM profile "${p.name}". App dùng proxy này để tải; sửa ô nếu muốn đặt proxy tải riêng.`
+              : p.hasProxy
+                ? `Chưa lấy được user/mật khẩu từ GPM (GPM tắt hoặc lỗi); chỉ có địa chỉ của profile "${p.name}". Nhập đủ ip:port:user:pass nếu cần.`
+                : `Profile "${p.name}" không dùng proxy trong GPM. Nhập proxy tải riêng ở ô này nếu cần.`;
           });
           gpmDropdown.append(item);
         }
@@ -287,8 +302,9 @@
       } catch (e) { gpmHelp.textContent = "Lỗi khi lấy danh sách GPM: " + e.message; }
     })();
 
-    // Proxy: web chỉ giữ địa chỉ (để tra hạn). Chọn GPM Profile thì tự điền địa chỉ proxy của profile đó.
-    // Muốn đổi proxy: nhập đủ ip:port:user:pass, app ghi vào GPM profile (user/mật khẩu không lên web).
+    // Proxy: web chỉ giữ địa chỉ (để tra hạn). Chọn GPM Profile thì điền proxy ĐẦY ĐỦ (có user/mật khẩu)
+    // của profile đó để xem đúng cái app sẽ dùng khi tải; user/mật khẩu không bao giờ lên web.
+    // Muốn đổi proxy: nhập đủ ip:port:user:pass, app lưu riêng trên máy (user/mật khẩu không lên web).
     const pxHelp = "Proxy dùng để TẢI video của kênh này (có thể có user/mật khẩu: ip:port:user:pass). Lưu riêng, mã hóa trên máy này; web chỉ nhận địa chỉ ip:port để tra hạn. Để trống thì lấy từ GPM Profile (nếu có).";
     const proxyInput = el("input", { id: "ccu-proxy", "data-k": "proxy", type: "text", autocomplete: "off", spellcheck: "false", class: "ccu-mono", value: raw.proxy || "", placeholder: "ip:port:user:pass  hoặc  socks5://user:pass@ip:port" });
     const proxyHelpEl = el("div", { class: "ccu-help", text: pxHelp });
@@ -494,7 +510,18 @@
       const keep = new Set([...schema.coreKeys, ...AI_KEYS, ...CONCAT_KEYS, ...schema.fields.filter((f) => f.section === "mode" && f.modes.includes(mode())).map((f) => f.key)]);
       for (const k of Object.keys(out)) if (!keep.has(k)) delete out[k];
       delete out.name; if (mode() !== "composer") delete out.presetName;
-      if (creating) out.name = (nameInput.value || "").trim();
+      const newName = (nameInput.value || "").trim().replace(/\s+/g, " ");
+      if (!newName) { msg.className = "ccu-msg err"; msg.textContent = "Tên kênh không được để trống."; nameInput.focus(); return; }
+      if (!creating && newName !== c.name) {
+        const ok = await window.appConfirm({
+          title: "Đổi tên kênh?",
+          message: `Đổi “${c.name}” thành “${newName}”?`,
+          detail: "Tên kênh cũng là tên thư mục kênh trên máy. App sẽ đổi tên thư mục và giữ nguyên video, proxy, khóa AI của kênh. Nếu thư mục tên mới đã có sẵn, app không tự gộp dữ liệu.",
+          confirmText: "Đổi tên",
+        });
+        if (!ok) return;
+      }
+      out.name = newName;
       // Proxy tải: lưu ĐẦY ĐỦ (user/mật khẩu) mã hóa riêng trên máy này; web chỉ nhận địa chỉ scheme://host:port.
       // Không còn ghi vào GPM profile (đó là proxy của trình duyệt upload, khác proxy tải).
       const typedProxy = String(out.proxy || "").trim();
@@ -511,6 +538,9 @@
         if (!w || !w.ok) { save.disabled = false; save.textContent = creating ? "Tạo kênh" : "Lưu thay đổi"; msg.className = "ccu-msg err"; msg.textContent = "Không lưu được proxy tải: " + ((w && w.error) || "lỗi"); return; }
         out.proxy = w.addr || ""; // chỉ scheme://host:port (rỗng = bỏ proxy, kênh không còn hạn proxy)
         ownProxyLoaded = ownProxyToSave;
+      } else if (proxyAutoSelected && typedProxy === proxyAutoFilled) {
+        // Vừa chọn GPM profile và chưa sửa proxy: gửi địa chỉ của profile để web tra hạn ngay (user/mật khẩu vẫn ở máy).
+        out.proxy = proxyAutoAddr;
       }
       // Lưu khóa AI (nếu có đổi) trước; khóa sai/không lưu được thì dừng và báo ngay, không lưu kênh nửa vời.
       if (saveAiKey) {
@@ -519,7 +549,7 @@
       }
       const r = creating
         ? await api().channelsCreate(out).catch((er) => ({ ok: false, error: er.message }))
-        : await api().channelsUpdate(c.id, out).catch((er) => ({ ok: false, error: er.message }));
+        : await api().channelsUpdate(c.id, out, c.name).catch((er) => ({ ok: false, error: er.message }));
       if (creating && !(r && r.ok) && ownProxyToSave && api().dlProxyClear) {
         // Chỉ xóa khi tên này CHƯA có kênh nào (trùng tên = kênh khác đang dùng proxy này, không được đụng vào).
         const fresh = await load().catch(() => null);
@@ -527,12 +557,40 @@
       }
       if (r && r.ok && creating) { close(); await load(); listeners.forEach((cb) => { try { cb(r.channel); } catch { /* ignore */ } }); return; }
       if (r && r.ok) {
-        msg.textContent = "Đã lưu"; msg.className = "ccu-msg ok";
-        window.appToast && window.appToast("Đã lưu cấu hình kênh", { kind: "success" });
-        listeners.forEach((cb) => { try { cb(r.channel); } catch { /* ignore */ } });
+        const renamedFrom = c.name, renamedTo = r.channel?.name || c.name;
+        const wantedRename = !creating && newName !== renamedFrom;
+        const didRename = renamedFrom !== renamedTo;
+        if (wantedRename && !didRename) {
+          // Máy chủ trả 200 nhưng vẫn giữ tên cũ (bản server chưa hỗ trợ đổi tên). Không được báo "đã lưu"
+          // như thể đổi tên thành công: nạp lại bản thật và nói rõ lý do.
+          save.disabled = false; save.textContent = "Lưu thay đổi";
+          msg.className = "ccu-msg err";
+          msg.textContent = `Máy chủ chưa đổi tên (vẫn là “${renamedFrom}”). Có thể server chưa chạy bản mới; các thay đổi khác đã lưu.`;
+          window.appToast && window.appToast("Máy chủ chưa đổi tên kênh — kiểm tra server đã cập nhật chưa.", { kind: "error" });
+          const again = await load(); const nc = again.ok && st.byName.get(renamedFrom);
+          if (nc) {
+            c = nc; rerender(nc);
+            const s2 = m.querySelector(".ccu-msg");
+            if (s2) { s2.textContent = `Máy chủ chưa đổi tên (vẫn là “${renamedFrom}”). Có thể server chưa chạy bản mới; các thay đổi khác đã lưu.`; s2.className = "ccu-msg err"; }
+          }
+          return;
+        }
+        if (didRename) {
+          c = r.channel;
+          if (st.data && Array.isArray(st.data.channels)) {
+            const i = st.data.channels.findIndex((x) => x.id === c.id);
+            if (i >= 0) st.data.channels[i] = c; else st.data.channels.push(c);
+          }
+          st.byName.delete(renamedFrom); st.byName.set(renamedTo, c);
+        } else if (r.channel) c = r.channel;
+        const warnText = r.local && Array.isArray(r.local.warnings) && r.local.warnings.length ? " · cảnh báo: " + r.local.warnings.join(" ") : "";
+        const okText = (didRename ? "Đã đổi tên kênh" : "Đã lưu") + warnText;
+        msg.textContent = okText; msg.className = "ccu-msg ok";
+        window.appToast && window.appToast(didRename ? "Đã đổi tên kênh" : "Đã lưu cấu hình kênh", { kind: "success" });
+        listeners.forEach((cb) => { try { cb(r.channel, didRename ? { renamedFrom, renamedTo } : null); } catch { /* ignore */ } });
         // nạp lại để hiện cảnh báo/hạn proxy mới nhất, giữ hộp thoại mở
         const again = await load(); const nc = again.ok && st.byName.get(c.name);
-        if (nc) { rerender(nc); const s2 = m.querySelector(".ccu-msg"); if (s2) { s2.textContent = "Đã lưu"; s2.className = "ccu-msg ok"; } }
+        if (nc) { rerender(nc); const s2 = m.querySelector(".ccu-msg"); if (s2) { s2.textContent = okText; s2.className = "ccu-msg ok"; } }
         return;
       }
       save.disabled = false; save.textContent = creating ? "Tạo kênh" : "Lưu thay đổi";

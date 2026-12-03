@@ -5,7 +5,7 @@ Cập nhật lần cuối: sau commit "tab Kênh dạng bảng + khung chi tiế
 ## Mô hình chung
 - App đã **bỏ hoàn toàn Google Sheet**: cấu hình kênh, danh sách video và trạng thái video lấy từ máy chủ qua `sheet/web-store.js` (cache trên đĩa theo ETag, hàng đợi ghi bù cho trạng thái video, chạy offline bằng bản đã lưu).
 - Đăng nhập bằng tài khoản admin cấp (`app-session.js`, `login-dialog.html`); máy tự đăng ký bằng machine ID + hostname.
-- Cấu hình kênh: máy chủ giữ bản gốc, app sửa kênh của máy mình qua `PUT /api/app/channel-configs/:id`. App không tạo/xóa kênh, không đổi tên/máy. Mất mạng thì khóa nút Lưu. Gmail/mật khẩu/2FA chỉ nhập trong app.
+- Cấu hình kênh: máy chủ giữ bản gốc, app sửa kênh của máy mình qua `PUT /api/app/channel-configs/:id`. App không đổi máy/chủ. App đổi được tên kênh; khi đó app tự đổi tên thư mục/khoá cục bộ (proxy tải, khóa AI, quota, resume, số liệu) sang tên mới. Mất mạng thì khóa nút Lưu. Gmail/mật khẩu/2FA chỉ nhập trong app.
 
 ## Đã xong
 - Tab "Kênh" (trước là "Theo dõi Sheet") là **bảng bên trái + khung chi tiết bên phải** giống web: cột Kênh, Bật, Hạn proxy, Hôm nay, Lỗi, Tổng; bấm dòng mở form cấu hình ngay trong khung; hai tab Cấu hình và Đang chạy; công tắc Bật lưu thẳng lên máy chủ.

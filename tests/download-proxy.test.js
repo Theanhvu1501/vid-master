@@ -85,6 +85,16 @@ test("get: dữ liệu hỏng / không giải mã được -> rỗng, không né
   assert.equal(bad.get("K1"), "");
 });
 
+test("rename: chuyển proxy đang lưu sang tên kênh mới, giữ nguyên user/mật khẩu", () => {
+  const { store } = mkStore();
+  store.set("K1", "socks5://1.2.3.4:1080:bob:Abc-12_3.x");
+  store.set("K2", "5.6.7.8:80:u:p");
+  assert.deepEqual(store.rename("K1", "K1_MOI"), { ok: true });
+  assert.equal(store.get("K1"), "");
+  assert.equal(store.get("K1_MOI"), "socks5://1.2.3.4:1080:bob:Abc-12_3.x");
+  assert.equal(store.get("K2"), "5.6.7.8:80:u:p");
+});
+
 test("prune: bỏ proxy của kênh không còn tồn tại", () => {
   const { store } = mkStore();
   store.set("A", "1.1.1.1:80:u:p"); store.set("B", "2.2.2.2:80:u:p");

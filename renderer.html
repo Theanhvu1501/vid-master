@@ -1479,9 +1479,20 @@ small {
 }
 @media (prefers-reduced-motion: reduce) { .cd-donut circle, .cd-prog i, .cd-hb-track i, .cd-skel .cd-card { animation: none !important; transition: none !important; } }
 
-/* Layout bảng trái + chi tiết phải giống web */
-.sw-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(560px, 48%); gap: var(--space-lg); align-items: start; margin-top: var(--space-lg); height: calc(100vh - 190px); min-height: 450px; }
-.sw-list-wrap { overflow: auto; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-lg); }
+/* Tab Kênh: cột giữa co giãn, danh sách kênh tự cuộn, log chi tiết có khoảng riêng ở dưới */
+#sheet-watch.active { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.sw-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(560px, 48%); gap: var(--space-lg); align-items: stretch; align-self: stretch; flex: 1 1 auto; margin-top: var(--space-lg); min-height: 0; }
+.sw-list-wrap { overflow: auto; min-height: 0; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-lg); }
+.sw-log-details { flex: 0 0 auto; margin-top: var(--space-md); }
+.sw-log-details[open] { display: flex; flex-direction: column; min-height: 0; }
+.sw-log-summary { cursor: pointer; font-size: 13px; color: #4a5568; }
+.sw-log { flex: 0 0 200px; height: 200px; overflow: auto; background: #1a1a2e; color: #0f0; padding: 12px; margin-top: 8px; border-radius: 8px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+@media (max-width: 1100px) {
+  #sheet-watch.active { height: auto; }
+  .sw-layout { height: auto; min-height: 450px; align-items: start; }
+  .sw-list-wrap { max-height: 60vh; }
+  .cv-side { max-height: 70vh; }
+}
 
 /* Bảng kênh - copy từ web */
 .cv-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -5079,9 +5090,9 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
             </tr></thead><tbody id="sw-tbody"></tbody></table></div>
             <div id="sw-side" class="cv-side"></div>
           </div>
-          <details style="margin-top:16px;">
-            <summary style="cursor:pointer;font-size:13px;color:#4a5568;">📜 Log chi tiết</summary>
-            <pre id="sw-log" style="height:200px;overflow:auto;background:#1a1a2e;color:#0f0;padding:12px;margin-top:8px;border-radius:8px;font-size:12px;line-height:1.5;"></pre>
+          <details class="sw-log-details">
+            <summary class="sw-log-summary">📜 Log chi tiết</summary>
+            <pre id="sw-log" class="sw-log"></pre>
           </details>
         </div>
         <div id="batches" class="tab-content"><div id="bt-root"></div></div>

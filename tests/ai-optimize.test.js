@@ -95,6 +95,13 @@ test("ai-keys: reserved slots (__xxx__) survive prune, normal keys not in list a
   // Reserved key __trend-ai__ should survive
   assert.equal(ks.get("__trend-ai__"), "TREND-KEY-12345678", "reserved key __trend-ai__ should survive prune");
 });
+test("ai-keys: rename chuyển khóa sang tên kênh mới, giữ nguyên khóa", () => {
+  const { ks } = mkKeys();
+  ks.set("A", "KHOA-RIENG-A-1234");
+  assert.deepEqual(ks.rename("A", "A_MOI"), { ok: true });
+  assert.equal(ks.get("A"), "");
+  assert.equal(ks.get("A_MOI"), "KHOA-RIENG-A-1234");
+});
 test("ai-keys: khóa rác hoặc không mã hóa được thì KHÔNG lưu", () => {
   const { ks } = mkKeys(); assert.equal(ks.set("A", "ngan").ok, false); assert.equal(ks.set("A", "co khoang trang 123456").ok, false); assert.equal(ks.set("", "KHOA-HOP-LE-123").ok, false);
   const no = mkKeys(false).ks; assert.equal(no.set("A", "KHOA-HOP-LE-123").ok, false); assert.equal(no.get("A"), "");
