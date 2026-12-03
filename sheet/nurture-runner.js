@@ -149,7 +149,8 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
         let runSuggested = 0;
 
         // Quyết định + thực hiện like/dislike/comment, trừ ngân sách run + ngày khi thành công.
-        const interact = async () => {
+        const interact = async (video = {}) => {
+          const videoId = video.videoId || "";
           const plan = deps.planInteractions({
             likeRate: cfg.likeRate,
             dislikeRate: cfg.dislikeRate,
@@ -162,10 +163,17 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
           }, Math.random);
 
           if (plan.like) {
-            emitStatus("liking");
+            emitStatus("liking", { videoId });
             const r = await deps.likeVideo(page, Math.random);
             // `already: true` = nút like đã bật sẵn (không phải hành động mới) → không trừ ngân sách.
-            if (r && r.ok && !r.already) { result.liked++; runLikes++; remainingLikesToday--; }
+            if (r && r.ok && !r.already) {
+              result.liked++; runLikes++; remainingLikesToday--;
+              emitStatus("liked", { videoId, liked: result.liked });
+            } else if (r && r.already) {
+              emitStatus("like-skipped", { videoId, message: r.message || "đã like rồi" });
+            } else {
+              emitStatus("like-failed", { videoId, message: (r && r.message) || "không like được" });
+            }
           } else if (plan.dislike) {
             const r = await deps.dislikeVideo(page, Math.random);
             if (r && r.ok && !r.already) result.disliked++;
@@ -193,7 +201,7 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
           }, Math.random);
 
           result.watched++;
-          await interact();
+          await interact(video);
 
           // Video gợi ý là watch thêm: không cộng `total`, tối đa `maxSuggestedPerRun`, không chain.
           // Tương tác trên video gợi ý vẫn trừ ngân sách run/ngày (spec §6.4.8).

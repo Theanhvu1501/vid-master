@@ -302,6 +302,25 @@ test("keepBrowserOpen: true thì không đóng profile", async () => {
   assert.equal(r.results[0].ok, true);
 });
 
+test("like lỗi được log like-failed kèm videoId và không tính liked", async () => {
+  const events = [];
+  const r = await runNurture({
+    profiles: [profileWith("a", ["v1"])],
+    settings: { ...settings, videosPerRun: 1 },
+    gpmHost: "h",
+    deps: baseDeps({
+      planInteractions: () => ({ like: true, dislike: false, comment: false }),
+      likeVideo: async () => ({ ok: false, message: "chưa đăng nhập" }),
+    }),
+    onProgress: (e) => events.push(e),
+  });
+  assert.equal(r.results[0].liked, 0);
+  const ev = events.find((e) => e.status === "like-failed");
+  assert.ok(ev, JSON.stringify(events));
+  assert.equal(ev.videoId, "v1");
+  assert.equal(ev.message, "chưa đăng nhập");
+});
+
 test("keepBrowserOpen: false thì đóng profile sau khi chạy", async () => {
   const closed = [];
   await runNurture({
