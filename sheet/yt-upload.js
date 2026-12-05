@@ -213,30 +213,50 @@ async function setFile(page, { inputSelector, triggerSelector, filePath, label, 
 }
 
 // b2: đợi upload đạt 100% (hoặc chuyển sang trạng thái xử lý → coi như xong upload).
-// Quá timeoutMs thì ném lỗi: bản nháp đã tồn tại trên YouTube nên queue sẽ không retry.
-async function waitUploadComplete(
+// KHÔNG có trần tổng: upload chậm mà vẫn nhích % thì chạy tới khi xong. Chỉ dừng khi
+// % đứng quá lâu (mạng/proxy chết) hoặc chưa từng thấy % nào (upload không khởi động được).
+// Lỗi ở đây đi theo đường cũ: bản nháp đã tồn tại trên YouTube nên queue không retry.
+export async function waitUploadComplete(
   page,
-  { timeoutMs = 60 * 60 * 1000, intervalMs = 2000 } = {},
+  { intervalMs = 2000, stallMs = 20 * 60 * 1000, startTimeoutMs = 10 * 60 * 1000 } = {},
 ) {
   const start = Date.now();
   let sawProgress = false;
-  while (Date.now() - start < timeoutMs) {
+  let lastPct = null;
+  let lastChangeAt = start;
+  while (true) {
     const el = await page.$(SEL.uploadProgressLabel);
     if (el) {
       const txt = (await el.innerText().catch(() => "")) || "";
       const m = txt.match(/(\d+)\s*%/);
       if (m) {
-        sawProgress = true;
-        if (Number(m[1]) >= 100) return; // đã 100%
+        const pct = Number(m[1]);
+        if (pct >= 100) return; // đã 100%
+        if (!sawProgress) {
+          sawProgress = true;
+          lastPct = pct;
+          lastChangeAt = Date.now();
+        } else if (pct !== lastPct) {
+          lastPct = pct; // vẫn đang nhích → dời mốc "đứng tiến độ"
+          lastChangeAt = Date.now();
+        }
       } else if (sawProgress) {
-        return; // không còn % sau khi từng thấy % → đã xong upload, sang xử lý
+        return; // label còn nhưng không còn % → đã xong upload, sang xử lý
       }
+    }
+    const now = Date.now();
+    if (sawProgress && now - lastChangeAt > stallMs) {
+      throw new Error(
+        `Upload đứng ở ${lastPct}% quá ${Math.round(stallMs / 60000)} phút — dừng để queue chạy tiếp (kiểm tra mạng/proxy GPM).`,
+      );
+    }
+    if (!sawProgress && now - start > startTimeoutMs) {
+      throw new Error(
+        `Không thấy tiến độ upload sau ${Math.round(startTimeoutMs / 60000)} phút — kiểm tra dialog Studio / file / mạng.`,
+      );
     }
     await sleep(intervalMs);
   }
-  throw new Error(
-    `Upload chưa xong sau ${Math.round(timeoutMs / 60000)} phút — dừng để không thay thumb/lịch lên bản nháp dở dang.`,
-  );
 }
 
 // Định dạng ngày/giờ theo locale để điền vào picker (text phải khớp ngôn ngữ UI).
