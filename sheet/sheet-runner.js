@@ -1,6 +1,8 @@
 import path from "path";
 import { todayStr, computeRemaining, recordRendered, remainingFrom } from "./runner-state.js";
 import { decideAction, skipText, ST, MAX_ATTEMPTS, isUploadedError, canResumeDraft, parseUploadedError } from "./resume-plan.js";
+
+const STEP_TEXT = { b1: "nạp file video", b2: "đợi upload xong", b3: "thay thumbnail", b4: "lên lịch", b5: "bấm Xong" };
 import { describeDownloadError } from "./download-error.js";
 import { getEntry, setEntry, clearEntry } from "./resume-state.js";
 import { normalizeProxy } from "./proxy.js";
@@ -75,6 +77,7 @@ export function createSheetRunner(deps) {
       sourceUrl: item.url,
       customTitle: String(info.customTitle || ""),
       ai: aiOfChannel(ch),
+      ...(info.resume?.videoId ? { resume: { videoId: info.resume.videoId, step: info.resume.step } } : {}),
     });
     return "enqueued";
   }
@@ -273,6 +276,7 @@ export function createSheetRunner(deps) {
           statusC: item.uploadStatus,
           attempts: entry?.attempts ?? 0,
           uploadAttempts: entry?.uploadAttempts ?? 0,
+          resumeAttempts: entry?.resumeAttempts ?? 0,
           overlayExists: !!(entry?.filePath && fileExists(entry.filePath)),
           outputExists: !!(entry?.outputPath && fileExists(entry.outputPath)),
         });
@@ -351,6 +355,26 @@ export function createSheetRunner(deps) {
           const reason = String(item.uploadStatus).replace(/^❌\s*lỗi:\s*/i, "").trim();
           try { await sheetsApi.setUploadStatus(ch.sheetName, item.rowIndex, skipText(reason)); } catch { /* ignore */ }
           emit({ type: "log", message: `[${ch.sheetName}] bỏ upload sau ${MAX_ATTEMPTS} lần: ${entry?.title ?? item.url}` });
+          continue;
+        }
+        if (action === "upload-resume") {
+          // Tự làm tiếp bản nháp đã up (lỗi ở bước thumb/lên lịch/Xong): mở đúng bản nháp theo ID, không nạp lại file.
+          // Trạng thái vẫn là "❌ đã up…" lúc chờ trong hàng đợi -> phải hỏi hàng đợi, không thì lượt sau enqueue lần nữa.
+          if (uploadQueue?.hasPending?.(ch.sheetName, item.url)) continue;
+          if (!entry?.outputPath) continue; // thiếu thông tin video trên máy (đổi máy/xóa dữ liệu) -> để người dùng làm tay
+          const rsm = parseUploadedError(item.uploadStatus);
+          const n = (entry?.resumeAttempts ?? 0) + 1;
+          const res = enqueueUpload(ch, item, { outputPath: entry?.outputPath, title: entry?.title ?? item.url, customTitle: entry?.aiTitle, resume: rsm }, overlaysDir);
+          if (res === "enqueued") {
+            bumpAttempts(ch.sheetName, item.url, "resumeAttempts");
+            emit({ type: "log", message: `[${ch.sheetName}] ↻ TỰ LÀM TIẾP bản nháp ${rsm.videoId} từ bước ${STEP_TEXT[rsm.step] || rsm.step} (lần ${n}/${MAX_ATTEMPTS}): ${entry?.title ?? item.url}` });
+            emit({ type: "channel-status", channel: ch.sheetName, status: "làm tiếp bản nháp", url: item.url });
+          }
+          continue;
+        }
+        if (action === "skip" && isUploadedError(item.uploadStatus) && (entry?.resumeAttempts ?? 0) >= MAX_ATTEMPTS && !entry?.resumeGaveUpLogged) {
+          emit({ type: "log", message: `[${ch.sheetName}] ⛔ đã tự làm tiếp bản nháp ${MAX_ATTEMPTS} lần vẫn lỗi — chờ anh kiểm tra trong Studio rồi bấm "Thử lại": ${entry?.title ?? item.url}` });
+          patchEntry(ch.sheetName, item.url, { resumeGaveUpLogged: true });
           continue;
         }
         if (action !== "upload-only" && action !== "upload-wait") continue;
@@ -703,7 +727,7 @@ export function createSheetRunner(deps) {
       for (const { url, row, entry, resume } of candidates) {
         // Người dùng chủ động đăng lại -> video phải có lại đủ lượt thử tự động.
         const rs2 = resumeStore.load();
-        setEntry(rs2, name, url, { uploadAttempts: 0 });
+        setEntry(rs2, name, url, { uploadAttempts: 0, resumeAttempts: 0, resumeGaveUpLogged: false });
         resumeStore.save(rs2);
         // Ghi ý định TRƯỚC khi enqueue: tắt app giữa chừng thì lượt sau vẫn thấy ⏸ mà nhặt
         // lại qua nhánh upload-wait (không tính lượt).

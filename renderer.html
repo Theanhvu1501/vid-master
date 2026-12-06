@@ -1387,7 +1387,7 @@ small {
 .cd-link:hover { text-decoration: underline; }
 
 /* chỉ số: một hàng gọn */
-.cd-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-sm); flex-shrink: 0; }
+.cd-kpis { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-sm); flex-shrink: 0; }
 .cd-kpi { padding: 8px 12px; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-lg); min-width: 0; }
 .cd-kpi.bad { border-color: rgba(255,107,107,.4); }
 .cd-kpi-l { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1441,6 +1441,9 @@ small {
 .cd-table th.r { text-align: right; }
 .cd-table .muted { color: var(--text-muted); }
 .cd-table .bad { color: var(--accent-danger); font-weight: 700; }
+.cd-table .warnc { color: var(--accent-warning, #fcc419); font-weight: 700; }
+.cd-kpi.warn { border-color: rgba(252,196,25,.45); }
+.cd-kpi.warn .cd-kpi-v { color: var(--accent-warning, #fcc419); }
 .cd-table td.db { background-image: linear-gradient(90deg, var(--c) var(--w), transparent var(--w)); background-repeat: no-repeat; }
 .cd-th { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
 .cd-th:hover, .cd-th.on { color: var(--accent-primary); }
@@ -1472,7 +1475,7 @@ small {
 /* màn hình hẹp: xếp dọc và cho cả trang cuộn thay vì ép vào một khung */
 @media (max-width: 1100px) {
   #channel-stats.active { height: auto; }
-  .cd-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cd-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .cd-row3 { grid-template-columns: minmax(0, 1fr); height: auto; }
   .cd-row3 > .cd-card { min-height: 220px; }
   .cd-tcard { min-height: 420px; }
@@ -1519,6 +1522,7 @@ tr.cv-bkt.cv-current td { background: rgba(250, 176, 5, .20); }
 .ccc { margin: 0 0 14px; padding: 14px 16px 4px; border: 1px solid var(--border-default); border-radius: var(--radius-lg, 10px); background: var(--bg-primary); }
 .ccc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px dashed var(--border-default); }
 .ccc-title { font-weight: 700; font-size: 13.5px; }
+.ccc-head .ccc-act { margin-left: auto; padding: 4px 10px; border-radius: var(--radius-md); font-size: 12px; }
 .ccc-body > .ccu-group:last-child, .ccc-body .ccu-row:last-child .ccu-group { margin-bottom: 12px; }
 .ccc .ccu-ai-config { background: var(--bg-secondary); }
 .ccc + .ccm { margin-top: 0; margin-bottom: 14px; }

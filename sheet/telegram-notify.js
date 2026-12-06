@@ -93,7 +93,8 @@ export function buildChannelReport(sheetName, results) {
   const mine = (results || []).filter((r) => r.sheetName === sheetName);
   if (!mine.length) return "";
   const ok = mine.filter((r) => r.ok).length;
-  return `📋 ${sheetName} — ✅ ${ok} lên lịch, ❌ ${mine.length - ok} lỗi`;
+  const draft = mine.filter((r) => !r.ok && r.draft).length; // đã lên YouTube, chưa xong thumb/lịch (đếm riêng)
+  return `📋 ${sheetName} — ✅ ${ok} lên lịch${draft ? `, 🟡 ${draft} đã up chưa xong` : ""}, ❌ ${mine.length - ok - draft} lỗi`;
 }
 
 // Dựng tin digest dạng bảng từ danh sách kết quả upload (hàm thuần, test được).
@@ -102,17 +103,19 @@ export function buildDigest(results) {
   if (!Array.isArray(results) || !results.length) return "";
   const byChannel = new Map();
   for (const r of results) {
-    const c = byChannel.get(r.sheetName) || { ok: 0, err: 0 };
+    const c = byChannel.get(r.sheetName) || { ok: 0, err: 0, draft: 0 };
     if (r.ok) c.ok++;
+    else if (r.draft) c.draft++;
     else c.err++;
     byChannel.set(r.sheetName, c);
   }
   const totalOk = results.filter((r) => r.ok).length;
-  const totalErr = results.length - totalOk;
+  const totalDraft = results.filter((r) => !r.ok && r.draft).length;
+  const totalErr = results.length - totalOk - totalDraft;
 
-  const lines = [`📊 Kết quả upload — ✅ ${totalOk} lên lịch, ❌ ${totalErr} lỗi`, ""];
+  const lines = [`📊 Kết quả upload — ✅ ${totalOk} lên lịch${totalDraft ? `, 🟡 ${totalDraft} đã up chưa xong` : ""}, ❌ ${totalErr} lỗi`, ""];
   for (const [ch, c] of byChannel) {
-    lines.push(`• ${ch}: ✅ ${c.ok} | ❌ ${c.err}`);
+    lines.push(`• ${ch}: ✅ ${c.ok}${c.draft ? ` | 🟡 ${c.draft}` : ""} | ❌ ${c.err}`);
   }
   // Không liệt kê chi tiết video nào — kể cả video lỗi. Số đếm theo kênh ở trên
   // là đủ; tiêu đề và lý do lỗi của từng video đã có ở cột C của tab kênh.

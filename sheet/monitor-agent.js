@@ -10,7 +10,7 @@ import WebSocket from "ws";
 import { normalizeProxy } from "./proxy.js";
 import { maskProxy, parseProxy } from "./proxy-tools.js";
 import { decideAction } from "./resume-plan.js";
-import { ST } from "./resume-plan.js";
+import { ST, isUploadedError } from "./resume-plan.js";
 import { getEntry } from "./resume-state.js";
 import { parseScheduledISO } from "./schedule-slots.js";
 import { safeText } from "./task-monitor.js";
@@ -74,10 +74,10 @@ export function buildChannelEntry(ch, rows, { state, resume, today, fileExists =
     statsUpdatedAt: stats?.updatedAt || "",
   };
   if (!Array.isArray(rows)) {
-    return { ...base, urlsTotal: null, available: null, rendered: null, failed: null, skipped: null, scheduled: null, uploadError: null, uploadWaiting: null, scheduledUntil: null };
+    return { ...base, urlsTotal: null, available: null, rendered: null, failed: null, skipped: null, scheduled: null, uploadError: null, uploadDraft: null, uploadWaiting: null, scheduledUntil: null };
   }
 
-  let available = 0, rendered = 0, failed = 0, skipped = 0, scheduled = 0, uploadError = 0, uploadWaiting = 0;
+  let available = 0, rendered = 0, failed = 0, skipped = 0, scheduled = 0, uploadError = 0, uploadDraft = 0, uploadWaiting = 0;
   let latest = null;
   for (const r of rows) {
     const b = String(r.status ?? "").trim();
@@ -85,7 +85,7 @@ export function buildChannelEntry(ch, rows, { state, resume, today, fileExists =
     const entry = getEntry(resume, ch.sheetName, r.url);
     const action = decideAction({
       statusB: b, statusC: c,
-      attempts: entry?.attempts ?? 0, uploadAttempts: entry?.uploadAttempts ?? 0,
+      attempts: entry?.attempts ?? 0, uploadAttempts: entry?.uploadAttempts ?? 0, resumeAttempts: entry?.resumeAttempts ?? 0,
       overlayExists: !!(entry?.filePath && fileExists(entry.filePath)),
       outputExists: !!(entry?.outputPath && fileExists(entry.outputPath)),
     });
@@ -98,10 +98,11 @@ export function buildChannelEntry(ch, rows, { state, resume, today, fileExists =
       const iso = parseScheduledISO(c);
       const utc = iso && localIsoToUtc(iso);
       if (utc && (!latest || utc > latest)) latest = utc;
-    } else if (c.startsWith("❌")) uploadError++;
+    } else if (isUploadedError(c)) uploadDraft++; // đã lên YouTube (bản nháp), chưa xong thumb/lịch — đếm RIÊNG
+    else if (c.startsWith("❌")) uploadError++;
     else if (c.startsWith(ST.WAIT_UPLOAD)) uploadWaiting++;
   }
-  return { ...base, urlsTotal: rows.length, available, rendered, failed, skipped, scheduled, uploadError, uploadWaiting, scheduledUntil: latest };
+  return { ...base, urlsTotal: rows.length, available, rendered, failed, skipped, scheduled, uploadError, uploadDraft, uploadWaiting, scheduledUntil: latest };
 }
 
 export function buildSnapshot({ channels, urlsByChannel, statsByChannel, state, resume, today, fileExists, proxyHealth }) {
@@ -124,13 +125,15 @@ export function sheetEventToMonitor(evt) {
       // Một thông báo cho mỗi kênh: bao nhiêu video lên lịch thành công, bao nhiêu lỗi (upload / lỗi máy ở bước tải-render).
       const ok = Math.max(0, Number(evt.ok) || 0), upErr = Math.max(0, Number(evt.uploadErr) || 0);
       const wait = Math.max(0, Number(evt.waiting) || 0), fail = Math.max(0, Number(evt.failed) || 0);
+      const draft = Math.max(0, Number(evt.draft) || 0);
       const bad = upErr + fail;
-      if (!ok && !bad && !wait) return null;
+      if (!ok && !bad && !wait && !draft) return null;
       const parts = [`✅ ${ok} video thành công`];
+      if (draft) parts.push(`🟡 ${draft} đã up, chưa xong`);
       if (upErr) parts.push(`❌ ${upErr} lỗi upload`);
       if (fail) parts.push(`⚠️ ${fail} lỗi tải/render`);
       if (wait) parts.push(`⏸ ${wait} chờ đăng`);
-      return { level: bad ? "error" : wait ? "warning" : "success", kind: "channel", channel: safeText(channel, 120) || null, message: safeText(parts.join(" · "), 300) };
+      return { level: bad ? "error" : wait || draft ? "warning" : "success", kind: "channel", channel: safeText(channel, 120) || null, message: safeText(parts.join(" · "), 300) };
     }
     case "upload-status": {
       const s = String(evt.status || "");

@@ -93,7 +93,11 @@ test("trạng thái 'đã up' ghi rõ ID + bước và đọc ngược lại đ�
   assert.equal(canResumeDraft(s), true);
   assert.equal(canResumeDraft(formatUploadedError({ videoId: "AbCdEfGh_12", step: "b2", msg: "x" })), false, "b2 = file chưa lên đủ");
   assert.equal(canResumeDraft(formatUploadedError({ step: "b4", msg: "x" })), false, "thiếu ID");
-  assert.equal(decideAction({ statusB: ST.DONE, statusC: s, outputExists: true }), "skip", "không tự chạy lại");
+  // Có ID + lỗi ở bước lên lịch -> tự làm tiếp bản nháp (không up lại file), tối đa 3 lượt
+  assert.equal(decideAction({ statusB: ST.DONE, statusC: s, outputExists: true }), "upload-resume");
+  assert.equal(decideAction({ statusB: ST.DONE, statusC: s, outputExists: true, resumeAttempts: 3 }), "skip", "hết 3 lượt -> chờ người dùng");
+  assert.equal(decideAction({ statusB: ST.DONE, statusC: formatUploadedError({ step: "b4", msg: "x" }), outputExists: true }), "skip", "thiếu ID -> không tự chạy");
+  assert.equal(decideAction({ statusB: ST.DONE, statusC: formatUploadedError({ videoId: "AbCdEfGh_12", step: "b2", msg: "x" }), outputExists: true }), "skip", "b2 -> không tự chạy");
   assert.equal(videoIdFromUrl("https://youtu.be/AbCdEfGh_12"), "AbCdEfGh_12");
 });
 
@@ -118,4 +122,37 @@ test("upload-queue: lỗi sau khi up ghi ID + bước; job làm tiếp gọi run
   assert.equal(calls.resume[0].videoId, "AbCdEfGh_12");
   assert.equal(calls.resume[0].fromStep, "b4");
   assert.match(writes.at(-1), /^✅ lên lịch/);
+});
+
+import { describeFailure } from "../sheet/upload-queue.js";
+import { createFileLog, eventLine } from "../sheet/file-log.js";
+import { buildDigest, buildChannelReport } from "../sheet/telegram-notify.js";
+
+test("describeFailure: log lỗi ghi rõ bước, video, việc app sẽ làm", () => {
+  const a = describeFailure({ sheetName: "K", title: "T", msg: "page.click: Timeout", onYoutube: true, videoId: "AbCdEfGh_12", step: "b4" });
+  assert.match(a, /Bước : lên lịch \(b4\)/);
+  assert.match(a, /ĐÃ lên YouTube \(bản nháp AbCdEfGh_12\)/);
+  assert.match(a, /tự làm tiếp bản nháp/);
+  const b = describeFailure({ sheetName: "K", title: "T", msg: "Không thấy nút Tạo", onYoutube: false });
+  assert.match(b, /CHƯA lên YouTube/);
+  assert.match(b, /tự upload lại/);
+  assert.match(describeFailure({ sheetName: "K", title: "T", msg: "x", onYoutube: true, videoId: "AbCdEfGh_12", step: "b2" }), /xoá bản nháp/);
+});
+
+test("file-log: ghi theo ngày, nhiều dòng thụt lề, xoá file cũ", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-log-"));
+  fs.writeFileSync(path.join(dir, "vidmaster-2026-11-01.log"), "cũ");
+  const L = createFileLog(dir, { keepDays: 14, now: () => new Date(2026, 11, 6, 9, 5, 7) });
+  L.write("dòng 1\ndòng 2");
+  L.event({ type: "upload-status", channel: "K", title: "T", status: "✅ lên lịch" });
+  const txt = fs.readFileSync(path.join(dir, "vidmaster-2026-12-06.log"), "utf-8");
+  assert.match(txt, /^09:05:07 dòng 1\n {9}dòng 2\n09:05:07 \[K\] T → ✅ lên lịch\n$/);
+  assert.equal(fs.existsSync(path.join(dir, "vidmaster-2026-11-01.log")), false);
+  assert.equal(eventLine({ type: "channel-status" }), null);
+});
+
+test("Telegram: đếm riêng 'đã up chưa xong'", () => {
+  const rs = [{ sheetName: "K", ok: true }, { sheetName: "K", ok: false, draft: true }, { sheetName: "K", ok: false }];
+  assert.match(buildDigest(rs), /✅ 1 lên lịch, 🟡 1 đã up chưa xong, ❌ 1 lỗi/);
+  assert.match(buildChannelReport("K", rs), /✅ 1 lên lịch, 🟡 1 đã up chưa xong, ❌ 1 lỗi/);
 });

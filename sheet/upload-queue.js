@@ -17,6 +17,37 @@ import { uploadAndSchedule, resumeDraft } from "./yt-upload.js";
 import { captureContentPage } from "./yt-capture.js";
 import { ST, formatUploadedError } from "./resume-plan.js";
 
+const STEP_TEXT = { b1: "nạp file video", b2: "đợi upload xong", b3: "thay thumbnail", b4: "lên lịch", b5: "bấm Xong" };
+
+/**
+ * Một lỗi upload -> khối log dễ đọc: bước nào, lỗi gì, video đã lên YouTube chưa, app sẽ làm gì tiếp.
+ * (thuần, test được)
+ */
+export function describeFailure({ sheetName, title, msg, onYoutube = false, videoId = "", step = "", resume = false }) {
+  const stepTxt = step ? `${STEP_TEXT[step] || step} (${step})` : "chuẩn bị / mở Studio";
+  let video, next;
+  if (!onYoutube) {
+    video = "CHƯA lên YouTube";
+    next = "lượt chạy sau tự upload lại (tối đa 3 lần), hoặc bấm “Thử lại”";
+  } else if (!videoId) {
+    video = "ĐÃ lên YouTube (bản nháp) nhưng không đọc được ID";
+    next = "không tự chạy lại để tránh up trùng — vào Studio xử lý tay";
+  } else if (step === "b1" || step === "b2") {
+    video = `bản nháp ${videoId} CHƯA tải lên đủ`;
+    next = "vào Studio xoá bản nháp này rồi bấm “Làm lại”";
+  } else {
+    video = `ĐÃ lên YouTube (bản nháp ${videoId})`;
+    next = `lượt chạy sau tự làm tiếp bản nháp từ bước ${STEP_TEXT[step] || step} (tối đa 3 lần, KHÔNG up lại file), hoặc bấm “Thử lại”`;
+  }
+  return [
+    `❌ [${sheetName}] ${resume ? "Làm tiếp bản nháp" : "Upload"} lỗi: ${title}`,
+    `   • Bước : ${stepTxt}`,
+    `   • Lỗi  : ${String(msg).split("\n")[0]}`,
+    `   • Video: ${video}`,
+    `   • Tiếp : ${next}`,
+  ].join("\n");
+}
+
 /**
  * Chuẩn bị 1 job (thuần, test được): tìm thumbnail trong overlays theo title + cấp slot lịch.
  * @returns {{ videoPath, thumbnailPath: string|null, scheduleISO: string|null }}
@@ -191,8 +222,9 @@ export function createUploadQueue({
     summarized.add(sheetName);
     const ok = mine.filter((r) => r.ok).length;
     const waiting = mine.filter((r) => !r.ok && r.waiting).length;
-    const uploadErr = mine.filter((r) => !r.ok && !r.waiting).length;
-    try { emit({ type: "channel-summary", channel: sheetName, ok, uploadErr, waiting, failed }); } catch { /* ignore */ }
+    const draft = mine.filter((r) => !r.ok && r.draft).length;   // đã lên YouTube, chưa xong thumb/lịch (đếm riêng)
+    const uploadErr = mine.filter((r) => !r.ok && !r.waiting && !r.draft).length;
+    try { emit({ type: "channel-summary", channel: sheetName, ok, uploadErr, draft, waiting, failed }); } catch { /* ignore */ }
     return mine;
   }
 
@@ -339,14 +371,16 @@ export function createUploadQueue({
           conns.delete(profileId);
         }
         if (attempt < retries) {
-          log(`[${sheetName}] lỗi (thử ${attempt}/${retries}): ${e?.message || e}`);
+          const where = e?.step ? ` ở bước ${STEP_TEXT[e.step] || e.step}` : "";
+          log(`⚠️ [${sheetName}] ${title}: lỗi${where} — ${String(e?.message || e).split("\n")[0].slice(0, 200)} → tự thử lại ngay (lần ${attempt + 1}/${retries})`);
           await sleepFn(retryDelayMs * attempt);
         }
       }
     }
 
     if (lastErr) {
-      const msg = String(lastErr?.message || lastErr).slice(0, 200);
+      // Lỗi Playwright kèm cả "call log" nhiều dòng: chỉ giữ dòng đầu (đúng nguyên nhân) cho trạng thái/log.
+      const msg = String(lastErr?.message || lastErr).split("\n")[0].replace(/\s+/g, " ").trim().slice(0, 200);
       // Đã nạp file lên YouTube rồi mới lỗi (thumb/lịch/bước BKT…): bản nháp ĐÃ có trên kênh.
       // Ghi trạng thái riêng để lượt sau KHÔNG tự upload lại (trước đây ghi "❌ lỗi:" nên lượt
       // sau coi là lỗi upload thường và up lại tới 3 lần -> 1 video thành 4-5 bản trên kênh).
@@ -354,10 +388,10 @@ export function createUploadQueue({
       const videoId = lastErr?.videoId || resume?.videoId || "";
       const step = lastErr?.step || resume?.step || "";
       const status = onYoutube ? formatUploadedError({ videoId, step, msg }) : `❌ lỗi: ${msg}`;
-      results.push({ sheetName, title, ok: false, error: onYoutube ? status.replace(/^❌\s*/, "") : msg });
+      results.push({ sheetName, title, ok: false, draft: onYoutube, error: onYoutube ? status.replace(/^❌\s*/, "") : msg });
       emitUpload(sheetName, status, { title, ok: false, url: sourceUrl });
       await writeStatus(sheetName, rowIndex, status);
-      log(`❌ [${sheetName}] ${title}: ${msg}${onYoutube ? ` (video ĐÃ lên YouTube dạng bản nháp${videoId ? " " + videoId : ""} — bấm Thử lại để làm tiếp từ bước lỗi, không up lại)` : ""}`);
+      log(describeFailure({ sheetName, title, msg, onYoutube, videoId, step, resume: !!resume?.videoId }));
       if (onYoutube && sourceUrl) ch.scheduledUrls.add(sourceUrl); // trong lượt này cũng không enqueue lại
       return;
     }

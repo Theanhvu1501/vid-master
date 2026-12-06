@@ -54,6 +54,7 @@
     if (vs.errors) reasons.push(`${vs.errors} video lỗi`);
     if (pl.key === "expired") reasons.push("proxy hết hạn");
     if (reasons.length) return { key: "error", label: "Có lỗi", color: C.err, reasons };
+    if (vs.draft) reasons.push(`${vs.draft} video đã up, chưa xong`);
     if (c.uploadEnabled && !c.hasProfile) reasons.push("chưa có GPM profile");
     if (pl.key === "soon" || pl.key === "week") reasons.push(`proxy ${pl.label.toLowerCase()}`);
     if (c.warnings) reasons.push(`${c.warnings} cảnh báo cấu hình`);
@@ -168,6 +169,7 @@
       const px = proxyOrder(chans);
       const pxBad = px.filter((x) => x.p.key === "expired" || x.p.key === "soon").length, pxWeek = px.filter((x) => x.p.key === "week").length;
       const errVideos = sumOf(chans.map((c) => c.videoStats?.errors));
+      const draftVideos = sumOf(chans.map((c) => c.videoStats?.draft));
       const ytRows = chans.filter((c) => c.yt && has(c.yt.views));
       const ytViews = sumOf(ytRows.map((c) => c.yt.views)), ytSubs = sumOf(ytRows.filter((c) => has(c.yt.subscribers)).map((c) => c.yt.subscribers));
       const ytAt = ytRows.map((c) => c.yt.updatedAt).filter(Boolean).sort().pop();
@@ -179,6 +181,7 @@
         ${kpi("Video hôm nay", `${fmt(todayDone)}<span>/${fmt(todayTarget)}</span>`, `<div class="cd-prog"><i style="width:${pct}%"></i></div>`)}
         ${kpi("Upload thành công", rate === null ? "—" : `${rate}%`, rate === null ? "chưa có dữ liệu" : `${fmt(okAll)} OK · ${fmt(errAll)} lỗi`, rate !== null && rate < 80 ? "bad" : "")}
         ${kpi("Video lỗi", fmt(errVideos), errVideos ? "cần xử lý" : "không có lỗi", errVideos ? "bad" : "")}
+        ${kpi("Đã up, chưa xong", fmt(draftVideos), draftVideos ? "bản nháp chờ thumb/lịch — app tự làm tiếp" : "không có", draftVideos ? "warn" : "")}
         ${kpi("Proxy sắp hết hạn", fmt(pxBad), pxBad ? "hết hạn hoặc ≤ 3 ngày" : pxWeek ? `${pxWeek} kênh còn ≤ 7 ngày` : "chưa có kênh nào sắp hết", pxBad ? "bad" : "")}
         ${kpi("Tổng lượt xem", ytRows.length ? short(ytViews) : "—", ytRows.length ? `${ytRows.length}/${chans.length} kênh${ytAt ? " · " + esc(ytAt) : ""}` : noYt)}
         ${kpi("Tổng sub", ytRows.length ? short(ytSubs) : "—", ytRows.length ? "cộng các kênh có số sub" : noYt)}
@@ -228,6 +231,7 @@
           <td class="num">${r === null ? '<span class="muted">—</span>' : `<span style="color:${r >= 90 ? C.ok : r >= 70 ? C.warn : C.err}">${r}%</span><span class="muted"> ${fmt(ok)}/${fmt(err)}</span>`}</td>
           <td class="num ${c.videoStats?.waiting ? "" : "muted"}">${fmt(c.videoStats?.waiting || 0)}</td>
           <td class="num ${c.enabled && c.videoStats?.total && !c.videoStats?.fresh ? "bad" : c.videoStats?.fresh ? "" : "muted"}" title="${c.enabled && c.videoStats?.total && !c.videoStats?.fresh ? "Hết video chưa xử lý" : ""}">${fmt(c.videoStats?.fresh || 0)}</td>
+          <td class="num ${c.videoStats?.draft ? "warnc" : "muted"}" title="Đã lên YouTube (bản nháp) nhưng chưa xong thumb/lên lịch">${fmt(c.videoStats?.draft || 0)}</td>
           <td class="num ${c.videoStats?.errors ? "bad" : "muted"}">${fmt(c.videoStats?.errors || 0)}</td>
           <td class="num db" style="--w:${v === null ? 0 : Math.round((v / maxViews) * 100)}%;--c:rgba(77,171,247,.28)">${v === null ? '<span class="muted">—</span>' : fmt(v)}</td>
           <td class="num db" style="--w:${sb === null ? 0 : Math.round((sb / maxSubs) * 100)}%;--c:rgba(250,110,3,.28)">${sb === null ? '<span class="muted">—</span>' : fmt(sb)}</td></tr>`;
@@ -243,7 +247,7 @@
             <div class="cd-legend2"><span><i style="background:${C.ok}"></i>Thành công</span><span><i style="background:${C.err}"></i>Lỗi</span></div></section>
         </div>
         <section class="cd-card cd-tcard"><div class="cd-t">Chi tiết từng kênh<span class="cd-sub">bấm tiêu đề cột để sắp xếp · bấm dòng để xem riêng trên biểu đồ</span></div>
-          <div class="cd-tw"><table class="cd-table"><thead><tr><th></th>${th("name", "Kênh")}${th("proxy", "Hạn proxy")}${th("sched", "Lịch tới")}<th class="r">Hôm nay</th><th>${d.days.length} ngày</th>${th("rate", "Upload OK/Lỗi", "r")}<th class="r" title="Đã render, chưa lên lịch">Chờ đăng</th><th class="r" title="Video chưa được xử lý">Còn</th><th class="r">Video lỗi</th>${th("views", "View", "r")}${th("subs", "Sub", "r")}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
+          <div class="cd-tw"><table class="cd-table"><thead><tr><th></th>${th("name", "Kênh")}${th("proxy", "Hạn proxy")}${th("sched", "Lịch tới")}<th class="r">Hôm nay</th><th>${d.days.length} ngày</th>${th("rate", "Upload OK/Lỗi", "r")}<th class="r" title="Đã render, chưa lên lịch">Chờ đăng</th><th class="r" title="Video chưa được xử lý">Còn</th><th class="r" title="Đã lên YouTube (bản nháp) nhưng chưa xong thumb/lên lịch">Đã up, chưa xong</th><th class="r">Video lỗi</th>${th("views", "View", "r")}${th("subs", "Sub", "r")}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
     }
 
     async function load(manual) {

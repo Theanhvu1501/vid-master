@@ -588,8 +588,9 @@ test("channel-summary: mỗi kênh đúng MỘT sự kiện, đếm đúng thàn
   const s = summaries();
   assert.equal(s.length, 2, "hai kênh -> hai sự kiện, không phải ba video");
   const a = s.find((x) => x.channel === "KenhA"), b = s.find((x) => x.channel === "KenhB");
-  assert.deepEqual([a.ok, a.uploadErr, a.waiting, a.failed], [2, 1, 0, 0]);
-  assert.deepEqual([b.ok, b.uploadErr, b.waiting, b.failed], [1, 0, 0, 0]);
+  // v3 lỗi SAU khi đã nạp file -> bản nháp đã có trên YouTube: đếm riêng "đã up, chưa xong", không vào lỗi upload
+  assert.deepEqual([a.ok, a.uploadErr, a.draft, a.waiting, a.failed], [2, 0, 1, 0, 0]);
+  assert.deepEqual([b.ok, b.uploadErr, b.draft, b.waiting, b.failed], [1, 0, 0, 0, 0]);
 });
 
 test("channel-summary: chỉ phát SAU khi video cuối của kênh upload xong (endChannel tới trước hay sau đều đúng một lần)", async () => {

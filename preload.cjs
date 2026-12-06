@@ -108,6 +108,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     batchesRemoveChannel: (id, gpmProfileId) => ipcRenderer.invoke("batches:remove-channel", { id, gpmProfileId }),
     channelStats: (days) => ipcRenderer.invoke("channels:stats", { days }),
     channelsManualSet: (id, patch) => ipcRenderer.invoke("channels:manual-set", { id, patch }),
+    openLogs: () => ipcRenderer.invoke("logs:open"),
     channelVideos: (sheetName) => ipcRenderer.invoke("channels:videos", { sheetName }),
     syncProxy: () => ipcRenderer.invoke("channels:sync-proxy"),
     gpmSetProfileProxy: (profileId, rawProxy) => ipcRenderer.invoke("gpm:set-profile-proxy", { profileId, rawProxy }),

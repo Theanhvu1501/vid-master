@@ -15,6 +15,8 @@ import { createSheetRunner } from "./sheet/sheet-runner.js";
 import { createWebStore, createDiskStore } from "./sheet/web-store.js";
 import { planProxySync, addrOfProxy } from "./sheet/proxy-sync.js";
 import { createManualStore, applyManualProxy, applyManualSchedule } from "./sheet/channel-manual.js";
+import { createFileLog } from "./sheet/file-log.js";
+import { isUploadedError } from "./sheet/resume-plan.js";
 import { parseScheduledISO, formatStamp } from "./sheet/schedule-slots.js";
 import { testGpmConnection, connectAndOpenStudio, connectProfile, closeProfile, getGpmApiVersion, listGpmGroups, listGpmProfilesFull, createGpmProfile, updateGpmProfileProxy } from "./sheet/gpm-client.js";
 import { runLogin, runChangeThumb, runSchedule, stopAutomation, resetCancel, forEachProfile, loginOne, checkCancelled, isCancelled } from "./sheet/youtube-automation.js";
@@ -1928,6 +1930,7 @@ function buildSheetRunner(win) {
   const statePath = path.join(s.channelsRoot, "runner-state.json");
   const resumePath = path.join(s.channelsRoot, "resume-state.json");
   const emitEvent = (evt) => {
+    try { fileLog().event(evt); } catch { /* ghi file lỗi không ảnh hưởng runner */ }
     if (win && !win.isDestroyed()) win.webContents.send("sheet:event", evt);
     // Chép sự kiện lên web giám sát. Lỗi ở đây không bao giờ được ảnh hưởng tới runner.
     try { monitorAgent?.onSheetEvent(evt); } catch { /* ignore */ }
@@ -2267,6 +2270,17 @@ function getSheetRunner(win) {
 
 // ===== Màn hình Kênh trong app: xem và SỬA cấu hình các kênh của máy này (cùng dữ liệu với web) =====
 // Mọi thay đổi đi qua máy chủ nên web và app không thể lệch nhau. Mất mạng thì chỉ xem, không sửa được.
+// Log ra file theo ngày (sheet/file-log.js): <thư mục cấu hình>/logs/vidmaster-YYYY-MM-DD.log, giữ 14 ngày.
+let _fileLog = null;
+function fileLog() { if (!_fileLog) _fileLog = createFileLog(path.join(getConfigDir(), "logs")); return _fileLog; }
+ipcMain.handle("logs:open", async () => {
+  try {
+    const f = fileLog().fileOf();
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    if (fs.existsSync(f)) shell.showItemInFolder(f); else await shell.openPath(path.dirname(f));
+    return { ok: true, dir: path.dirname(f) };
+  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+});
 // Hạn proxy / "lịch tới" NHẬP TAY: lưu riêng trên máy (sheet/channel-manual.js), áp lên dữ liệu web khi trả cho giao diện.
 const manualStore = () => createManualStore(path.join(getConfigDir(), ".channel-manual.json"));
 function applyManual(channels) {
@@ -2318,6 +2332,14 @@ ipcMain.handle("channels:stats", async (e, { days } = {}) => {
       } catch { /* không quan trọng */ }
     }
     applyManual(r.channels);
+    // "Đã up, chưa xong" (bản nháp hỏng ở bước thumb/lịch): web chưa đếm riêng -> app đếm từ danh sách video của kênh.
+    await Promise.all((r.channels || []).map(async (c) => {
+      try {
+        const rows = await webUrls(c.name);
+        const draft = rows.filter((x) => isUploadedError(x.uploadStatus)).length;
+        c.videoStats = { ...(c.videoStats || {}), draft };
+      } catch { /* mất mạng: bỏ qua số này */ }
+    }));
     return r;
   } catch (err) { return { ok: false, offline: !!err?.offline, error: String(err?.message || err) }; }
 });
@@ -2930,7 +2952,12 @@ function guardedHandler(channel, run) {
       if (automationBusy) return { success: false, error: `Đang chạy "${automationBusy}" — đợi xong hoặc bấm Dừng rồi chạy lại` };
       if (sheetRunner?.isRunning?.()) return { success: false, error: "Theo dõi Sheet đang chạy một lượt — đợi xong rồi chạy lại để tránh đóng nhầm profile đang upload" };
       const win = BrowserWindow.fromWebContents(e.sender);
-      const onLog = (msg) => { if (win && !win.isDestroyed()) win.webContents.send("automation:log", { task: channel, msg }); };
+      // Ghi file cả log tự động hoá, TRỪ tác vụ dùng tài khoản/mật khẩu (đăng nhập, tạo channel — UNTRACKED_TASKS).
+      const toFile = isTrackedTask(channel);
+      const onLog = (msg) => {
+        if (toFile) { try { fileLog().write(msg, channel.replace(/^automation:/, "")); } catch { /* ignore */ } }
+        if (win && !win.isDestroyed()) win.webContents.send("automation:log", { task: channel, msg });
+      };
       automationBusy = channel;
       resetCancel(); // mỗi lượt bắt đầu với cờ dừng sạch
       // Theo dõi cho web giám sát. Mọi lỗi của phần theo dõi bị nuốt, không bao giờ ảnh hưởng tới việc chạy thật.

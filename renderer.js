@@ -5721,9 +5721,12 @@ async function runConcat() {
         const n = Object.assign(document.createElement("section"), { className: "ccc" }); n.append(head, b); return n;
       };
       const wrap = Object.assign(document.createElement("div"), { className: "cv-run" });
-      wrap.append(s,
-        card("🎞️", "Danh sách video", "cùng dữ liệu với web", listBox),
-        card("▶️", "Lượt chạy & thử nghiệm", "lấy URL nguồn · test render · test AI", c.el.body));
+      const runCard = card("▶️", "Lượt chạy & thử nghiệm", "lấy URL nguồn · test render · test AI", c.el.body);
+      // Log đầy đủ (kể cả lỗi của các ngày trước) nằm trong file theo ngày
+      const logBtn = Object.assign(document.createElement("button"), { type: "button", className: "sw-mini-btn ccc-act", textContent: "📄 Mở log", title: "Mở thư mục log (mỗi ngày một file, giữ 14 ngày)" });
+      logBtn.addEventListener("click", async () => { const r = await window.electronAPI?.sheet?.openLogs?.(); if (!r?.ok) appToast(r?.error || "Không mở được thư mục log", { kind: "error" }); });
+      runCard.querySelector(".ccc-head").append(logBtn);
+      wrap.append(s, card("🎞️", "Danh sách video", "cùng dữ liệu với web", listBox), runCard);
       body.append(wrap); c.el.body.style.display = "";
       mountUrlList(listBox, c);
     }

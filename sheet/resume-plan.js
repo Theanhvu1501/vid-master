@@ -51,7 +51,7 @@ export function skipText(msg) {
 
 export function decideAction({
   statusB = "", statusC = "",
-  attempts = 0, uploadAttempts = 0,
+  attempts = 0, uploadAttempts = 0, resumeAttempts = 0,
   overlayExists = false, outputExists = false,
 } = {}) {
   const b = String(statusB ?? "").trim();
@@ -64,7 +64,9 @@ export function decideAction({
     const waiting = c.startsWith(ST.WAIT_UPLOAD);
     // Còn lại: chưa upload, ĐANG upload (⏳ — thử lại sẽ tạo video trùng), hoặc đã xong.
     if (!failed && !waiting) return "skip";
-    if (isUploadedError(c)) return "skip";        // bản nháp đã có trên YouTube -> làm tay, không up trùng
+    // Bản nháp đã có trên YouTube: KHÔNG up lại file. Có ID + lỗi ở bước thumb/lên lịch -> tự làm tiếp
+    // bản nháp đó (an toàn, không tạo bản trùng), tối đa MAX_ATTEMPTS lượt; hết lượt / thiếu ID -> chờ người dùng.
+    if (isUploadedError(c)) return canResumeDraft(c) && resumeAttempts < MAX_ATTEMPTS ? "upload-resume" : "skip";
     if (!outputExists) return "skip";             // mất file render -> không upload lại được
     if (waiting) return "upload-wait";            // lỗi hạ tầng: thử lại mãi, không tính lượt
     return uploadAttempts >= MAX_ATTEMPTS ? "upload-exhausted" : "upload-only";

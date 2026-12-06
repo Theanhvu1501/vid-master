@@ -1,6 +1,6 @@
 {
   "name": "vid-master",
-  "version": "1.5.3",
+  "version": "1.5.5",
   "main": "electron-main.js",
   "type": "module",
   "scripts": {
@@ -106,7 +106,25 @@
       "!*.log",
       "!BUILD_INSTRUCTIONS.md",
       "!projects/**",
-      "!*.config.json"
+      "!*.config.json",
+      "!.*",
+      "!.*/**",
+      "!veo3/**",
+      "!logs/**",
+      "!dist/**",
+      "!presets/**",
+      "!tests/**",
+      "!docs/superpowers/**",
+      "!docs/specs/**",
+      "!docs/PROGRESS.md",
+      "!*.md",
+      "!sheet-settings.json",
+      "!runner-state.json",
+      "!resume-state.json",
+      "!currentDay.txt",
+      "!test-render-output/**",
+      "!test-ai.cjs",
+      "!yarn.lock"
     ]
   }
 }
