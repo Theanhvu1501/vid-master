@@ -5669,7 +5669,6 @@ async function runConcat() {
     const wc = window.ChannelConfigUI?.get(c.name), vs = wc?.videoStats || {};
     // Sub text giống web: owner · máy · hôm nay x/y · z lỗi · đã đăng a/b video
     const subParts = [
-      wc?.monetized ? "💰 BKT" : "",
       wc?.proxy || wc?.proxyManual ? (wc.proxyDaysLeft == null ? "Proxy chưa rõ hạn" : wc.proxyDaysLeft <= 0 ? "Proxy hết hạn" : "Proxy còn " + wc.proxyDaysLeft + " ngày") : "",
       // Hai con số khác nghĩa: "đã làm" = đã render hôm nay (đúng thứ chặn việc tải thêm), "đã up" = đã lên lịch hôm nay.
       "hôm nay: đã làm " + (c.countToday || 0) + "/" + (vs.perDay ?? c.videosPerDay ?? 0) + ", đã up " + (vs.today || 0),
@@ -5679,7 +5678,7 @@ async function runConcat() {
 
     // Head với icon buttons giống web
     const headHtml = `
-      <div class="cv-ptitle"><strong>${escHtml(c.name)}</strong><span>${escHtml(subParts)}</span></div>
+      <div class="cv-ptitle"><div class="cv-ptitle-row"><strong>${escHtml(c.name)}</strong>${wc?.monetized ? '<span class="cv-bkt-badge" title="Kênh đã bật kiếm tiền: bước Kiếm tiền khi upload được đặt = Tắt, bật lại sau khi thay thumb + lên lịch">💰 BKT · Đã bật kiếm tiền</span>' : ""}</div><span>${escHtml(subParts)}</span></div>
       <div class="cv-pbtns">
         <button type="button" class="btn-icon ok" data-act="plug" title="${c.profileId ? 'Mở YouTube Studio bằng profile GPM' : 'Kênh chưa có GPM Profile ID'}" ${!c.profileId || c.gpm.state === "busy" ? "disabled" : ""}>${icon("plug")}</button>
         <button type="button" class="btn-icon" data-act="close" title="Đóng (Esc)">${icon("x")}</button>
@@ -5690,7 +5689,7 @@ async function runConcat() {
       `<button type="button" role="tab" aria-selected="${sideTab === id}" data-ptab="${id}" class="${sideTab === id ? "active" : ""}">${icon(ic)}${label}</button>`
     ).join("");
 
-    sideEl.innerHTML = `<div class="cv-phead" id="cv-phead">${headHtml}</div><div class="cv-ptabs seg" id="cv-ptabs" role="tablist">${tabsHtml}</div><div class="cv-pbody" id="cv-pbody"></div>`;
+    sideEl.innerHTML = `<div class="cv-phead${wc?.monetized ? " bkt" : ""}" id="cv-phead">${headHtml}</div><div class="cv-ptabs seg" id="cv-ptabs" role="tablist">${tabsHtml}</div><div class="cv-pbody" id="cv-pbody"></div>`;
 
     // Event listeners cho head buttons
     sideEl.querySelector('[data-act="plug"]')?.addEventListener("click", () => connectOne(c));
@@ -5711,9 +5710,21 @@ async function runConcat() {
     } else {
       c.open = true; renderVideos(c);
       const act = activityText(c);
-      const s = document.createElement("div"); s.className = "cv-note" + (act.err ? " warn" : ""); s.textContent = act.text;
+      const s = document.createElement("div"); s.className = "cv-note" + (act.err ? " warn" : ""); s.textContent = "⏱ " + act.text;
       const listBox = document.createElement("div"); listBox.className = "vl";
-      body.append(s, listBox, c.el.body); c.el.body.style.display = "";
+      // Gom thành thẻ cùng kiểu với tab Cấu hình: danh sách video | chạy & thử
+      const card = (icon, title, sub, ...kids) => {
+        const head = Object.assign(document.createElement("div"), { className: "ccc-head" });
+        head.append(Object.assign(document.createElement("span"), { className: "ccc-title", textContent: `${icon} ${title}` }));
+        if (sub) head.append(Object.assign(document.createElement("span"), { className: "ccm-chip", textContent: sub }));
+        const b = Object.assign(document.createElement("div"), { className: "ccc-body" }); b.append(...kids);
+        const n = Object.assign(document.createElement("section"), { className: "ccc" }); n.append(head, b); return n;
+      };
+      const wrap = Object.assign(document.createElement("div"), { className: "cv-run" });
+      wrap.append(s,
+        card("🎞️", "Danh sách video", "cùng dữ liệu với web", listBox),
+        card("▶️", "Lượt chạy & thử nghiệm", "lấy URL nguồn · test render · test AI", c.el.body));
+      body.append(wrap); c.el.body.style.display = "";
       mountUrlList(listBox, c);
     }
   }

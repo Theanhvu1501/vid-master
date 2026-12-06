@@ -155,12 +155,21 @@
 
     const core = (k) => fieldByKey(k);
     const row = (...fs) => el("div", { class: "ccu-row" }, fs.map((f) => group(core(f), false)));
+    // Các nhóm trường được gom vào thẻ (cùng kiểu với thẻ "Theo dõi nhập tay") để dễ nhìn.
+    // Thẻ chỉ là khung: mọi ô vẫn nằm trong <form> nên readAll/[data-k] đọc như cũ.
+    const card = (icon, title, sub) => {
+      const b = el("div", { class: "ccc-body" });
+      const n = el("section", { class: "ccc" }, el("div", { class: "ccc-head" }, el("span", { class: "ccc-title", text: `${icon} ${title}` }), sub ? el("span", { class: "ccm-chip", text: sub }) : null), b);
+      n.body = b; form.append(n); return n;
+    };
+    const cInfo = card("🏷️", "Thông tin kênh");
     let nameInput = el("input", { id: "ccu-name", type: "text", autocomplete: "off", maxlength: "60", placeholder: "vd: LOFI_01 (cũng là tên thư mục trên máy)", value: c.name || "" });
-    form.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-name", text: "Tên kênh *" }), nameInput,
+    cInfo.body.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-name", text: "Tên kênh *" }), nameInput,
       el("div", { class: "ccu-help", text: creating ? "Không chứa \\ / : * ? \" < > |" : "Cũng là tên thư mục kênh trên máy. Đổi tên sẽ đổi thư mục và giữ nguyên video, proxy, khóa AI của kênh." })));
-    form.append(
-      row("enabled", "uploadEnabled"), row("videosPerDay", "videoSource"), group(core("sourceHandle"), false), group(core("postTimes"), false),
-    );
+    cInfo.body.append(row("enabled", "uploadEnabled"), group(core("channelUrl"), false));
+    const cSrc = card("📥", "Nguồn video & lịch đăng");
+    cSrc.body.append(row("videosPerDay", "videoSource"), group(core("sourceHandle"), false), group(core("postTimes"), false));
+    const cGpm = card("🖥️", "GPM & Proxy", "trình duyệt upload + proxy tải");
 
     // GPM Profile: custom dropdown với tìm kiếm, hiện "Tên (Group)"
     const gpmGroup = el("div", { class: "ccu-group" });
@@ -173,8 +182,7 @@
     gpmWrap.append(gpmInput, gpmClear, gpmDropdown);
     const gpmHelp = el("div", { class: "ccu-help", text: "Profile GPM để chạy kênh này. Gõ để tìm, click để chọn." });
     gpmGroup.append(gpmLabel, gpmHidden, gpmWrap, gpmHelp);
-    form.append(el("div", { class: "ccu-row" }, gpmGroup, group(core("monetized"), false)));
-    form.append(group(core("channelUrl"), false));
+    cGpm.body.append(el("div", { class: "ccu-row" }, gpmGroup, group(core("monetized"), false)));
 
     // GPM Profile dropdown logic
     let gpmProfiles = [], gpmGroups = {}, gpmSelected = null;
@@ -308,7 +316,7 @@
     const pxHelp = "Proxy dùng để TẢI video của kênh này (có thể có user/mật khẩu: ip:port:user:pass). Lưu riêng, mã hóa trên máy này; web chỉ nhận địa chỉ ip:port để tra hạn. Để trống thì lấy từ GPM Profile (nếu có).";
     const proxyInput = el("input", { id: "ccu-proxy", "data-k": "proxy", type: "text", autocomplete: "off", spellcheck: "false", class: "ccu-mono", value: raw.proxy || "", placeholder: "ip:port:user:pass  hoặc  socks5://user:pass@ip:port" });
     const proxyHelpEl = el("div", { class: "ccu-help", text: pxHelp });
-    form.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-proxy", text: "Proxy tải" }), proxyInput, proxyHelpEl));
+    cGpm.body.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-proxy", text: "Proxy tải" }), proxyInput, proxyHelpEl));
     // ownProxyLoaded = giá trị ô lúc mở form. Không đổi so với lúc mở thì KHÔNG lưu gì (kênh đang dùng proxy của GPM vẫn dùng GPM);
     // người dùng sửa/xóa/nhập mới thì mới lưu thành proxy tải riêng của kênh.
     let ownProxyLoaded = String(raw.proxy || "");
@@ -328,13 +336,13 @@
     }
     if (c.proxy || c.proxyManual) {
       const st2 = c.proxyExpiryState || "unknown";
-      if (c.proxyExpiresAt) form.append(el("div", { class: "ccu-auto" }, `Hết hạn ${new Date(c.proxyExpiresAt).toLocaleDateString("vi-VN")} · còn ${c.proxyDaysLeft} ngày${c.proxyExpiryProvider ? " · theo " + c.proxyExpiryProvider : ""}`));
-      else form.append(el("div", { class: "ccu-expwait" }, st2 === "searching" ? "Đang hỏi lần lượt các nhà cung cấp proxy…" : st2 === "notfound" ? "Không nhà cung cấp nào đã kết nối có IP này — nhập tay hạn proxy ở dưới." : "Chưa tra được hạn proxy — nhập tay ở dưới."));
+      if (c.proxyExpiresAt) cGpm.body.append(el("div", { class: "ccu-auto" }, `Hết hạn ${new Date(c.proxyExpiresAt).toLocaleDateString("vi-VN")} · còn ${c.proxyDaysLeft} ngày${c.proxyExpiryProvider ? " · theo " + c.proxyExpiryProvider : ""}`));
+      else cGpm.body.append(el("div", { class: "ccu-expwait" }, st2 === "searching" ? "Đang hỏi lần lượt các nhà cung cấp proxy…" : st2 === "notfound" ? "Không nhà cung cấp nào đã kết nối có IP này — nhập tay hạn proxy ở dưới." : "Chưa tra được hạn proxy — nhập tay ở dưới."));
     }
     if (!creating && c.id) form.append(manualBox(c));
 
     // cách render: đổi kiểu thì dựng lại phần thông số
-    form.append(el("div", { class: "ccu-sep", text: "Cách render" }));
+    const cRender = card("🎬", "Cách render");
     const modeBox = el("div", { class: "ccu-modebox" });
     const AI_KEYS = new Set(["aiTitle", "aiTitleRule", "aiThumbRule", "aiThumbSamples"]);
     const drawMode = () => {
@@ -346,18 +354,18 @@
         fs.length ? el("div", { class: "ccu-grid" }, fs.map((f) => group(f, true))) : el("div", { class: "ccu-help", text: "Kiểu này không có thông số riêng." }),
       );
     };
-    form.append(group(core("renderMode"), false), modeBox);
+    cRender.body.append(group(core("renderMode"), false), modeBox);
     drawMode();
 
     // ─── Nối video ──────────────────────────────────────────────────────────────
     // Ghép nhiều video đã render thành 1 video dài hơn trước khi upload
-    form.append(el("div", { class: "ccu-sep", text: "Nối video" }));
+    const cConcat = card("🔗", "Nối video", "ghép nhiều video thành 1 trước khi upload");
     const concatCountInput = el("input", { id: "ccu-concatCount", "data-k": "concatCount", type: "number", min: "0", max: "10", step: "1", value: raw.concatCount || "0", placeholder: "0 = không nối" });
     const concatThumbsInput = el("select", { id: "ccu-concatUseThumbs", "data-k": "concatUseThumbs" });
     concatThumbsInput.append(el("option", { value: "", text: "Không" }), el("option", { value: "1", text: "Có" }));
     concatThumbsInput.value = raw.concatUseThumbs === "1" || raw.concatUseThumbs === true ? "1" : "";
     const concatThumbDurInput = el("input", { id: "ccu-concatThumbDuration", "data-k": "concatThumbDuration", type: "number", min: "1", max: "10", step: "1", value: raw.concatThumbDuration || "3", placeholder: "3" });
-    form.append(
+    cConcat.body.append(
       el("div", { class: "ccu-row" },
         el("div", { class: "ccu-group" }, el("label", { for: "ccu-concatCount", text: "Số video nối" }), concatCountInput, el("div", { class: "ccu-help", text: "0 hoặc 1 = không nối. VD: 3 = ghép 3 video liên tiếp thành 1." })),
         el("div", { class: "ccu-group" }, el("label", { for: "ccu-concatUseThumbs", text: "Chèn thumbnail" }), concatThumbsInput, el("div", { class: "ccu-help", text: "Chèn ảnh thumbnail giữa các video." })),
@@ -397,9 +405,7 @@
           return { ok: false, error: (r && r.error) || "Không lưu được khóa AI" };
         };
         keyBox.append(el("label", { for: "ccu-aikey", text: "🔑 Khóa Gemini API" }), keyIn, keyMsg);
-        aiSection.append(el("div", { class: "ccu-sep", text: "AI tối ưu title + thumbnail" }), keyBox);
-      } else {
-        aiSection.append(el("div", { class: "ccu-sep", text: "AI tối ưu title + thumbnail" }));
+        aiSection.append(keyBox);
       }
 
       // Toggle bật/tắt AI
@@ -481,7 +487,7 @@
       aiToggleRow.addEventListener("change", updateAiPanel);
 
       aiSection.append(aiConfigPanel);
-      form.append(aiSection);
+      card("✨", "AI tối ưu title + thumbnail", "Gemini + Google Flow").body.append(aiSection);
       setTimeout(updateAiPanel, 0);
 
       getSamplesFn = getSamples; // submit sẽ lấy hình mẫu từ đây (readAll chỉ đọc các ô có data-k)
@@ -605,7 +611,9 @@
         st.offline = true; msg.textContent = "Mất kết nối tới máy chủ, chưa lưu được. Kiểm tra mạng rồi thử lại."; save.disabled = true;
       } else msg.textContent = (r && r.error) || "Không lưu được";
     });
-    setTimeout(() => { const f = $("ccu-videosPerDay") || form.querySelector("input,select"); if (f) f.focus(); }, 50);
+    // Chỉ tự focus khi mở dạng HỘP THOẠI (tạo kênh -> ô Tên kênh). Ở khung chi tiết bên phải thì không:
+    // trước đây bấm vào kênh nào cũng bị nhảy con trỏ + cuộn tới ô "Video mỗi ngày".
+    if (!inline) setTimeout(() => { const f = creating ? nameInput : ($("ccu-videosPerDay") || form.querySelector("input,select")); if (f) f.focus({ preventScroll: true }); }, 50);
   }
 
   // ---------------------------------------------------------------- tạo kênh mới
@@ -728,25 +736,42 @@
   // Ô ngày không có data-k nên không lẫn vào dữ liệu gửi lên web khi bấm "Lưu thay đổi".
   function manualBox(c) {
     const m = c.manual || {};
-    const pxIn = el("input", { type: "date", id: "ccu-man-proxy", value: m.proxyExpiresAt || "" });
-    const scIn = el("input", { type: "date", id: "ccu-man-sched", value: m.scheduledUntil || "" });
-    const note = el("div", { class: "ccu-help", text: "Lưu trên máy này. Hạn proxy nhập tay sẽ thay số tra tự động; \"Lịch tới\" lấy ngày xa hơn giữa số nhập tay và số app tự ghi. Xóa trắng rồi Lưu để bỏ." });
-    const btn = el("button", { type: "button", class: "btn btn-secondary", text: "Lưu ngày nhập tay" });
+    const DAY = 86400000;
+    // "còn N ngày" / "hết hạn N ngày trước" cho ngày đang chọn, để nhìn là biết ngay
+    const left = (ymd) => {
+      if (!ymd) return { text: "Chưa nhập", cls: "" };
+      const [y, mo, d] = ymd.split("-").map(Number), now = new Date();
+      const n = Math.round((new Date(y, mo - 1, d) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / DAY);
+      const date = `${String(d).padStart(2, "0")}/${String(mo).padStart(2, "0")}/${y}`;
+      if (n < 0) return { text: `${date} · đã qua ${-n} ngày`, cls: "bad" };
+      if (n === 0) return { text: `${date} · hôm nay`, cls: "bad" };
+      return { text: `${date} · còn ${n} ngày`, cls: n <= 3 ? "bad" : n <= 7 ? "warn" : "ok" };
+    };
+    const field = (id, label, value) => {
+      const input = el("input", { type: "date", id, value: value || "" });
+      const hint = el("div", { class: "ccm-hint" });
+      const paint = () => { const l = left(input.value); hint.textContent = l.text; hint.className = "ccm-hint " + l.cls; };
+      const clear = el("button", { type: "button", class: "ccm-clear", title: "Xóa ngày này", text: "×" });
+      clear.addEventListener("click", () => { input.value = ""; paint(); });
+      input.addEventListener("input", paint); paint();
+      return { input, node: el("div", { class: "ccm-field" }, el("label", { for: id, text: label }), el("div", { class: "ccm-inwrap" }, input, clear), hint) };
+    };
+    const px = field("ccu-man-proxy", "Hạn proxy", m.proxyExpiresAt);
+    const sc = field("ccu-man-sched", c.monetized ? "Lịch tới ngày (BKT)" : "Lịch tới ngày", m.scheduledUntil);
+    const msg = el("div", { class: "ccm-msg", text: "Hạn proxy nhập tay thay số tra tự động · “Lịch tới” lấy ngày xa hơn giữa số nhập tay và số app tự ghi." });
+    const btn = el("button", { type: "button", class: "btn btn-primary ccm-save", text: "Lưu" });
     btn.addEventListener("click", async () => {
-      if (!api() || !api().channelsManualSet) { note.textContent = "Phiên bản app không hỗ trợ."; return; }
-      btn.disabled = true;
-      const r = await api().channelsManualSet(c.id, { proxyExpiresAt: pxIn.value, scheduledUntil: scIn.value }).catch((e) => ({ ok: false, error: e.message }));
-      btn.disabled = false;
-      if (r && r.ok) { note.textContent = "Đã lưu ngày nhập tay."; window.appToast && window.appToast("Đã lưu hạn proxy / lịch tới nhập tay", { kind: "success" }); }
-      else note.textContent = "Không lưu được: " + ((r && r.error) || "lỗi");
+      if (!api() || !api().channelsManualSet) { msg.textContent = "Phiên bản app không hỗ trợ."; return; }
+      btn.disabled = true; btn.textContent = "Đang lưu…";
+      const r = await api().channelsManualSet(c.id, { proxyExpiresAt: px.input.value, scheduledUntil: sc.input.value }).catch((e) => ({ ok: false, error: e.message }));
+      btn.disabled = false; btn.textContent = "Lưu";
+      if (r && r.ok) { msg.className = "ccm-msg ok"; msg.textContent = "✓ Đã lưu"; window.appToast && window.appToast("Đã lưu hạn proxy / lịch tới nhập tay", { kind: "success" }); }
+      else { msg.className = "ccm-msg err"; msg.textContent = "Không lưu được: " + ((r && r.error) || "lỗi"); }
     });
-    return el("div", { class: "ccu-manual" + (c.monetized ? " bkt" : "") },
-      el("div", { class: "ccu-sep", text: "Theo dõi (nhập tay)" }),
-      el("div", { class: "ccu-row" },
-        el("div", { class: "ccu-group" }, el("label", { for: "ccu-man-proxy", text: "Hạn proxy (ngày hết hạn)" }), pxIn),
-        el("div", { class: "ccu-group" }, el("label", { for: "ccu-man-sched", text: c.monetized ? "Lịch tới ngày (kênh BKT)" : "Lịch tới ngày" }), scIn),
-      ),
-      el("div", { class: "ccu-row" }, btn), note);
+    return el("div", { class: "ccm" + (c.monetized ? " bkt" : "") },
+      el("div", { class: "ccm-head" }, el("span", { class: "ccm-title", text: "📌 Theo dõi nhập tay" }), el("span", { class: "ccm-chip", text: "lưu trên máy này" })),
+      el("div", { class: "ccm-grid" }, px.node, sc.node),
+      el("div", { class: "ccm-foot" }, msg, btn));
   }
 
   function proxyLine(c) {
