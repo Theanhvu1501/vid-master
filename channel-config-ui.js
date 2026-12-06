@@ -326,11 +326,12 @@
         if (NOTE[r.source]) proxyHelpEl.textContent = NOTE[r.source];
       }).catch(() => {});
     }
-    if (c.proxy) {
+    if (c.proxy || c.proxyManual) {
       const st2 = c.proxyExpiryState || "unknown";
       if (c.proxyExpiresAt) form.append(el("div", { class: "ccu-auto" }, `Hết hạn ${new Date(c.proxyExpiresAt).toLocaleDateString("vi-VN")} · còn ${c.proxyDaysLeft} ngày${c.proxyExpiryProvider ? " · theo " + c.proxyExpiryProvider : ""}`));
-      else form.append(el("div", { class: "ccu-expwait" }, st2 === "searching" ? "Đang hỏi lần lượt các nhà cung cấp proxy…" : st2 === "notfound" ? "Không nhà cung cấp nào đã kết nối có IP này." : "Chưa tra được hạn proxy."));
+      else form.append(el("div", { class: "ccu-expwait" }, st2 === "searching" ? "Đang hỏi lần lượt các nhà cung cấp proxy…" : st2 === "notfound" ? "Không nhà cung cấp nào đã kết nối có IP này — nhập tay hạn proxy ở dưới." : "Chưa tra được hạn proxy — nhập tay ở dưới."));
     }
+    if (!creating && c.id) form.append(manualBox(c));
 
     // cách render: đổi kiểu thì dựng lại phần thông số
     form.append(el("div", { class: "ccu-sep", text: "Cách render" }));
@@ -721,6 +722,31 @@
       go.disabled = false; go.textContent = "Thử lại"; msg.className = "ccu-msg err"; msg.textContent = (r && r.error) || "Không nhập được";
     });
     m.replaceChildren(el("div", { class: "ccu-card" }, head("Nhập từ Excel", "Xem trước, chưa ghi gì"), body, el("div", { class: "ccu-foot" }, msg, el("button", { class: "btn btn-secondary", type: "button", onclick: close, text: "Hủy" }), go)));
+  }
+
+  // Hạn proxy + "lịch tới ngày" NHẬP TAY: lưu riêng trên máy này (không lên web, chạy cả khi mất mạng), nút Lưu riêng.
+  // Ô ngày không có data-k nên không lẫn vào dữ liệu gửi lên web khi bấm "Lưu thay đổi".
+  function manualBox(c) {
+    const m = c.manual || {};
+    const pxIn = el("input", { type: "date", id: "ccu-man-proxy", value: m.proxyExpiresAt || "" });
+    const scIn = el("input", { type: "date", id: "ccu-man-sched", value: m.scheduledUntil || "" });
+    const note = el("div", { class: "ccu-help", text: "Lưu trên máy này. Hạn proxy nhập tay sẽ thay số tra tự động; \"Lịch tới\" lấy ngày xa hơn giữa số nhập tay và số app tự ghi. Xóa trắng rồi Lưu để bỏ." });
+    const btn = el("button", { type: "button", class: "btn btn-secondary", text: "Lưu ngày nhập tay" });
+    btn.addEventListener("click", async () => {
+      if (!api() || !api().channelsManualSet) { note.textContent = "Phiên bản app không hỗ trợ."; return; }
+      btn.disabled = true;
+      const r = await api().channelsManualSet(c.id, { proxyExpiresAt: pxIn.value, scheduledUntil: scIn.value }).catch((e) => ({ ok: false, error: e.message }));
+      btn.disabled = false;
+      if (r && r.ok) { note.textContent = "Đã lưu ngày nhập tay."; window.appToast && window.appToast("Đã lưu hạn proxy / lịch tới nhập tay", { kind: "success" }); }
+      else note.textContent = "Không lưu được: " + ((r && r.error) || "lỗi");
+    });
+    return el("div", { class: "ccu-manual" + (c.monetized ? " bkt" : "") },
+      el("div", { class: "ccu-sep", text: "Theo dõi (nhập tay)" }),
+      el("div", { class: "ccu-row" },
+        el("div", { class: "ccu-group" }, el("label", { for: "ccu-man-proxy", text: "Hạn proxy (ngày hết hạn)" }), pxIn),
+        el("div", { class: "ccu-group" }, el("label", { for: "ccu-man-sched", text: c.monetized ? "Lịch tới ngày (kênh BKT)" : "Lịch tới ngày" }), scIn),
+      ),
+      el("div", { class: "ccu-row" }, btn), note);
   }
 
   function proxyLine(c) {

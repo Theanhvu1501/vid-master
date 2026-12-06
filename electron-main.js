@@ -14,6 +14,7 @@ import sharp from "sharp";
 import { createSheetRunner } from "./sheet/sheet-runner.js";
 import { createWebStore, createDiskStore } from "./sheet/web-store.js";
 import { planProxySync, addrOfProxy } from "./sheet/proxy-sync.js";
+import { createManualStore, applyManualProxy, applyManualSchedule } from "./sheet/channel-manual.js";
 import { parseScheduledISO, formatStamp } from "./sheet/schedule-slots.js";
 import { testGpmConnection, connectAndOpenStudio, connectProfile, closeProfile, getGpmApiVersion, listGpmGroups, listGpmProfilesFull, createGpmProfile, updateGpmProfileProxy } from "./sheet/gpm-client.js";
 import { runLogin, runChangeThumb, runSchedule, stopAutomation, resetCancel, forEachProfile, loginOne, checkCancelled, isCancelled } from "./sheet/youtube-automation.js";
@@ -2266,11 +2267,35 @@ function getSheetRunner(win) {
 
 // ===== Màn hình Kênh trong app: xem và SỬA cấu hình các kênh của máy này (cùng dữ liệu với web) =====
 // Mọi thay đổi đi qua máy chủ nên web và app không thể lệch nhau. Mất mạng thì chỉ xem, không sửa được.
+// Hạn proxy / "lịch tới" NHẬP TAY: lưu riêng trên máy (sheet/channel-manual.js), áp lên dữ liệu web khi trả cho giao diện.
+const manualStore = () => createManualStore(path.join(getConfigDir(), ".channel-manual.json"));
+function applyManual(channels) {
+  const all = manualStore().all();
+  for (const c of channels || []) {
+    const m = all[String(c?.id ?? "")];
+    if (!m) continue;
+    applyManualProxy(c, m);
+    applyManualSchedule(c, m);
+    c.manual = { ...m };
+  }
+  return channels;
+}
 ipcMain.handle("channels:list", async () => {
   try {
     if (!webConfigured()) return { ok: false, error: "Chưa đăng nhập." };
-    return await webStore().listChannelConfigs();
+    const r = await webStore().listChannelConfigs();
+    if (r && Array.isArray(r.channels)) applyManual(r.channels);
+    return r;
   } catch (err) { return { ok: false, offline: !!err?.offline, error: String(err?.message || err) }; }
+});
+// Lưu hạn proxy / lịch tới nhập tay cho một kênh (theo ID web). Chỉ ghi trên máy này nên chạy được cả khi mất mạng.
+ipcMain.handle("channels:manual-set", async (e, { id, patch } = {}) => {
+  try {
+    const r = manualStore().set(id, patch || {});
+    // Báo các cửa sổ nạp lại (bảng Kênh + Thống kê kênh hiện ngày mới)
+    if (r.ok) for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("channels:changed");
+    return r;
+  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
 });
 // Thống kê theo ngày của các kênh thuộc máy này (tab "Thống kê kênh")
 ipcMain.handle("channels:stats", async (e, { days } = {}) => {
@@ -2284,6 +2309,15 @@ ipcMain.handle("channels:stats", async (e, { days } = {}) => {
       const s = yt.get(c.name);
       c.yt = s ? { subscribers: s.subscribers ?? null, views: s.views ?? null, videoCount: s.videoCount ?? null, hidden: !!s.hidden, updatedAt: s.updatedAt || null } : null;
     }
+    // Cờ BKT (để tô màu) lấy từ cấu hình kênh nếu số liệu thống kê không kèm sẵn. Lỗi thì thôi, không chặn thống kê.
+    if ((r.channels || []).some((c) => c.monetized === undefined)) {
+      try {
+        const cfg = await webStore().listChannelConfigs();
+        const byId = new Map((cfg?.channels || []).map((x) => [String(x.id), x]));
+        for (const c of r.channels || []) if (c.monetized === undefined) c.monetized = !!byId.get(String(c.id))?.monetized;
+      } catch { /* không quan trọng */ }
+    }
+    applyManual(r.channels);
     return r;
   } catch (err) { return { ok: false, offline: !!err?.offline, error: String(err?.message || err) }; }
 });

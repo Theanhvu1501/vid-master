@@ -20,7 +20,7 @@ export const NEXT = "#next-button";
  * @param {object} o   { isTarget, maxSteps, label, log, pause, enableTries }
  * @returns {Promise<{ reached: boolean, clicks: number, steps: string[], reason: ""|"max"|"no-next"|"disabled" }>}
  */
-export async function clickNextUntil(io, { isTarget, maxSteps = 8, log = () => {}, label = "bước đích", pause = 1200, enableTries = 5 } = {}) {
+export async function clickNextUntil(io, { isTarget, maxSteps = 8, log = () => {}, label = "bước đích", pause = 1200, enableTries = 5, beforeNext = null, onBlocked = null } = {}) {
   const steps = [];
   let clicks = 0;
   const fail = (reason, msg) => { log(`⚠️ ${msg} — các bước đã qua: ${steps.join(" → ") || "(không rõ)"}`); return { reached: false, clicks, steps, reason }; };
@@ -29,10 +29,17 @@ export async function clickNextUntil(io, { isTarget, maxSteps = 8, log = () => {
     if (await isTarget()) return { reached: true, clicks, steps, reason: "" };
     if (clicks >= maxSteps) return fail("max", `đã bấm Next ${clicks} lần mà chưa tới ${label}`);
     if (!(await io.visible(NEXT))) return fail("no-next", `không còn nút Next trước khi tới ${label}`);
+    // Việc cần làm ở bước hiện tại trước khi Next (vd kênh BKT: đặt Kiếm tiền = Tắt). Lỗi ở đây chỉ ghi log.
+    if (beforeNext) { try { await beforeNext(); } catch (e) { log(`⚠️ ${String(e?.message || e).slice(0, 160)}`); } }
 
     // Next có thể khoá ngắn lúc bước vừa tải: chờ một chút trước khi kết luận là bị khoá thật.
     let ready = await io.enabled(NEXT);
     for (let i = 0; !ready && i < enableTries; i++) { await io.wait(800); ready = await io.enabled(NEXT); }
+    // Next bị khoá: cho bên gọi gỡ (vd đặt Kiếm tiền = Tắt ở kênh có bước Kiếm tiền) rồi kiểm lại.
+    if (!ready && onBlocked) {
+      try { await onBlocked(); } catch (e) { log(`⚠️ ${String(e?.message || e).slice(0, 160)}`); }
+      for (let i = 0; !ready && i <= enableTries; i++) { ready = await io.enabled(NEXT); if (!ready) await io.wait(800); }
+    }
     if (!ready) return fail("disabled", `nút Next đang bị khoá, không qua được bước hiện tại để tới ${label}`);
 
     let name = "";
@@ -56,12 +63,90 @@ export function walkError(res, label, { monetized = false } = {}) {
   if (res.reason === "disabled") {
     return `không tới được ${label}: nút Next bị khoá${where}. ` +
       (monetized
-        ? 'Kênh BKT thường bị khoá ở bước Kiếm tiền cho tới khi hoàn tất bảng đánh giá phù hợp với nhà quảng cáo — hãy làm tay bước đó một lần cho video này.'
+        ? 'Kênh BKT bị khoá ở bước Kiếm tiền (app đã thử đặt Kiếm tiền = Tắt nhưng không được) — kiểm tra log "Kiếm tiền" và làm tay bước đó cho video này.'
         : "Bước hiện tại có thể bắt buộc điền thông tin; nếu kênh đã bật kiếm tiền, hãy bật \"Kênh BKT\" trong Sheet.");
   }
   if (res.reason === "no-next") return `không tới được ${label}: hết nút Next${where} (${kind})`;
   return `không tới được ${label} sau ${res.clicks} lần bấm Next${where} (${kind})` +
     (monetized ? "" : '; nếu kênh đã bật kiếm tiền (có thêm bước) hãy bật "Kênh BKT" trong Sheet');
+}
+
+// Bước Kiếm tiền của kênh BKT. Selector CHƯA kiểm chứng trên mọi giao diện: mỗi lựa chọn có dự phòng và log rõ.
+export const MONETIZATION = {
+  host: "ytcp-video-monetization",
+  triggers: [
+    "ytcp-video-monetization #child-input",
+    "ytcp-video-monetization ytcp-icon-button",
+    "ytcp-video-monetization ytcp-dropdown-trigger",
+    "ytcp-video-monetization #edit-button",
+  ],
+  dialog: "ytcp-video-monetization-edit-dialog",
+  off: "#radio-off",
+  save: "#save-button",
+};
+
+/** Đọc chữ hiện trên ô Kiếm tiền -> "off" | "on" | "" (không rõ). */
+export function monetizationState(text) {
+  const t = ` ${String(text || "").replace(/\s+/g, " ").trim()} `;
+  const off = /\s(Tắt|Off)\s/i.test(t), on = /\s(Bật|On)\s/i.test(t);
+  return off && !on ? "off" : on && !off ? "on" : "";
+}
+
+/**
+ * Trả về hàm `beforeNext` cho clickNextUntil: khi đang ở bước Kiếm tiền thì đặt Kiếm tiền = TẮT
+ * (giống người dùng làm tay ở kênh BKT; bật lại sau khi đã thay thumb + lên lịch). Chỉ làm một lần.
+ * Không ở bước Kiếm tiền -> không làm gì. Không đặt được -> chỉ log (Next sẽ báo khoá nếu thật sự bị chặn).
+ */
+export function monetizationOffStep(page, { log = () => {}, delay = sleep } = {}) {
+  let done = false;
+  const D = MONETIZATION.dialog;
+  const visible = async (sel) => { const e = await page.$(sel).catch(() => null); return e && (await e.isVisible().catch(() => false)) ? e : null; };
+  // ytcp-button khoá bằng thuộc tính disabled / aria-disabled="true" (bấm vào không có tác dụng gì).
+  const usable = async (e) => !!e && (await e.evaluate((n) => !(n.hasAttribute("disabled") || n.getAttribute("aria-disabled") === "true")).catch(() => false));
+  // Radio "Tắt" có trong DOM kể cả khi hộp chọn đang đóng -> đọc thẳng trạng thái, không cần mở hộp.
+  const offChecked = async () => {
+    const r = await page.$(`${D} ${MONETIZATION.off}`).catch(() => null);
+    return !!r && (await r.evaluate((n) => n.getAttribute("aria-checked") === "true" || n.hasAttribute("checked")).catch(() => false));
+  };
+  const dialogOpen = async () => !!(await visible(`${D} ${MONETIZATION.off}`));
+  // Đóng hộp chọn: "Xong" nếu bấm được (có thay đổi), không thì "Hủy", cuối cùng Esc.
+  // Hộp còn mở thì nó đè lên nút Next -> bấm Next treo (lỗi "waiting for locator('#next-button')").
+  const closeDialog = async () => {
+    for (let i = 0; i < 3 && (await dialogOpen()); i++) {
+      const save = await visible(`${D} ${MONETIZATION.save}`);
+      if (save && (await usable(save))) await save.click();
+      else {
+        const cancel = await visible(`${D} #cancel-button`);
+        if (cancel) await cancel.click(); else await page.keyboard.press("Escape");
+      }
+      for (let j = 0; j < 6 && (await dialogOpen()); j++) await delay(400);
+    }
+    if (await dialogOpen()) { await page.keyboard.press("Escape"); await delay(500); }
+    if (await dialogOpen()) throw new Error("Kiếm tiền: không đóng được hộp chọn Bật/Tắt");
+  };
+
+  return async function beforeNext() {
+    if (await dialogOpen()) await closeDialog(); // luôn dọn hộp chọn còn mở trước khi bấm Next
+    if (done) return;
+    const host = await visible(MONETIZATION.host);
+    if (!host) return; // không ở bước Kiếm tiền
+    if (await offChecked()) { done = true; log("   ✓ Kiếm tiền đang là Tắt (giữ nguyên)"); return; }
+
+    log("   … bước Kiếm tiền: đặt Kiếm tiền = Tắt");
+    let trig = null;
+    for (const s of MONETIZATION.triggers) { trig = await visible(s); if (trig) break; }
+    await (trig || host).click();
+    for (let i = 0; i < 10 && !(await dialogOpen()); i++) await delay(500);
+    if (!(await dialogOpen())) throw new Error("Kiếm tiền: bấm ô Kiếm tiền nhưng không thấy hộp chọn Bật/Tắt");
+
+    const off = await visible(`${D} ${MONETIZATION.off}`);
+    if (!(await offChecked())) await off.click();
+    await delay(600);
+    await closeDialog();
+    done = true;
+    log((await offChecked()) ? "   ✓ đã đặt Kiếm tiền = Tắt" : "   ⚠️ đã thử đặt Kiếm tiền = Tắt nhưng chưa chắc đã lưu");
+    await delay(800);
+  };
 }
 
 /** Tạo `io` từ một Playwright page (tách ra để phần logic ở trên test được mà không cần trình duyệt). */

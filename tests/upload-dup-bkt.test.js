@@ -1,0 +1,121 @@
+// Lỗi "1 video up 4-5 lần" + bước Kiếm tiền BKT + hạn proxy / lịch tới nhập tay.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { decideAction, ST, isUploadedError } from "../sheet/resume-plan.js";
+import { createUploadQueue } from "../sheet/upload-queue.js";
+import { clickNextUntil, monetizationState } from "../sheet/studio-wizard.js";
+import { createManualStore, applyManualProxy, applyManualSchedule, daysUntil, normDate } from "../sheet/channel-manual.js";
+
+test("decideAction: lỗi SAU khi đã up (bản nháp) -> skip, không tự upload lại", () => {
+  const c = `${ST.UPLOADED_ERR} không tới được bước Hiển thị`;
+  assert.equal(isUploadedError(c), true);
+  assert.equal(decideAction({ statusB: ST.DONE, statusC: c, outputExists: true }), "skip");
+  // Lỗi trước khi up vẫn được thử lại như cũ
+  assert.equal(decideAction({ statusB: ST.DONE, statusC: "❌ lỗi: Không thấy nút Tạo", outputExists: true }), "upload-only");
+});
+
+test("upload-queue: lỗi sau khi đã nạp video -> ghi trạng thái 'đã up', không retry", async () => {
+  const writes = [];
+  let calls = 0;
+  const q = createUploadQueue({
+    connect: async () => ({ browser: { isConnected: () => true }, page: { isClosed: () => false } }),
+    runUpload: async ({ onUploaded }) => { calls++; onUploaded(); throw new Error("không tới được bước Hiển thị"); },
+    setUploadStatus: async (s, r, status) => writes.push(status),
+    now: () => new Date(2026, 11, 6, 8, 0),
+    listFiles: () => [],
+    sleepFn: async () => {},
+    idleCloseMs: 0,
+  });
+  await q.enqueue({ sheetName: "K", gpmHost: "h", profileId: "p", videoPath: "v.mp4", overlaysDir: "o", title: "t", postTimes: "10:00", rowIndex: 2, sourceUrl: "u", monetized: true });
+  assert.equal(calls, 1, "chỉ chạy một lần");
+  const last = writes.at(-1);
+  assert.ok(isUploadedError(last), last);
+  assert.equal(decideAction({ statusB: ST.DONE, statusC: last, outputExists: true }), "skip");
+});
+
+test("clickNextUntil: gọi beforeNext trước khi kiểm Next (đặt Kiếm tiền = Tắt rồi mới đi tiếp)", async () => {
+  let unlocked = false, at = 0;
+  const io = {
+    visible: async () => true,
+    enabled: async () => unlocked || at !== 1, // bước 1 (Kiếm tiền) khoá tới khi đặt Tắt
+    click: async () => { at++; },
+    wait: async () => {},
+    step: async () => ["Chi tiết", "Kiếm tiền", "Yếu tố", "Kiểm tra"][at] || "",
+  };
+  const r = await clickNextUntil(io, { isTarget: async () => at >= 4, maxSteps: 8, enableTries: 0, beforeNext: async () => { if (at === 1) unlocked = true; } });
+  assert.equal(r.reached, true);
+});
+
+test("monetizationState: đọc chữ trên ô Kiếm tiền", () => {
+  assert.equal(monetizationState("Kiếm tiền\nTắt"), "off");
+  assert.equal(monetizationState("Monetization Off"), "off");
+  assert.equal(monetizationState("Kiếm tiền\nBật"), "on");
+  assert.equal(monetizationState(""), "");
+});
+
+test("channel-manual: lưu/xoá ngày, áp lên kênh", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-manual-"));
+  const store = createManualStore(path.join(dir, "m.json"));
+  assert.equal(store.set(7, { proxyExpiresAt: "2026-13-40" }).ok, false);
+  assert.equal(store.set(7, { proxyExpiresAt: "2026-12-16", scheduledUntil: "2026-12-20" }).ok, true);
+  assert.deepEqual(store.get(7), { proxyExpiresAt: "2026-12-16", scheduledUntil: "2026-12-20" });
+
+  const now = new Date(2026, 11, 6, 15, 0);
+  const c = { id: 7, proxy: "", proxyDaysLeft: null, scheduledUntil: "2026-12-10T10:00:00.000Z" };
+  applyManualProxy(c, store.get(7), now);
+  applyManualSchedule(c, store.get(7));
+  assert.equal(c.proxyDaysLeft, 10);
+  assert.equal(c.proxyManual, true);
+  assert.equal(c.scheduledManual, true);
+  assert.equal(new Date(c.scheduledUntil).getDate(), 20);
+
+  // Web báo xa hơn số nhập tay -> giữ số web
+  const c2 = { scheduledUntil: new Date(2027, 0, 5).toISOString() };
+  applyManualSchedule(c2, { scheduledUntil: "2026-12-20" });
+  assert.equal(c2.scheduledManual, undefined);
+
+  store.set(7, { proxyExpiresAt: "", scheduledUntil: "" });
+  assert.deepEqual(store.get(7), {});
+  assert.equal(daysUntil("2026-12-05", now), -1);
+  assert.equal(normDate(" "), "");
+});
+
+import { formatUploadedError, parseUploadedError, canResumeDraft } from "../sheet/resume-plan.js";
+import { videoIdFromUrl } from "../sheet/yt-upload.js";
+
+test("trạng thái 'đã up' ghi rõ ID + bước và đọc ngược lại được", () => {
+  const s = formatUploadedError({ videoId: "AbCdEfGh_12", step: "b4", msg: "không thấy ô giờ" });
+  assert.match(s, /^❌ đã up \(bản nháp\) id=AbCdEfGh_12, lỗi ở bước lên lịch \[b4\]: không thấy ô giờ$/);
+  assert.deepEqual(parseUploadedError(s), { videoId: "AbCdEfGh_12", step: "b4" });
+  assert.equal(canResumeDraft(s), true);
+  assert.equal(canResumeDraft(formatUploadedError({ videoId: "AbCdEfGh_12", step: "b2", msg: "x" })), false, "b2 = file chưa lên đủ");
+  assert.equal(canResumeDraft(formatUploadedError({ step: "b4", msg: "x" })), false, "thiếu ID");
+  assert.equal(decideAction({ statusB: ST.DONE, statusC: s, outputExists: true }), "skip", "không tự chạy lại");
+  assert.equal(videoIdFromUrl("https://youtu.be/AbCdEfGh_12"), "AbCdEfGh_12");
+});
+
+test("upload-queue: lỗi sau khi up ghi ID + bước; job làm tiếp gọi runResume, không up lại", async () => {
+  const writes = [];
+  const calls = { up: 0, resume: [] };
+  const mk = () => createUploadQueue({
+    connect: async () => ({ browser: { isConnected: () => true }, page: { isClosed: () => false } }),
+    runUpload: async ({ onUploaded }) => { calls.up++; onUploaded(); const e = new Error("không tới được bước Hiển thị"); e.step = "b4"; e.videoId = "AbCdEfGh_12"; throw e; },
+    runResume: async (a) => { calls.resume.push(a); },
+    setUploadStatus: async (s, r, status) => writes.push(status),
+    now: () => new Date(2026, 11, 6, 8, 0), listFiles: () => [], sleepFn: async () => {}, idleCloseMs: 0,
+  });
+  const job = { sheetName: "K", gpmHost: "h", profileId: "p", videoPath: "v.mp4", overlaysDir: "o", title: "t", postTimes: "10:00", rowIndex: 2, sourceUrl: "u" };
+  await mk().enqueue(job);
+  const st = writes.at(-1);
+  assert.deepEqual(parseUploadedError(st), { videoId: "AbCdEfGh_12", step: "b4" });
+
+  await mk().enqueue({ ...job, resume: parseUploadedError(st) });
+  assert.equal(calls.up, 1, "không nạp lại file");
+  assert.equal(calls.resume.length, 1);
+  assert.equal(calls.resume[0].videoId, "AbCdEfGh_12");
+  assert.equal(calls.resume[0].fromStep, "b4");
+  assert.match(writes.at(-1), /^✅ lên lịch/);
+});

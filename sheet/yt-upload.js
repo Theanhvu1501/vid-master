@@ -8,7 +8,7 @@
 
 import fs from "fs";
 import path from "path";
-import { clickNextUntil, maxNextClicks, pageIo, walkError } from "./studio-wizard.js";
+import { clickNextUntil, maxNextClicks, pageIo, walkError, monetizationOffStep } from "./studio-wizard.js";
 
 // ─────────────────────────────────────────────────────────────
 // SELECTOR — sửa ở đây khi UI YouTube đổi
@@ -288,7 +288,44 @@ function formatScheduleForPicker(scheduleISO, locale) {
  * @param {string} [args.locale="vi"] - ngôn ngữ UI YouTube (để định dạng ngày/giờ picker).
  * @param {(msg:string)=>void} [args.log] - callback log.
  */
-export async function uploadAndSchedule({
+// Các bước có thể làm tiếp trên bản nháp đã có (không cần up lại file).
+export const STEP_LABEL = { b1: "nạp file video", b2: "đợi upload xong", b3: "thay thumbnail", b4: "lên lịch", b5: "bấm Xong" };
+/** Bước nào làm tiếp được bằng cách mở lại bản nháp: từ thay thumb trở đi (b2 hỏng = file chưa lên đủ). */
+export const canResumeFrom = (step) => step === "b3" || step === "b4" || step === "b5";
+
+// Gắn bước đang làm + ID video vào lỗi để hàng đợi ghi rõ "lỗi ở bước nào" và làm tiếp đúng bước đó.
+function tagError(e, st) {
+  const err = e instanceof Error ? e : new Error(String(e));
+  if (!err.step) err.step = st.step;
+  if (!err.videoId && st.videoId) err.videoId = st.videoId;
+  return err;
+}
+
+/** Đọc ID video (11 ký tự) từ link youtu.be / watch?v= đang hiện trong hộp thoại. Không thấy -> "". */
+export function videoIdFromUrl(u) {
+  const m = String(u || "").match(/(?:youtu\.be\/|[?&]v=|\/video\/)([\w-]{11})(?![\w-])/);
+  return m ? m[1] : "";
+}
+async function readVideoId(page, { tries = 20, intervalMs = 1500 } = {}) {
+  for (let i = 0; i < tries; i++) {
+    const href = await page.evaluate(() => {
+      const a = [...document.querySelectorAll('a[href*="youtu.be/"], a[href*="watch?v="]')].find((x) => x.offsetParent !== null);
+      return a ? a.href : "";
+    }).catch(() => "");
+    const id = videoIdFromUrl(href);
+    if (id) return id;
+    await sleep(intervalMs);
+  }
+  return "";
+}
+
+export async function uploadAndSchedule(args) {
+  const st = { step: "b1", videoId: "" };
+  try { return await uploadInner(args, st); }
+  catch (e) { throw tagError(e, st); }
+}
+
+async function uploadInner({
   page,
   videoPath,
   title,
@@ -301,7 +338,7 @@ export async function uploadAndSchedule({
   log = () => {},
   onUploaded = () => {}, // gọi khi video đã bắt đầu upload (để queue biết KHÔNG retry — tránh trùng)
   onStep = () => {},     // gọi ở mỗi mốc (để ghi ngược trạng thái vào Sheet)
-}) {
+}, st) {
   // Kiểm tra tham số đầu vào bắt buộc.
   if (!page) throw new Error("Thiếu page (trình duyệt GPM).");
   if (!videoPath) throw new Error("Thiếu videoPath.");
@@ -347,7 +384,11 @@ export async function uploadAndSchedule({
   if (!okVideo) throw new Error("Không nạp được file video — kiểm tra SEL.videoFileInput / SEL.selectFilesButton.");
   log("b1: đã nạp file video.");
   onUploaded(); // video đã lên YouTube (bản nháp) → từ đây lỗi thì KHÔNG retry để tránh trùng
+  st.step = "b2";
   await onStep("b1: đã tải file video");
+  // Ghi lại ID video để lỗi ở bước sau còn mở lại đúng bản nháp mà làm tiếp (không up lại).
+  st.videoId = await readVideoId(page, { tries: 10 });
+  log(st.videoId ? `b1: ID video = ${st.videoId}` : "b1: chưa đọc được ID video, sẽ thử lại sau khi upload xong");
   await humanPause(2000, 3200);
 
   // ══════════════════════════════════════════════════════════
@@ -357,6 +398,8 @@ export async function uploadAndSchedule({
   log("b2: đợi upload đạt 100%…");
   await waitUploadComplete(page);
   log("b2: upload xong.");
+  if (!st.videoId) { st.videoId = await readVideoId(page, { tries: 10 }); if (st.videoId) log(`b2: ID video = ${st.videoId}`); }
+  st.step = "b3";
   await onStep("b2: upload xong");
 
   // Tiêu đề: YouTube tự điền = tên file. Chỉ gõ đè khi có tiêu đề riêng (vd do AI viết) khác tên file.
@@ -374,10 +417,16 @@ export async function uploadAndSchedule({
   //   await humanType(page, SEL.description, description);
   // }
 
+  return await finishSteps({ page, thumbnailPath, scheduleISO, locale, monetized, log, onStep }, st);
+}
+
+// b3 → b4 → Xong: dùng chung cho upload mới và cho "làm tiếp bản nháp" (resumeDraft).
+async function finishSteps({ page, thumbnailPath, scheduleISO, locale = "vi", monetized = false, log = () => {}, onStep = () => {}, skipThumb = false }, st) {
   // ══════════════════════════════════════════════════════════
   // b3: THAY THUMBNAIL
   // ══════════════════════════════════════════════════════════
-  if (thumbnailPath) {
+  st.step = "b3";
+  if (thumbnailPath && !skipThumb) {
     log("b3: thay thumbnail…");
     await humanPause();
     // Nạp ảnh thumbnail: thử input ẩn của thumbnail, fallback nút thêm ảnh.
@@ -402,6 +451,7 @@ export async function uploadAndSchedule({
   // ══════════════════════════════════════════════════════════
   // b4: LÊN LỊCH
   // ══════════════════════════════════════════════════════════
+  st.step = "b4";
   log(`b4: lên lịch ${scheduleISO}…`);
   await humanPause();
   // Tới bước "Hiển thị" (Visibility) — nơi có tuỳ chọn lên lịch.
@@ -409,12 +459,20 @@ export async function uploadAndSchedule({
   // được, hoặc bị chặn nếu chưa qua bước đó → đi từng bước bằng Next cho tới khi thấy ô "Lên lịch".
   const io = pageIo(page);
   const atVisibility = async () => !!(await page.$(SEL.scheduleRadio)) && (await io.visible(SEL.scheduleRadio));
+  // Kênh thường: thử nhảy thẳng. Không tới được (kênh thực ra đã BKT nhưng cờ "Kênh BKT" đang tắt, hoặc
+  // bước Kiếm tiền chặn nhảy) -> tự đi từng bước bằng Next; gặp bước Kiếm tiền thì đặt = Tắt. Không phụ thuộc cờ nữa.
   if (!monetized) {
-    const jumped = await existClick(page, SEL.stepReview, { maxTries: 60, label: "bước Hiển thị", log });
-    if (!jumped && !(await atVisibility())) throw new Error("Không tới được bước Hiển thị — kiểm tra SEL.stepReview.");
-  } else {
-    log("b4: kênh BKT — đi qua từng bước bằng Next…");
-    const w = await clickNextUntil(io, { isTarget: atVisibility, maxSteps: maxNextClicks({ monetized }), label: "bước Hiển thị", log });
+    await existClick(page, SEL.stepReview, { maxTries: 20, label: "bước Hiển thị", log });
+    for (let i = 0; i < 6 && !(await atVisibility()); i++) await sleep(500);
+  }
+  if (!(await atVisibility())) {
+    log(monetized
+      ? "b4: kênh BKT — đi qua từng bước bằng Next (bước Kiếm tiền đặt = Tắt)…"
+      : "b4: không nhảy thẳng được tới bước Hiển thị (có thể kênh có bước Kiếm tiền) — đi từng bước bằng Next…");
+    const w = await clickNextUntil(io, {
+      isTarget: atVisibility, maxSteps: maxNextClicks({ monetized: true }), label: "bước Hiển thị", log,
+      beforeNext: monetizationOffStep(page, { log }),
+    });
     log(`b4: ${w.clicks} lần Next, các bước: ${w.steps.join(" → ") || "(không rõ)"}`);
     if (!w.reached) throw new Error(walkError(w, "bước Hiển thị", { monetized }));
   }
@@ -423,10 +481,12 @@ export async function uploadAndSchedule({
   const { timeStr } = formatScheduleForPicker(scheduleISO, locale);
   log(`b4: chỉ đặt GIỜ="${timeStr}" (ngày để mặc định của YouTube).`);
   // Mở/chọn khối "Lên lịch".
-  await existClick(page, SEL.scheduleRadio, { maxTries: 30, label: "ô Lên lịch", log });
+  if (!(await existClick(page, SEL.scheduleRadio, { maxTries: 30, label: "ô Lên lịch", log })))
+    throw new Error("Không thấy ô Lên lịch ở bước Hiển thị.");
   await humanPause(1000, 1800);
   // Nhập GIỜ — XOÁ dữ liệu cũ trước rồi mới gõ.
-  await clearAndType(page, SEL.timePickerInput, timeStr, { label: "ô giờ", log });
+  if (!(await clearAndType(page, SEL.timePickerInput, timeStr, { label: "ô giờ", log })))
+    throw new Error("Không thấy ô nhập giờ lịch.");
   await humanPause(400, 900);
   await page.keyboard.press("Enter");
   log("b4: đã đặt giờ.");
@@ -441,9 +501,11 @@ export async function uploadAndSchedule({
   // ══════════════════════════════════════════════════════════
   // HOÀN TẤT — bấm Xong + đóng các hộp thoại có thể hiện
   // ══════════════════════════════════════════════════════════
+  st.step = "b5";
   await humanPause();
   // Bấm "Xong" để lưu.
-  await existClick(page, SEL.doneButton, { maxTries: 60, label: "nút Xong", log });
+  if (!(await existClick(page, SEL.doneButton, { maxTries: 60, label: "nút Xong", log })))
+    throw new Error("Không thấy nút Xong để lưu lịch.");
   // Nếu hiện hộp thoại cảnh báo tiền-kiểm → bấm nút xác nhận (không phải lúc nào cũng có).
   await existClick(page, SEL.prechecksWarningPrimary, {
     intervalMs: 1000,
@@ -460,4 +522,50 @@ export async function uploadAndSchedule({
   });
   log("✅ Xong video này.");
   return { ok: true };
+}
+
+// ══════════════════════════════════════════════════════════
+// LÀM TIẾP BẢN NHÁP — video đã lên YouTube nhưng hỏng ở bước thumb/lên lịch.
+// Mở lại đúng bản nháp theo ID rồi chạy tiếp từ bước lỗi; KHÔNG nạp lại file video (không tạo bản trùng).
+// ══════════════════════════════════════════════════════════
+async function openDraftDialog(page, videoId, log) {
+  const dialogOpen = async () => {
+    const e = await page.$("#next-button, ytcp-uploads-dialog #step-badge-0");
+    return !!e && (await e.isVisible().catch(() => false));
+  };
+  // Cách 1: trang Nội dung -> bấm vào tiêu đề bản nháp (Studio mở lại đúng hộp thoại upload nhiều bước).
+  await page.goto("https://studio.youtube.com", { waitUntil: "domcontentloaded", timeout: 60_000 });
+  await humanPause(1500, 2500);
+  if (await existClick(page, "#menu-item-1", { maxTries: 40, label: "menu Nội dung", log })) {
+    await humanPause(2000, 3000);
+    const link = `a#video-title[href*="/video/${videoId}/"]`;
+    if (await existClick(page, link, { maxTries: 30, label: `bản nháp ${videoId}`, log })) {
+      for (let i = 0; i < 30 && !(await dialogOpen()); i++) await sleep(500);
+      if (await dialogOpen()) return;
+    }
+  }
+  // Cách 2: mở thẳng trang sửa của video.
+  log(`… không mở được bản nháp từ trang Nội dung, thử mở thẳng /video/${videoId}/edit`);
+  await page.goto(`https://studio.youtube.com/video/${videoId}/edit`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+  for (let i = 0; i < 40 && !(await dialogOpen()); i++) await sleep(500);
+  if (!(await dialogOpen())) throw new Error(`Không mở được hộp thoại của bản nháp ${videoId} (bản nháp có thể đã bị xoá hoặc đã lên lịch).`);
+}
+
+/**
+ * Làm tiếp một video đã up (bản nháp) từ bước bị lỗi.
+ * @param {{page, videoId:string, fromStep:"b3"|"b4"|"b5", thumbnailPath?, scheduleISO, locale?, monetized?, log?, onStep?}} args
+ */
+export async function resumeDraft({ page, videoId, fromStep = "b4", thumbnailPath, scheduleISO, locale = "vi", monetized = false, log = () => {}, onStep = () => {} }) {
+  const st = { step: fromStep, videoId };
+  try {
+    if (!page) throw new Error("Thiếu page (trình duyệt GPM).");
+    if (!videoId) throw new Error("Thiếu ID video của bản nháp.");
+    if (!scheduleISO) throw new Error("Thiếu scheduleISO.");
+    if (thumbnailPath && !fs.existsSync(thumbnailPath)) thumbnailPath = null;
+    log(`↻ Làm tiếp bản nháp ${videoId} từ bước ${STEP_LABEL[fromStep] || fromStep} (không up lại file)…`);
+    await openDraftDialog(page, videoId, log);
+    await onStep(`↻ đã mở bản nháp ${videoId}`);
+    await humanPause(1500, 2500);
+    return await finishSteps({ page, thumbnailPath, scheduleISO, locale, monetized, log, onStep, skipThumb: fromStep !== "b3" }, st);
+  } catch (e) { throw tagError(e, st); }
 }

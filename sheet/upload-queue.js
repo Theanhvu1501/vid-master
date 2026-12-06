@@ -13,9 +13,9 @@ import fs from "fs";
 import { connectProfile, closeProfile } from "./gpm-client.js";
 import { findThumbnailForVideo } from "./thumb-match.js";
 import { assignTomorrowSlots, formatSchedule } from "./schedule-slots.js";
-import { uploadAndSchedule } from "./yt-upload.js";
+import { uploadAndSchedule, resumeDraft } from "./yt-upload.js";
 import { captureContentPage } from "./yt-capture.js";
-import { ST } from "./resume-plan.js";
+import { ST, formatUploadedError } from "./resume-plan.js";
 
 /**
  * Chuẩn bị 1 job (thuần, test được): tìm thumbnail trong overlays theo title + cấp slot lịch.
@@ -40,6 +40,7 @@ export function createUploadQueue({
   connect = connectProfile,
   closeConn = closeProfile,
   runUpload = uploadAndSchedule,
+  runResume = resumeDraft,             // làm tiếp bản nháp đã up (job.resume = { videoId, step })
   now = () => new Date(),
   listFiles = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } },
   log = () => {},
@@ -241,8 +242,9 @@ export function createUploadQueue({
   // chưa gửi byte nào lên YouTube. Ghi ⏸ vào cột C thay vì để nguyên "⏳ đang upload":
   // decideAction coi ⏳ là "có thể đã upload dở" nên sẽ bỏ qua vĩnh viễn, còn ⏸ thì
   // lượt sau nhặt lại qua nhánh upload-wait mà không tính vào uploadAttempts.
-  async function markWaiting(sheetName, rowIndex, title, sourceUrl, msg) {
-    const text = `${ST.WAIT_UPLOAD} ${msg}`;
+  async function markWaiting(sheetName, rowIndex, title, sourceUrl, msg, resume = null) {
+    // Làm tiếp bản nháp mà chưa chạy được: giữ trạng thái "đã up … id=…" (⏸ sẽ làm lượt sau up lại file -> bản trùng).
+    const text = resume?.videoId ? formatUploadedError({ videoId: resume.videoId, step: resume.step, msg: `chưa làm tiếp được (${msg})` }) : `${ST.WAIT_UPLOAD} ${msg}`;
     results.push({ sheetName, title, ok: false, error: msg, waiting: true });
     emitUpload(sheetName, text, { title, ok: false, url: sourceUrl });
     await writeStatus(sheetName, rowIndex, text);
@@ -250,7 +252,7 @@ export function createUploadQueue({
   }
 
   async function runJob(job) {
-    const { sheetName, gpmHost, profileId, videoPath, overlaysDir, title, postTimes, locale, rowIndex, sourceUrl, monetized = false, customTitle: jobCustomTitle = "" } = job;
+    const { sheetName, gpmHost, profileId, videoPath, overlaysDir, title, postTimes, locale, rowIndex, sourceUrl, monetized = false, customTitle: jobCustomTitle = "", resume = null } = job;
     lastProfile.set(sheetName, { gpmHost, profileId });
 
     // ── Giai đoạn CHUẨN BỊ ────────────────────────────────────────────────────
@@ -275,16 +277,17 @@ export function createUploadQueue({
       // và decideAction trả "skip" — video bị bỏ quên chứ không hề "chờ lượt sau".
       if (!scheduleISO) {
         log(`[${sheetName}] hết slot ngày mai — để chờ: ${title}`);
-        await markWaiting(sheetName, rowIndex, title, sourceUrl, "hết slot ngày mai");
+        await markWaiting(sheetName, rowIndex, title, sourceUrl, "hết slot ngày mai", resume);
         return;
       }
 
       log(`[${sheetName}] upload "${title}" → lịch ${scheduleISO}${thumbnailPath ? "" : " (⚠ không thấy thumb)"}`);
-      emitUpload(sheetName, "⏳ đang upload", { title, url: sourceUrl });
-      await writeStatus(sheetName, rowIndex, "⏳ đang upload");
+      const busy = resume?.videoId ? `⏳ đang làm tiếp bản nháp ${resume.videoId}` : "⏳ đang upload";
+      emitUpload(sheetName, busy, { title, url: sourceUrl });
+      await writeStatus(sheetName, rowIndex, busy);
       ({ page } = await getConn(gpmHost, profileId));
     } catch (e) {
-      await markWaiting(sheetName, rowIndex, title, sourceUrl, String(e?.message || e).slice(0, 200));
+      await markWaiting(sheetName, rowIndex, title, sourceUrl, String(e?.message || e).slice(0, 200), resume);
       return;
     }
 
@@ -314,11 +317,18 @@ export function createUploadQueue({
           conns.delete(profileId);
           ({ page } = await getConn(gpmHost, profileId));
         }
-        await runUpload({
-          page, videoPath, title, customTitle, thumbnailPath, scheduleISO, locale, monetized, log,
-          onUploaded: () => { uploaded = true; },
-          onStep,
-        });
+        if (resume?.videoId) {
+          // Làm tiếp bản nháp đã có: không nạp file -> không tạo bản trùng, nên thử lại nhiều lần vẫn an toàn.
+          await runResume({
+            page, videoId: resume.videoId, fromStep: resume.step || "b4", thumbnailPath, scheduleISO, locale, monetized, log, onStep,
+          });
+        } else {
+          await runUpload({
+            page, videoPath, title, customTitle, thumbnailPath, scheduleISO, locale, monetized, log,
+            onUploaded: () => { uploaded = true; },
+            onStep,
+          });
+        }
         lastErr = null;
         break;
       } catch (e) {
@@ -337,10 +347,18 @@ export function createUploadQueue({
 
     if (lastErr) {
       const msg = String(lastErr?.message || lastErr).slice(0, 200);
-      results.push({ sheetName, title, ok: false, error: msg });
-      emitUpload(sheetName, `❌ lỗi: ${msg}`, { title, ok: false, url: sourceUrl });
-      await writeStatus(sheetName, rowIndex, `❌ lỗi: ${msg}`);
-      log(`❌ [${sheetName}] ${title}: ${msg}`);
+      // Đã nạp file lên YouTube rồi mới lỗi (thumb/lịch/bước BKT…): bản nháp ĐÃ có trên kênh.
+      // Ghi trạng thái riêng để lượt sau KHÔNG tự upload lại (trước đây ghi "❌ lỗi:" nên lượt
+      // sau coi là lỗi upload thường và up lại tới 3 lần -> 1 video thành 4-5 bản trên kênh).
+      const onYoutube = uploaded || !!resume?.videoId; // bản nháp đã có trên kênh
+      const videoId = lastErr?.videoId || resume?.videoId || "";
+      const step = lastErr?.step || resume?.step || "";
+      const status = onYoutube ? formatUploadedError({ videoId, step, msg }) : `❌ lỗi: ${msg}`;
+      results.push({ sheetName, title, ok: false, error: onYoutube ? status.replace(/^❌\s*/, "") : msg });
+      emitUpload(sheetName, status, { title, ok: false, url: sourceUrl });
+      await writeStatus(sheetName, rowIndex, status);
+      log(`❌ [${sheetName}] ${title}: ${msg}${onYoutube ? ` (video ĐÃ lên YouTube dạng bản nháp${videoId ? " " + videoId : ""} — bấm Thử lại để làm tiếp từ bước lỗi, không up lại)` : ""}`);
+      if (onYoutube && sourceUrl) ch.scheduledUrls.add(sourceUrl); // trong lượt này cũng không enqueue lại
       return;
     }
 

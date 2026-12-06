@@ -5550,7 +5550,7 @@ async function runConcat() {
       span.title = s2 === "searching" ? "Đang hỏi nhà cung cấp proxy…" : s2 === "notfound" ? "Không nhà cung cấp nào có IP này" : "Chưa tra được hạn";
     } else {
       span.className = "cv-px " + (d <= 3 ? "bad" : d <= 7 ? "warn" : "ok");
-      span.textContent = d <= 0 ? "Hết hạn" : short ? d + " ngày" : "Còn " + d + " ngày";
+      span.textContent = (d <= 0 ? "Hết hạn" : short ? d + " ngày" : "Còn " + d + " ngày") + (wc.proxyManual ? " ✎" : "");
       span.title = "Hết hạn " + (wc.proxyExpiresAt ? new Date(wc.proxyExpiresAt).toLocaleDateString("vi-VN") : "") + (wc.proxyExpiryProvider ? " · " + wc.proxyExpiryProvider : "");
     }
     return span;
@@ -5562,6 +5562,10 @@ async function runConcat() {
     const wc = window.ChannelConfigUI?.get(c.name);
     const vs = wc?.videoStats || {};
     tr.classList.toggle("cv-current", selectedName === c.name);
+    // Kênh BKT (đã bật kiếm tiền): tô màu riêng + nhãn để dễ theo dõi
+    tr.classList.toggle("cv-bkt", !!wc?.monetized);
+    if (!c.row.bkt) { c.row.bkt = Object.assign(document.createElement("span"), { className: "bkt-tag", textContent: "BKT", title: "Kênh đã bật kiếm tiền" }); c.row.strong.after(c.row.bkt); }
+    c.row.bkt.style.display = wc?.monetized ? "" : "none";
     if (selectedName === c.name) tr.setAttribute("aria-current", "true"); else tr.removeAttribute("aria-current");
     const act = activityText(c);
     sub.textContent = (wc?.renderMode ? (wc.renderMode + " · ") : "") + (act.busy || act.err ? act.text : (wc?.uploadEnabled === false ? "chỉ render" : "tự upload"));
@@ -5570,7 +5574,7 @@ async function runConcat() {
     warn.style.display = nw ? "" : "none"; warn.textContent = nw ? "⚠ " + nw : "";
     warn.title = nw ? wc.warnings.map((x) => x.message).join(String.fromCharCode(10)) : "";
     sw.setAttribute("aria-checked", String(!!c.enabled)); sw.setAttribute("aria-label", "Bật kênh " + c.name);
-    tdPx.replaceChildren(wc && wc.proxy ? proxyPill(wc, true) : Object.assign(document.createElement("span"), { textContent: "—", className: "muted" }));
+    tdPx.replaceChildren(wc && (wc.proxy || wc.proxyManual) ? proxyPill(wc, true) :Object.assign(document.createElement("span"), { textContent: "—", className: "muted" }));
     const perDay = vs.perDay ?? c.videosPerDay ?? 0, today = vs.today ?? 0;
     tdToday.replaceChildren(Object.assign(document.createElement("b"), { textContent: String(today) }), Object.assign(document.createElement("span"), { textContent: "/" + perDay }));
     tdToday.classList.toggle("full", perDay > 0 && today >= perDay);
@@ -5627,7 +5631,7 @@ async function runConcat() {
       const posted = document.createElement("span");
       posted.textContent = `đã đăng ${wc.videoStats?.posted ?? 0}/${wc.videoStats?.total ?? 0} video`;
       c.el.xinfo.append(posted);
-      if (wc.proxy) {
+      if (wc.proxy || wc.proxyManual) {
         const px = document.createElement("span");
         const d = wc.proxyDaysLeft;
         px.className = d == null ? "" : d <= 3 ? "px-bad" : d <= 7 ? "px-warn" : "px-ok";
@@ -5665,7 +5669,8 @@ async function runConcat() {
     const wc = window.ChannelConfigUI?.get(c.name), vs = wc?.videoStats || {};
     // Sub text giống web: owner · máy · hôm nay x/y · z lỗi · đã đăng a/b video
     const subParts = [
-      wc?.proxy ? (wc.proxyDaysLeft == null ? "Proxy chưa rõ hạn" : wc.proxyDaysLeft <= 0 ? "Proxy hết hạn" : "Proxy còn " + wc.proxyDaysLeft + " ngày") : "",
+      wc?.monetized ? "💰 BKT" : "",
+      wc?.proxy || wc?.proxyManual ? (wc.proxyDaysLeft == null ? "Proxy chưa rõ hạn" : wc.proxyDaysLeft <= 0 ? "Proxy hết hạn" : "Proxy còn " + wc.proxyDaysLeft + " ngày") : "",
       // Hai con số khác nghĩa: "đã làm" = đã render hôm nay (đúng thứ chặn việc tải thêm), "đã up" = đã lên lịch hôm nay.
       "hôm nay: đã làm " + (c.countToday || 0) + "/" + (vs.perDay ?? c.videosPerDay ?? 0) + ", đã up " + (vs.today || 0),
       vs.errors ? vs.errors + " lỗi" : "",
@@ -5733,12 +5738,23 @@ async function runConcat() {
     if (!total) { appToast("Không có video nào để thao tác", { kind: "warn" }); return; }
     const W = {
       reset: ["Làm lại từ đầu", "Trạng thái tải, render và upload sẽ bị xóa: app sẽ tải và render lại video này.", false],
-      "retry-upload": ["Đăng lại", "Chỉ áp cho video đã render mà upload bị lỗi.", false],
+      "retry-upload": ["Đăng lại", "Chỉ áp cho video lỗi upload. Video đã lên YouTube (Đã up, chưa xong) sẽ được làm tiếp từ bước lỗi trên chính bản nháp đó, không up lại file.", false],
       delete: ["Xóa khỏi danh sách", "Video bị xóa khỏi danh sách của kênh (không xóa trên YouTube).", true],
     }[action];
     if (!W) return;
     const ok = await window.appConfirm({ title: `${W[0]} ${total} video?`, message: ids.length ? `${ids.length} video đã chọn trong kênh ${c.name}.` : `Cả nhóm đang lọc của kênh ${c.name}.`, detail: W[1], confirmText: W[0], danger: W[2] });
     if (!ok) return;
+    // Đăng lại: đi qua đường thử lại của app (không để web xoá trạng thái): video "Đã up, chưa xong" được
+    // làm tiếp đúng bản nháp từ bước lỗi; video lỗi trước khi up thì up lại như cũ. Không tạo bản trùng.
+    if (action === "retry-upload") {
+      const pool = ids.length ? v.rows.filter((r) => v.sel.has(r.rowIndex)) : VL().filterRows(v.rows, v.f, "");
+      const urls = pool.filter((r) => ["upload-error", "draft"].includes(VL().stateOf(r))).map((r) => String(r.url).trim()).filter(Boolean);
+      if (!urls.length) { appToast("Không có video lỗi upload nào trong nhóm này", { kind: "warn" }); return; }
+      v.sel.clear();
+      const fake = { disabled: false, textContent: "" };
+      await retryFailedVideos(c, urls, fake, host);
+      return;
+    }
     v.busy = true; paintUrlList(c, host);
     try {
       const r = await window.electronAPI.sheet.videosAction({ sheetName: c.name, action, ids: ids.length ? ids : undefined, filter: ids.length ? undefined : v.f });
@@ -5786,6 +5802,16 @@ async function runConcat() {
   function paintUrlList(c, host) {
     if (!host || !VL()) return;
     const v = urlStateOf(c.name);
+    // Giữ vị trí cuộn: vẽ lại (tick chọn video, nạp lại khi có trạng thái mới…) tạo bảng mới có scrollTop = 0,
+    // nên trước đây click video thứ 15-20 là bảng nhảy về đầu. Lưu cuộn của bảng + khung chứa rồi trả lại sau khi vẽ.
+    const oldTbl = host.querySelector(".vl-tbl");
+    const keepTbl = oldTbl ? oldTbl.scrollTop : 0;
+    const keepUp = [];
+    for (let p = host.parentElement; p; p = p.parentElement) if (p.scrollTop > 0) keepUp.push([p, p.scrollTop]);
+    const restoreScroll = () => {
+      const t = host.querySelector(".vl-tbl"); if (t && keepTbl) t.scrollTop = keepTbl;
+      for (const [p, y] of keepUp) p.scrollTop = y;
+    };
     host.textContent = "";
     if (v.rows === null) {
       const d = document.createElement("div"); d.className = "vl-note";
@@ -5898,7 +5924,11 @@ async function runConcat() {
     pager.append(prev, info, next);
     const panel = v.panelMode ? buildImportPanel(c, host, v) : null;
     host.append(head, bar, acts, scope, box, pager);
-    if (panel) { host.append(panel); if (v.panelMode === "paste") { const t = panel.querySelector("textarea"); if (t) t.focus(); } }
+    // Đổi trang/bộ lọc/ô tìm thì về đầu bảng; còn lại (tick, nạp lại) giữ nguyên chỗ đang xem.
+    const ctx = `${v.f}|${v.q}|${v.page}`;
+    if (host.dataset.vlCtx === ctx) restoreScroll(); else for (const [p, y] of keepUp) p.scrollTop = y;
+    host.dataset.vlCtx = ctx;
+    if (panel) { host.append(panel); if (v.panelMode === "paste") { const t = panel.querySelector("textarea"); if (t) t.focus({ preventScroll: true }); } }
   }
   // Web thêm/xóa/làm lại video hoặc app vừa ghi trạng thái: danh sách đang mở phải nạp lại
   function refreshUrlListIfOpen() {

@@ -1504,6 +1504,13 @@ tr.cv-row:hover td { background: var(--bg-hover); }
 tr.cv-row:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
 tr.cv-current td { background: rgba(var(--accent-rgb), .10); box-shadow: inset 3px 0 0 var(--accent-primary); }
 tr.cv-current td + td { box-shadow: none; }
+/* Kênh BKT (đã bật kiếm tiền): nền vàng nhạt + vạch vàng bên trái + nhãn BKT */
+tr.cv-bkt td, tr.cd-bkt td { background: rgba(250, 176, 5, .08); }
+tr.cv-bkt td:first-child, tr.cd-bkt td:first-child { box-shadow: inset 4px 0 0 #fab005; }
+tr.cv-bkt:hover td, tr.cd-bkt:hover td { background: rgba(250, 176, 5, .16); }
+tr.cv-bkt.cv-current td { background: rgba(250, 176, 5, .20); }
+.bkt-tag { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 700; letter-spacing: .3px; color: #3b2a00; background: #fab005; vertical-align: middle; }
+.ccu-manual.bkt { border-left: 3px solid #fab005; padding-left: 10px; }
 .cv-name { display: flex; align-items: center; gap: 8px; }
 .cv-name strong { font-weight: 600; overflow-wrap: anywhere; }
 .cv-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }

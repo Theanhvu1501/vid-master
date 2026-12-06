@@ -12,7 +12,7 @@ import pLimit from "p-limit";
 import XLSX from "xlsx";
 import { connectProfile, closeProfile } from "./gpm-client.js";
 import { splitPostTimes, toStudioTime, lastScheduledSlot } from "./schedule-slots.js";
-import { clickNextUntil, maxNextClicks, pageIo, walkError } from "./studio-wizard.js";
+import { clickNextUntil, maxNextClicks, pageIo, walkError, monetizationOffStep } from "./studio-wizard.js";
 
 // ============================================================================
 // Helpers
@@ -278,9 +278,12 @@ async function changeThumbsOne(page, o, p, log) {
       await randomDelay(3000, 4000);
       const io = pageIo(page);
       const monetized = !!(p.monetized ?? o.monetized);
-      const max = maxNextClicks({ monetized });
+      // Luôn cho đủ số lần Next của kênh BKT: kênh đã bật kiếm tiền nhưng cờ "Kênh BKT" tắt vẫn có thêm bước Kiếm tiền.
+      const max = maxNextClicks({ monetized: true });
+      // Chỉ khi Next bị KHOÁ ở bước Kiếm tiền mới đặt = Tắt (không đụng vào video đã bật kiếm tiền mà vẫn đi tiếp được).
+      const onBlocked = monetizationOffStep(page, { log });
       // Tới bước "Yếu tố video" (nơi có nút Nhập từ video) rồi gắn end screen.
-      const toElements = await clickNextUntil(io, { isTarget: async () => await io.visible("#import-from-video-button"), maxSteps: max, label: "bước Yếu tố video", log });
+      const toElements = await clickNextUntil(io, { isTarget: async () => await io.visible("#import-from-video-button"), maxSteps: max, label: "bước Yếu tố video", log, onBlocked });
       if (!toElements.reached) throw new Error(walkError(toElements, "bước Yếu tố video", { monetized }));
       await page.click("#import-from-video-button");
       await randomDelay(1000, 2000);
@@ -290,7 +293,7 @@ async function changeThumbsOne(page, o, p, log) {
       await page.click("#save-button");
       await randomDelay(1000, 2000);
       // Tới nút Xong: bấm Next cho tới khi nút Xong hiện và dùng được (kênh BKT có thêm bước, nên số lần Next khác nhau).
-      const toDone = await clickNextUntil(io, { isTarget: async () => (await io.visible("#done-button")) && (await io.enabled("#done-button")), maxSteps: max, label: "nút Xong", log });
+      const toDone = await clickNextUntil(io, { isTarget: async () => (await io.visible("#done-button")) && (await io.enabled("#done-button")), maxSteps: max, label: "nút Xong", log, onBlocked });
       log(`   ${toElements.clicks + toDone.clicks} lần Next · ${[...toElements.steps, ...toDone.steps].join(" → ") || "(không rõ bước)"}`);
       if (!toDone.reached) throw new Error(walkError(toDone, "nút Xong", { monetized }));
       await page.click("#done-button");
@@ -380,11 +383,12 @@ async function scheduleOne(page, o, p, log) {
     await randomDelay(1000, 2000);
     // Kênh BKT: sau khi bấm Schedule có thể hiện hộp thoại chặn (chưa rõ là hộp thoại nào). Không đoán nút để bấm:
     // đọc nguyên văn hộp thoại rồi dừng với thông báo rõ ràng, để lần sau biết chính xác bước nào chặn.
-    if (p.monetized ?? o.monetized) {
+    // Kiểm với MỌI kênh: kênh đã bật kiếm tiền nhưng cờ "Kênh BKT" đang tắt cũng có thể gặp hộp thoại này.
+    {
       const dlg = await page.$(DIALOG_OPEN);
       if (dlg && (await dlg.isVisible().catch(() => false))) {
         const text = ((await dlg.innerText().catch(() => "")) || "").replace(/\s+/g, " ").trim().slice(0, 200);
-        throw new Error(`kênh BKT: có hộp thoại chặn sau khi bấm Schedule — "${text || "(không đọc được nội dung)"}". Hãy xử lý tay một lần rồi chạy lại.`);
+        throw new Error(`có hộp thoại chặn sau khi bấm Schedule (thường gặp ở kênh đã bật kiếm tiền) — "${text || "(không đọc được nội dung)"}". Hãy gửi nội dung này để chỉnh, hoặc xử lý tay rồi chạy lại.`);
       }
     }
   }

@@ -1,6 +1,6 @@
 import path from "path";
 import { todayStr, computeRemaining, recordRendered, remainingFrom } from "./runner-state.js";
-import { decideAction, skipText, ST, MAX_ATTEMPTS } from "./resume-plan.js";
+import { decideAction, skipText, ST, MAX_ATTEMPTS, isUploadedError, canResumeDraft, parseUploadedError } from "./resume-plan.js";
 import { describeDownloadError } from "./download-error.js";
 import { getEntry, setEntry, clearEntry } from "./resume-state.js";
 import { normalizeProxy } from "./proxy.js";
@@ -658,6 +658,19 @@ export function createSheetRunner(deps) {
         skipped.push({ url, reason: "đã lên lịch rồi" });
         continue;
       }
+      // Video đã lên YouTube (bản nháp) rồi mới lỗi: KHÔNG up lại file (sẽ thành bản trùng).
+      // Có ID + lỗi ở bước thumb/lên lịch -> làm tiếp đúng bản nháp đó từ bước lỗi; không thì phải làm tay.
+      let resume = null;
+      if (isUploadedError(row.uploadStatus)) {
+        if (!canResumeDraft(row.uploadStatus)) {
+          const p = parseUploadedError(row.uploadStatus);
+          skipped.push({ url, reason: !p?.videoId
+            ? "video đã lên YouTube nhưng app không có ID bản nháp — xử lý tay trong Studio để tránh up trùng"
+            : "video hỏng lúc đang tải file lên — xoá bản nháp trên Studio rồi bấm Làm lại" });
+          continue;
+        }
+        resume = parseUploadedError(row.uploadStatus);
+      }
       // Upload còn tiếp tục chạy sau khi runNow() trả về (cờ `running` đã tắt) -> phải hỏi
       // hàng đợi, không thì cùng một video bị enqueue hai lần.
       if (uploadQueue.hasPending?.(name, url)) {
@@ -673,7 +686,7 @@ export function createSheetRunner(deps) {
         skipped.push({ url, reason: "file đã render không còn trên đĩa" });
         continue;
       }
-      candidates.push({ url, row, entry });
+      candidates.push({ url, row, entry, resume });
     }
 
     if (!candidates.length) {
@@ -687,17 +700,20 @@ export function createSheetRunner(deps) {
     // đã lên lịch".
     uploadQueue.beginRun?.();
     try {
-      for (const { url, row, entry } of candidates) {
+      for (const { url, row, entry, resume } of candidates) {
         // Người dùng chủ động đăng lại -> video phải có lại đủ lượt thử tự động.
         const rs2 = resumeStore.load();
         setEntry(rs2, name, url, { uploadAttempts: 0 });
         resumeStore.save(rs2);
         // Ghi ý định TRƯỚC khi enqueue: tắt app giữa chừng thì lượt sau vẫn thấy ⏸ mà nhặt
         // lại qua nhánh upload-wait (không tính lượt).
-        try {
-          await sheetsApi.setUploadStatus(name, row.rowIndex, RETRY_INTENT);
-        } catch { /* ignore */ }
-        emit({ type: "upload-status", channel: name, status: RETRY_INTENT, title: entry.title, url });
+        // Làm tiếp bản nháp: GIỮ nguyên trạng thái "❌ đã up … id=…" cho tới khi xong (tắt app giữa chừng vẫn
+        // còn ID để làm tiếp; ghi ⏸ là mất ID và lượt sau sẽ up lại file -> bản trùng).
+        const intent = resume ? `↻ làm tiếp bản nháp ${resume.videoId} từ bước ${resume.step}` : RETRY_INTENT;
+        if (!resume) {
+          try { await sheetsApi.setUploadStatus(name, row.rowIndex, RETRY_INTENT); } catch { /* ignore */ }
+        }
+        emit({ type: "upload-status", channel: name, status: intent, title: entry.title, url });
         uploadQueue.enqueue({
           sheetName: name,
           gpmHost: config.gpmHost,
@@ -712,6 +728,7 @@ export function createSheetRunner(deps) {
           sourceUrl: url,
           customTitle: String(entry.aiTitle || ""),
           ai: aiOfChannel(ch),
+          ...(resume ? { resume: { videoId: resume.videoId, step: resume.step } } : {}),
         });
       }
       // Để tin báo riêng của kênh (ảnh + kết quả) vẫn chạy như một lượt bình thường.

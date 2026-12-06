@@ -93,7 +93,7 @@ test("walkError: nội dung hướng dẫn khác nhau giữa kênh thường và
   const bkt = walkError(res, "bước Hiển thị", { monetized: true });
   const normal = walkError(res, "bước Hiển thị", { monetized: false });
   assert.match(bkt, /Kiếm tiền/);
-  assert.match(bkt, /bảng đánh giá/);
+  assert.match(bkt, /Kiếm tiền = Tắt/);
   assert.match(normal, /Kênh BKT/, "kênh thường bị khoá thì gợi ý bật cờ Kênh BKT trong Sheet");
   assert.match(walkError({ ...res, reason: "max" }, "nút Xong", { monetized: false }), /bật "Kênh BKT"/);
   assert.match(walkError({ ...res, reason: "no-next" }, "nút Xong", { monetized: true }), /hết nút Next/);

@@ -6,16 +6,17 @@
   // [khóa, nhãn] theo thứ tự hiện trong bộ lọc và dải số liệu
   const FILTERS = [
     ["all", "Tất cả"], ["new", "Chưa làm"], ["downloaded", "Đã tải"], ["todo", "Chờ upload"], ["uploading", "Đang upload"],
-    ["waiting", "Đang chờ"], ["scheduled", "Đã lên lịch"], ["upload-error", "Lỗi upload"], ["failed", "Lỗi tải/render"], ["skipped", "Bỏ qua"],
+    ["waiting", "Đang chờ"], ["scheduled", "Đã lên lịch"], ["draft", "Đã up, chưa xong"], ["upload-error", "Lỗi upload"], ["failed", "Lỗi tải/render"], ["skipped", "Bỏ qua"],
   ];
   const LABEL = Object.fromEntries(FILTERS);
   // màu chip: ok = xanh, err = đỏ, warn = vàng, brand = cam, "" = trung tính
-  const TONE = { scheduled: "ok", "upload-error": "err", failed: "err", skipped: "err", uploading: "brand", waiting: "warn", todo: "brand", downloaded: "", new: "" };
+  const TONE = { draft: "warn", scheduled: "ok", "upload-error": "err", failed: "err", skipped: "err", uploading: "brand", waiting: "warn", todo: "brand", downloaded: "", new: "" };
 
   /** Một dòng { status, uploadStatus } -> khóa trạng thái. Thứ tự kiểm tra giống trang web: cột upload trước, rồi cột tải/render. */
   function stateOf(row) {
     const b = String(row?.status ?? ""), c = String(row?.uploadStatus ?? "");
     if (c.startsWith("✅")) return "scheduled";
+    if (c.startsWith("❌ đã up")) return "draft"; // đã lên YouTube (bản nháp), hỏng ở bước thumb/lên lịch
     if (c.startsWith("❌")) return "upload-error";
     if (c.startsWith("⏳")) return "uploading";
     if (c.startsWith("⏸")) return "waiting";
@@ -53,7 +54,10 @@
 
   /** Video ở trạng thái lỗi mà nút "Thử lại" xử lý được: lỗi tải/render, bỏ qua sau N lần, lỗi upload. Đang upload/đang chờ/đã xong thì không. */
   const RETRYABLE = new Set(["failed", "skipped", "upload-error"]);
-  const canRetry = (row) => RETRYABLE.has(stateOf(row));
+  // "Đã up, chưa xong": chỉ thử lại được khi có ID bản nháp và hỏng ở bước thumb/lên lịch/Xong [b3-b5]
+  // -> app mở lại đúng bản nháp làm tiếp, KHÔNG up lại file. Thiếu ID thì phải làm tay (tránh bản trùng).
+  const canResume = (row) => { const c = String(row?.uploadStatus ?? ""); return /\bid=[\w-]{11}(?![\w-])/.test(c) && /\[b[345]\]/.test(c); };
+  const canRetry = (row) => RETRYABLE.has(stateOf(row)) || (stateOf(row) === "draft" && canResume(row));
   /** Các url lỗi có thể thử lại trong danh sách. */
   const retryableUrls = (rows) => (rows || []).filter((r) => String(r?.url ?? "").trim() && canRetry(r)).map((r) => String(r.url).trim());
 
@@ -73,5 +77,5 @@
     return { urls, invalid, dup };
   }
 
-  window.UrlList = { FILTERS, LABEL, TONE, stateOf, summarize, filterRows, detailOf, canRetry, retryableUrls, parseUrls };
+  window.UrlList = { FILTERS, LABEL, TONE, stateOf, summarize, filterRows, detailOf, canRetry, canResume, retryableUrls, parseUrls };
 })();

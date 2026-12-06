@@ -34,7 +34,7 @@
   function successRate(ok, err) { const t = (ok || 0) + (err || 0); return t ? Math.round(((ok || 0) / t) * 100) : null; }
   /** Mức khẩn của hạn proxy: expired < soon (<=3 ngày) < week (<=7) < ok < unknown < none. */
   function proxyLevel(c) {
-    if (!c.proxy) return { key: "none", rank: 9, label: "Không dùng proxy", color: C.off };
+    if (!c.proxy && !c.proxyManual) return { key: "none", rank: 9, label: "Không dùng proxy", color: C.off };
     const d = c.proxyDaysLeft;
     if (!has(d)) return { key: "unknown", rank: 8, label: c.proxyState === "searching" ? "Đang tra hạn…" : "Chưa rõ hạn", color: C.off };
     if (d <= 0) return { key: "expired", rank: 0, label: "Đã hết hạn", color: C.err };
@@ -218,11 +218,11 @@
       const th = (k, l, cls = "") => `<th class="${cls}"><button type="button" class="cd-th ${st.sort === k ? "on" : ""}" data-sort="${k}">${l}${st.sort === k ? " ↓" : ""}</button></th>`;
       const rows = table.map(({ c, s, p, sc, ok, err }) => {
         const r = successRate(ok, err), today = c.uploadOk[T] || 0, v = c.yt && has(c.yt.views) ? c.yt.views : null, sb = c.yt && has(c.yt.subscribers) ? c.yt.subscribers : null;
-        return `<tr data-id="${c.id}" class="${st.pick === String(c.id) ? "sel" : ""}" tabindex="0" title="Bấm để xem riêng kênh này trên biểu đồ">
+        return `<tr data-id="${c.id}" class="${st.pick === String(c.id) ? "sel" : ""}${c.monetized ? " cd-bkt" : ""}" tabindex="0" title="Bấm để xem riêng kênh này trên biểu đồ">
           <td><span class="cd-dot" style="background:${s.color}" title="${esc(s.label)}"></span></td>
-          <td><div class="cd-n">${esc(c.name)}</div>${s.reasons.length ? `<div class="cd-s">${esc(s.reasons.join(" · "))}</div>` : ""}</td>
-          <td><span class="cd-chip" style="--c:${p.color}">${esc(p.label)}</span></td>
-          <td><span class="cd-chip" style="--c:${sc.color}">${esc(sc.label)}</span></td>
+          <td><div class="cd-n">${esc(c.name)}${c.monetized ? ` <span class="bkt-tag" title="Kênh đã bật kiếm tiền">BKT</span>` : ""}</div>${s.reasons.length ? `<div class="cd-s">${esc(s.reasons.join(" · "))}</div>` : ""}</td>
+          <td><span class="cd-chip" style="--c:${p.color}" title="${c.proxyManual ? "Hạn proxy nhập tay" : ""}">${esc(p.label)}${c.proxyManual ? " ✎" : ""}</span></td>
+          <td><span class="cd-chip" style="--c:${sc.color}" title="${c.scheduledManual ? "Lịch tới nhập tay" : ""}">${esc(sc.label)}${c.scheduledManual ? " ✎" : ""}</span></td>
           <td class="num">${fmt(today)}<span class="muted">/${fmt(c.perDay)}</span></td>
           <td>${sparkBars(d.days, c.uploadOk, c.uploadErr)}</td>
           <td class="num">${r === null ? '<span class="muted">—</span>' : `<span style="color:${r >= 90 ? C.ok : r >= 70 ? C.warn : C.err}">${r}%</span><span class="muted"> ${fmt(ok)}/${fmt(err)}</span>`}</td>
