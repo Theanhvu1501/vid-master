@@ -309,7 +309,10 @@
 
     // một thẻ hành động: tiêu đề + trạng thái, cài đặt riêng, nút Chạy
     function actionCard(b, kind, saved) {
-      const def = BA().ACTIONS.find((a) => a.id === kind), s = actionState(b, kind), running = s.status === "running";
+      // running: CHỈ tính việc đang chạy trên máy này. "running" lấy từ server có thể là trạng thái cũ (app tắt giữa chừng nên chưa báo xong)
+      // hoặc của máy khác: không được khóa nút Chạy vì nó, chỉ cho nút Dừng để xóa trạng thái kẹt đó.
+      const def = BA().ACTIONS.find((a) => a.id === kind), s = actionState(b, kind), running = st.live.has(liveKey(b.id, kind));
+      const staleRunning = !running && s.status === "running";
       const set = saved[kind], inputs = {}, rows = [];
       const touch = () => autosave(b);
       const text = (key, label, ph, help) => { inputs[key] = el("input", { type: "text", value: set[key] || "", placeholder: ph || "" }); inputs[key].addEventListener("input", () => { set[key] = inputs[key].value; touch(); }); rows.push(field(label, inputs[key], help)); };
@@ -352,7 +355,8 @@
       // Đang dừng: khóa nút Dừng. Quá STOP_GRACE_MS mà tác vụ vẫn chưa trả về (treo) thì hiện "Mở khóa" để chạy lại được.
       const key = liveKey(b.id, kind), stopping = running && st.stopFor === key;
       const stuck = stopping && st.stopAt && Date.now() - st.stopAt >= STOP_GRACE_MS;
-      const stop = !running ? null
+      const stop = staleRunning ? el("button", { class: "btn btn-secondary bt-add", type: "button", text: "⏹ Dừng", title: "Máy này không chạy hành động này. Bấm để xóa trạng thái “Đang chạy” còn kẹt trên web.", onclick: () => clearStale(b, kind) })
+        : !running ? null
         : stuck ? el("button", { class: "btn btn-secondary bt-add", type: "button", text: "🔓 Mở khóa", title: "Tác vụ không phản hồi sau khi dừng. Bỏ trạng thái đang chạy để chạy lại.", onclick: () => forceUnlock(b, kind) })
         : el("button", { class: "btn btn-secondary bt-add", type: "button", text: stopping ? "Đang dừng…" : "⏹ Dừng", disabled: stopping, onclick: () => stopAction(b, kind) });
       const status = el("div", { class: "bt-act-status " + (s.status === "none" ? "" : s.status) },
@@ -428,6 +432,12 @@
       toast("Đang dừng " + BA().ACTION_LABEL[kind].toLowerCase() + "…");
       refreshActionViews();
       setTimeout(() => { if (st.stopFor === key && st.live.has(key)) refreshActionViews(); }, STOP_GRACE_MS + 100);
+    }
+    // Trạng thái "Đang chạy" trên server nhưng máy này không chạy gì (lần trước app tắt giữa chừng): báo đã dừng để gỡ kẹt.
+    async function clearStale(b, kind) {
+      await reportRun(b, kind, "canceled", "Đã dừng (lần chạy trước bị ngắt giữa chừng)");
+      toast(BA().ACTION_LABEL[kind] + ": đã xóa trạng thái đang chạy cũ, có thể chạy lại.");
+      st.dirty = false; await load();
     }
     // Lối thoát khi tác vụ treo không trả về sau khi dừng: bỏ trạng thái đang chạy trên giao diện để chạy lại được.
     async function forceUnlock(b, kind) {
