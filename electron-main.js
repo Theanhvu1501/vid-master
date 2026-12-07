@@ -4170,6 +4170,33 @@ ipcMain.handle("sync-config-files", async (event, configs) => {
   return { success: true };
 });
 
+// Tiến trình script đang chạy theo tên file (render.js…), để nút Dừng của mẻ diệt được render đang chạy.
+// Diệt cả CÂY tiến trình: render.js gọi ffmpeg, chỉ kill node thì ffmpeg vẫn chạy tiếp.
+const runningScripts = new Map(); // scriptKey -> Set<ChildProcess>
+function trackScriptChild(key, child) {
+  if (!runningScripts.has(key)) runningScripts.set(key, new Set());
+  const set = runningScripts.get(key);
+  set.add(child);
+  const drop = () => { set.delete(child); if (!set.size) runningScripts.delete(key); };
+  child.once("close", drop);
+  child.once("error", drop);
+}
+function killProcessTree(child) {
+  if (!child || child.exitCode !== null || child.killed) return;
+  if (process.platform === "win32" && child.pid) {
+    try { spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", () => { try { child.kill(); } catch { /* ignore */ } }); }
+    catch { try { child.kill(); } catch { /* ignore */ } }
+  } else { try { child.kill("SIGKILL"); } catch { /* ignore */ } }
+}
+ipcMain.handle("script:stop", (_e, scriptName) => {
+  const key = path.basename(String(scriptName || ""));
+  const set = runningScripts.get(key);
+  if (!set || !set.size) return { ok: true, stopped: 0 };
+  const n = set.size;
+  for (const c of set) killProcessTree(c);
+  return { ok: true, stopped: n };
+});
+
 ipcMain.handle(
   "run-script",
   async (event, scriptPath, args = [], options = {}) => {
@@ -4381,6 +4408,7 @@ ipcMain.handle(
           env: env,
         });
         const scriptKey = path.basename(scriptPath);
+        trackScriptChild(scriptKey, child);
         const batchName = typeof options.batchName === "string" ? options.batchName.trim() : "";
         const taskId = isTrackedTask(scriptKey) ? taskTracker.start(scriptKey, batchName ? { label: batchTaskLabel(taskLabel(scriptKey), [{ name: batchName }]) } : {}) : null;
         const finishTask = (r) => { if (taskId) taskTracker.finish(taskId, r); };

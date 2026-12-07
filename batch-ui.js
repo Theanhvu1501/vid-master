@@ -239,6 +239,7 @@
     const STATUS_ICON = { success: "check", failed: "x", canceled: "ban" };
     const liveKey = (id, kind) => id + ":" + kind;
     const anyLive = () => st.live.size > 0;
+    const STOP_GRACE_MS = 20000; // sau khi bấm Dừng bấy lâu mà chưa xong thì cho mở khóa tay
 
     // trạng thái hiển thị: ưu tiên "đang chạy" trên máy này, rồi tới kết quả lần gần nhất lấy từ server
     function actionState(b, kind) {
@@ -348,7 +349,12 @@
 
       const msg = el("div", { class: "bt-msg", role: "alert" });
       const run = el("button", { class: "btn btn-primary bt-add", type: "button", text: running ? "Đang chạy…" : "▶ Chạy " + def.label.toLowerCase(), disabled: st.offline || running || anyLive(), onclick: () => runAction(b, kind, msg) });
-      const stop = running ? el("button", { class: "btn btn-secondary bt-add", type: "button", text: "⏹ Dừng", onclick: () => stopAction(b, kind) }) : null;
+      // Đang dừng: khóa nút Dừng. Quá STOP_GRACE_MS mà tác vụ vẫn chưa trả về (treo) thì hiện "Mở khóa" để chạy lại được.
+      const key = liveKey(b.id, kind), stopping = running && st.stopFor === key;
+      const stuck = stopping && st.stopAt && Date.now() - st.stopAt >= STOP_GRACE_MS;
+      const stop = !running ? null
+        : stuck ? el("button", { class: "btn btn-secondary bt-add", type: "button", text: "🔓 Mở khóa", title: "Tác vụ không phản hồi sau khi dừng. Bỏ trạng thái đang chạy để chạy lại.", onclick: () => forceUnlock(b, kind) })
+        : el("button", { class: "btn btn-secondary bt-add", type: "button", text: stopping ? "Đang dừng…" : "⏹ Dừng", disabled: stopping, onclick: () => stopAction(b, kind) });
       const status = el("div", { class: "bt-act-status " + (s.status === "none" ? "" : s.status) },
         s.status === "none" ? el("span", { text: "Chưa chạy" }) : el("span", { class: "bt-pbadge " + s.status, text: STATUS_TEXT[s.status] }),
         el("span", { class: "bt-help", text: [s.message, s.at ? ago(s.at) : ""].filter(Boolean).join(" · ") }));
@@ -397,24 +403,40 @@
       const body = { ...(ctx ? { ...ctx.collectRender(), currentDay: Number(ctx.curDay.value) } : {}), actions: { [kind]: set } };
       const sv = await api().batchesUpdate(fresh.id, body).catch((e) => ({ ok: false, error: e.message }));
       if (ctx && (!sv || sv.ok === false)) { msgEl.className = "bt-msg err"; msgEl.textContent = "Không lưu được cấu hình render: " + ((sv && sv.error) || "lỗi"); return; }
-      const key = liveKey(fresh.id, kind);
-      st.live.set(key, true); st.stopFor = null; refreshActionViews();
+      const key = liveKey(fresh.id, kind), token = {}; // token: lượt chạy này; bị Mở khóa tay thì lượt cũ kết thúc muộn không xóa nhầm lượt mới
+      st.live.set(key, token); st.stopFor = null; st.stopAt = 0; refreshActionViews();
       await reportRun(fresh, kind, "running", "");
       let r;
       try {
         r = kind === "render" ? await window.runBatchRenderAction(fresh, set) : await window.runBatchAutomationAction(kind, fresh, set, selectedChannels);
-        if (st.stopFor === key && !(r && r.ok)) r = { ok: false, canceled: true, message: "Đã dừng" };
+        if ((st.stopFor === key || st.live.get(key) !== token) && !(r && r.ok)) r = { ok: false, canceled: true, message: "Đã dừng" };
       } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
       const out = BA().normalizeOutcome(r);
-      st.live.delete(key); st.stopFor = null;
+      if (st.live.get(key) !== token) return; // đã Mở khóa tay: trạng thái "Đã dừng" đã báo lúc đó
+      st.live.delete(key); st.stopFor = null; st.stopAt = 0;
       await reportRun(fresh, kind, out.status, out.message, r && r.day);
       toast(BA().ACTION_LABEL[kind] + ": " + (STATUS_TEXT[out.status] || out.status) + (out.message ? " · " + out.message : ""), out.status === "success" ? "success" : "error");
       st.dirty = false; await load(); // lấy ngày/vòng và kết quả mới từ server
     }
     function stopAction(b, kind) {
-      st.stopFor = liveKey(b.id, kind);
-      try { window.electronAPI.automation.stop(); } catch { /* không có tác vụ tự động hóa đang chạy */ }
-      toast("Đã yêu cầu dừng. Render không dừng giữa chừng được; thay thumbnail và lên lịch dừng ở kênh kế tiếp.");
+      const key = liveKey(b.id, kind);
+      if (!st.live.has(key)) return;
+      st.stopFor = key; st.stopAt = Date.now();
+      // render: diệt tiến trình render.js (cả ffmpeg con). Thay thumb/lên lịch: bật cờ dừng + ngắt trình duyệt đang làm.
+      const call = kind === "render" ? window.electronAPI.stopScript?.("render.js") : window.electronAPI.automation?.stop();
+      Promise.resolve(call).catch(() => { /* không có gì đang chạy */ });
+      toast("Đang dừng " + BA().ACTION_LABEL[kind].toLowerCase() + "…");
+      refreshActionViews();
+      setTimeout(() => { if (st.stopFor === key && st.live.has(key)) refreshActionViews(); }, STOP_GRACE_MS + 100);
+    }
+    // Lối thoát khi tác vụ treo không trả về sau khi dừng: bỏ trạng thái đang chạy trên giao diện để chạy lại được.
+    async function forceUnlock(b, kind) {
+      const key = liveKey(b.id, kind);
+      if (!st.live.has(key)) return;
+      st.live.delete(key); st.stopFor = null; st.stopAt = 0;
+      await reportRun(b, kind, "canceled", "Đã dừng");
+      toast(BA().ACTION_LABEL[kind] + ": đã mở khóa, có thể chạy lại.");
+      st.dirty = false; await load();
     }
 
     async function removeBatch(b) {

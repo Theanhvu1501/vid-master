@@ -28,7 +28,13 @@ export const randomDelay = (min, max) => sleep(Math.floor(Math.random() * (max -
 const xp = (s) => `xpath=${s.trim()}`;
 
 let cancelled = false;
-export function stopAutomation() { cancelled = true; }
+// Trình duyệt đang làm việc của lượt hiện tại. Bấm Dừng thì ngắt kết nối ngay để thao tác đang chờ trên trang
+// (goto, đợi phần tử…) văng lỗi luôn, không phải đợi xong cả kênh; khối finally của forEachProfile vẫn đóng profile GPM như thường.
+const activeBrowsers = new Set();
+export function stopAutomation() {
+  cancelled = true;
+  for (const b of activeBrowsers) { try { b.close().catch(() => {}); } catch { /* đã đóng */ } }
+}
 export function resetCancel() { cancelled = false; }
 export function checkCancelled() { if (cancelled) throw new Error("đã dừng theo yêu cầu"); }
 export function isCancelled() { return cancelled; }
@@ -113,6 +119,8 @@ export async function forEachProfile({ gpmHost, profiles, concurrency = 1, log, 
       plog("mở profile…");
       const conn = await connectProfile(gpmHost, p.id, { log: plog });
       browser = conn.browser;
+      activeBrowsers.add(browser);
+      checkCancelled(); // bấm Dừng đúng lúc đang mở profile
       const r = await work(conn.page, p, plog);
       if (r === "skip") { res.skipped++; await report(p, { status: "skip", message: "bỏ qua" }, plog); return; }
       res.ok++;
@@ -126,6 +134,7 @@ export async function forEachProfile({ gpmHost, profiles, concurrency = 1, log, 
       await report(p, { status: "error", message: String(err?.message || err) }, plog);
     } finally {
       if (browser) {
+        activeBrowsers.delete(browser);
         try { await closeProfile(gpmHost, p.id, { browser }); plog("đã đóng profile"); }
         catch (e) { plog(`⚠️ đóng profile lỗi: ${e.message}`); }
       }

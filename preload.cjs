@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   selectFile: (options) => ipcRenderer.invoke("select-file", options),
   runScript: (scriptPath, args, options) =>
     ipcRenderer.invoke("run-script", scriptPath, args, options),
+  stopScript: (scriptName) => ipcRenderer.invoke("script:stop", scriptName),
   saveRenderConfig: (config) =>
     ipcRenderer.invoke("save-render-config", config),
   loadRenderConfig: () => ipcRenderer.invoke("load-render-config"),
