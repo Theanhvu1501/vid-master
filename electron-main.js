@@ -13,6 +13,7 @@ import pLimit from "p-limit";
 import sharp from "sharp";
 import { createSheetRunner } from "./sheet/sheet-runner.js";
 import { createWebStore, createDiskStore } from "./sheet/web-store.js";
+import { configureSelectors } from "./sheet/ui-selectors.js";
 import { planProxySync, addrOfProxy } from "./sheet/proxy-sync.js";
 import { createManualStore, applyManualProxy, applyManualSchedule } from "./sheet/channel-manual.js";
 import { createFileLog } from "./sheet/file-log.js";
@@ -518,6 +519,12 @@ const appSessionStore = {
 };
 const appServerBase = () => toHttpBase(monitorServerUrl());
 const sessionMgr = createSessionManager({ getBase: appServerBase, getMachineId, getHostname: () => { try { return os.hostname(); } catch { return ""; } }, store: appSessionStore });
+// Selector YouTube Studio do admin cấu hình trên web. Nạp bản đã lưu ngay; mỗi lần upload sẽ hỏi server bản mới.
+configureSelectors({
+  getBase: appServerBase, getToken: () => sessionMgr.getToken(),
+  cacheFile: path.join(getConfigDir(), ".web-cache", "ui-selectors.json"),
+  log: (m) => console.log(m),
+});
 
 const readLoginHint = () => { try { return String(JSON.parse(fs.readFileSync(loginHintPath(), "utf-8")).user || ""); } catch { return ""; } };
 const writeLoginHint = (user) => { try { fs.writeFileSync(loginHintPath(), JSON.stringify({ user }), "utf-8"); } catch { /* không quan trọng */ } };

@@ -9,36 +9,15 @@
 import fs from "fs";
 import path from "path";
 import { clickNextUntil, maxNextClicks, pageIo, walkError, monetizationOffStep } from "./studio-wizard.js";
+import { sel, findVisible, findAny, refreshSelectors } from "./ui-selectors.js";
+
+const listText = (s) => [].concat(s || []).join("  |  ") || "(trống)";
 
 // ─────────────────────────────────────────────────────────────
-// SELECTOR — sửa ở đây khi UI YouTube đổi
+// SELECTOR — KHÔNG sửa ở đây nữa. Admin sửa trên web (Cấu hình → Selector YouTube Studio);
+// bộ mặc định đóng gói nằm ở ui-selectors.js. SEL.x trả DANH SÁCH selector dự phòng, đọc lúc dùng.
 // ─────────────────────────────────────────────────────────────
-export const SEL = {
-  createIcon: "ytcp-button.ytcpAppHeaderCreateIcon", // nút "Tạo" ở góc phải Studio (class, không phụ thuộc ngôn ngữ)
-  uploadMenuItem: "#text-item-0", // menu "Tải video lên"
-  selectFilesButton: "#select-files-button", // nút chọn file video (mở file chooser)
-  videoFileInput: 'input[type="file"]', // ô input file ẩn của video (nạp thẳng — ổn định nhất)
-
-  title: "#title-textarea #child-input #textbox", // ô tiêu đề (contenteditable)
-  description: "#description-textarea #child-input #textbox", // ô mô tả (contenteditable)
-  // Icon "Tải hình thu nhỏ lên" (mở file chooser). Trang có thể có NHIỀU #add-photo-icon (id bị trùng) →
-  // giới hạn trong ytcp-thumbnail-editor; existClick chỉ bấm cái đang hiện.
-  addThumbnail: "ytcp-thumbnail-editor #add-photo-icon",
-  thumbnailFileInput: "", // (để trống nếu chưa biết input ẩn của thumbnail; điền sau khi dò DOM)
-
-  uploadProgressLabel: ".progress-label", // nhãn tiến trình upload, text chứa "...%"
-
-  stepReview: '[test-id="REVIEW"]', // bước "Hiển thị" (Visibility)
-  scheduleRadio: "#second-container-expand-button", // mở/chọn khối "Lên lịch" (UI mới, thay #schedule-radio-button)
-  datepickerTrigger: "#datepicker-trigger", // mở lịch chọn ngày
-  datePickerInput: ".ytcp-date-picker .tp-yt-paper-input input", // ô nhập ngày
-  timePickerInput: ".ytcp-datetime-picker .tp-yt-paper-input input", // ô nhập giờ
-
-  doneButton: "#done-button", // nút "Xong"
-  prechecksWarningPrimary:
-    "ytcp-prechecks-warning-dialog #primary-action-button", // dialog cảnh báo (nếu có)
-  stillProcessingClose: ".ytcp-uploads-still-processing-dialog #close-button", // dialog "đang xử lý" → đóng
-};
+export const SEL = new Proxy({}, { get: (_, k) => (typeof k === "string" ? sel(k) : undefined) });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -73,28 +52,28 @@ async function humanMouseTo(page, el) {
 async function existClick(
   page,
   selector,
-  { intervalMs = 500, maxTries = Infinity, label = selector, log = () => {} } = {},
+  { intervalMs = 500, maxTries = Infinity, label = String(selector), log = () => {} } = {},
 ) {
   let tries = 0;
   let lastErr = null;
+  let sawHidden = 0;
   while (tries < maxTries) {
-    // Có thể có nhiều phần tử trùng selector (vd 1 cái ẩn phía sau hộp thoại) → ưu tiên cái đang hiện.
-    const all = await page.$$(selector);
-    let el = null;
-    let nVisible = 0;
-    for (const e of all) if (await e.isVisible().catch(() => false)) { nVisible++; if (!el) el = e; }
-    if (all.length > 1 && tries === 0) log(`   … ${label}: thấy ${all.length} phần tử trùng (${nVisible} đang hiện) → bấm cái hiện đầu tiên`);
+    // selector = danh sách dự phòng: thử lần lượt, lấy phần tử ĐANG HIỆN đầu tiên (bỏ qua bản trùng id bị ẩn/che).
+    const hit = await findVisible(page, selector);
+    const el = hit.el;
+    sawHidden = Math.max(sawHidden, hit.matched);
     if (el) {
+      const via = hit.index > 0 ? ` [selector dự phòng #${hit.index + 1}: ${hit.selector}]` : "";
       await humanMouseTo(page, el); // di chuột kiểu người trước
       try {
         await el.click({ timeout: 8000 });
-        log(`   ✓ click: ${label}`);
+        log(`   ✓ click: ${label}${via}`);
         return true;
       } catch (e) {
         lastErr = e;
         // Bị che/đang animate → click cưỡng bức, rồi click bằng JS. Không để treo 30s rồi văng lỗi.
-        try { await el.click({ force: true, timeout: 5000 }); log(`   ✓ click (force): ${label}`); return true; } catch { /* thử JS */ }
-        try { await el.evaluate((n) => n.click()); log(`   ✓ click (JS): ${label}`); return true; } catch { /* thử lại vòng sau */ }
+        try { await el.click({ force: true, timeout: 5000 }); log(`   ✓ click (force): ${label}${via}`); return true; } catch { /* thử JS */ }
+        try { await el.evaluate((n) => n.click()); log(`   ✓ click (JS): ${label}${via}`); return true; } catch { /* thử lại vòng sau */ }
       }
     }
     tries++;
@@ -102,19 +81,26 @@ async function existClick(
   }
   log(lastErr
     ? `   ✗ thấy nhưng KHÔNG click được: ${label} (${String(lastErr.message || lastErr).split("\n")[0].slice(0, 120)})`
-    : `   ✗ KHÔNG thấy (sai SEL?): ${label}  →  selector: ${selector}`);
+    : sawHidden
+      ? `   ✗ có ${sawHidden} phần tử khớp nhưng đều ĐANG ẨN: ${label}  →  selector: ${listText(selector)}`
+      : `   ✗ KHÔNG thấy (sai selector? sửa trên web: Cấu hình → Selector YouTube Studio): ${label}  →  selector: ${listText(selector)}`);
   return false;
 }
 
+// Ô nhập: ưu tiên cái đang hiện, không có thì lấy cái có trong DOM (giữ hành vi cũ).
+async function findInput(page, selector) {
+  return (await findVisible(page, selector)).el || (await findAny(page, selector)).el;
+}
+
 // Chờ 1 selector xuất hiện (KHÔNG click). Trả true nếu thấy, false + log nếu quá số lần thử.
-async function waitForSelector(page, selector, { intervalMs = 500, maxTries = 40, label = selector, log = () => {} } = {}) {
+async function waitForSelector(page, selector, { intervalMs = 500, maxTries = 40, label = String(selector), log = () => {} } = {}) {
   let tries = 0;
   while (tries < maxTries) {
-    if (await page.$(selector)) { log(`   ✓ thấy: ${label}`); return true; }
+    if ((await findAny(page, selector)).el) { log(`   ✓ thấy: ${label}`); return true; }
     tries++;
     await sleep(intervalMs);
   }
-  log(`   … chờ mãi không thấy: ${label} (${selector}) — vẫn tiếp tục`);
+  log(`   … chờ mãi không thấy: ${label} (${listText(selector)}) — vẫn tiếp tục`);
   return false;
 }
 
@@ -123,16 +109,16 @@ async function humanType(
   page,
   selector,
   text,
-  { intervalMs = 500, maxTries = 60, label = selector, log = () => {} } = {},
+  { intervalMs = 500, maxTries = 60, label = String(selector), log = () => {} } = {},
 ) {
   let el = null;
   let tries = 0;
-  while (!(el = await page.$(selector)) && tries < maxTries) {
+  while (!(el = await findInput(page, selector)) && tries < maxTries) {
     tries++;
     await sleep(intervalMs);
   }
   if (!el) {
-    log(`   ✗ KHÔNG thấy ô nhập (sai SEL?): ${label}  →  selector: ${selector}`);
+    log(`   ✗ KHÔNG thấy ô nhập (sai selector?): ${label}  →  selector: ${listText(selector)}`);
     return false;
   }
   await el.click();
@@ -147,16 +133,16 @@ async function clearAndType(
   page,
   selector,
   text,
-  { intervalMs = 500, maxTries = 60, label = selector, log = () => {} } = {},
+  { intervalMs = 500, maxTries = 60, label = String(selector), log = () => {} } = {},
 ) {
   let el = null;
   let tries = 0;
-  while (!(el = await page.$(selector)) && tries < maxTries) {
+  while (!(el = await findInput(page, selector)) && tries < maxTries) {
     tries++;
     await sleep(intervalMs);
   }
   if (!el) {
-    log(`   ✗ KHÔNG thấy ô nhập (sai SEL?): ${label}  →  selector: ${selector}`);
+    log(`   ✗ KHÔNG thấy ô nhập (sai selector?): ${label}  →  selector: ${listText(selector)}`);
     return false;
   }
   await humanMouseTo(page, el);
@@ -201,19 +187,21 @@ async function setFileViaCDP(page, cssSelector, filePath) {
 // Trả về true nếu nạp được, false + log nếu không.
 async function setFile(page, { inputSelector, triggerSelector, filePath, label, log = () => {} }) {
   // Cách 1: CDP DOM.setFileInputFiles theo path — không lo file >50MB, tìm được cả trong shadow DOM.
-  if (inputSelector) {
+  // inputSelector là danh sách dự phòng (có thể rỗng = không dùng cách này).
+  for (const one of [].concat(inputSelector || [])) {
     try {
-      if (await setFileViaCDP(page, inputSelector, filePath)) {
-        log(`   ✓ nạp ${label} qua CDP path (${inputSelector})`);
+      if (await setFileViaCDP(page, one, filePath)) {
+        log(`   ✓ nạp ${label} qua CDP path (${one})`);
         return true;
       }
-      log(`   … không thấy input (${inputSelector}) qua CDP, thử nút mở hộp thoại…`);
+      log(`   … không thấy input (${one}) qua CDP`);
     } catch (e) {
-      log(`   … CDP nạp file lỗi (${e.message}), thử nút mở hộp thoại…`);
+      log(`   … CDP nạp file lỗi (${one}: ${e.message})`);
     }
   }
   // Cách 2: click nút → bắt filechooser (chỉ hợp file nhỏ <50MB, vd thumbnail).
-  if (triggerSelector) {
+  if ([].concat(triggerSelector || []).length) {
+    log(`   … thử nút mở hộp thoại chọn file: ${label}`);
     const chooserPromise = page.waitForEvent("filechooser", { timeout: 15000 }).catch(() => null);
     const clicked = await existClick(page, triggerSelector, { maxTries: 30, label, log });
     if (!clicked) return false;
@@ -242,7 +230,7 @@ export async function waitUploadComplete(
   let lastPct = null;
   let lastChangeAt = start;
   while (true) {
-    const el = await page.$(SEL.uploadProgressLabel);
+    const el = (await findAny(page, SEL.uploadProgressLabel)).el;
     if (el) {
       const txt = (await el.innerText().catch(() => "")) || "";
       const m = txt.match(/(\d+)\s*%/);
@@ -336,8 +324,15 @@ async function readVideoId(page, { tries = 20, intervalMs = 1500 } = {}) {
   return "";
 }
 
+// Lấy cấu hình selector mới nhất trước khi thao tác (không bao giờ ném lỗi; lỗi thì dùng bản đã lưu / mặc định).
+async function loadSelectors(log) {
+  const info = await refreshSelectors();
+  log(`Selector: ${info.source === "server" ? `cấu hình web phiên bản ${info.version}` : info.source === "cache" ? `bản đã lưu trên máy (phiên bản ${info.version})` : "bộ mặc định của app"}`);
+}
+
 export async function uploadAndSchedule(args) {
   const st = { step: "b1", videoId: "" };
+  await loadSelectors(args?.log || (() => {}));
   try { return await uploadInner(args, st); }
   catch (e) { throw tagError(e, st); }
 }
@@ -382,7 +377,7 @@ async function uploadInner({
   await humanPause(800, 1600);
   // Bấm nút "Tạo" (góc trên phải). Nếu không thấy → sai selector hoặc chưa login.
   if (!(await existClick(page, SEL.createIcon, { maxTries: 60, label: "nút Tạo", log })))
-    throw new Error("Không thấy nút Tạo — kiểm tra SEL.createIcon hoặc chưa login GPM.");
+    throw new Error("Không thấy nút Tạo — kiểm tra selector 'createIcon' trên web (Cấu hình → Selector YouTube Studio) hoặc chưa login GPM.");
   await humanPause(1000, 1800);
   // Trong menu vừa mở, chọn "Tải video lên".
   await existClick(page, SEL.uploadMenuItem, { maxTries: 30, label: "menu Tải video lên", log });
@@ -398,7 +393,7 @@ async function uploadInner({
     label: "video",
     log,
   });
-  if (!okVideo) throw new Error("Không nạp được file video — kiểm tra SEL.videoFileInput / SEL.selectFilesButton.");
+  if (!okVideo) throw new Error("Không nạp được file video — kiểm tra selector 'videoFileInput' / 'selectFilesButton' trên web.");
   log("b1: đã nạp file video.");
   onUploaded(); // video đã lên YouTube (bản nháp) → từ đây lỗi thì KHÔNG retry để tránh trùng
   st.step = "b2";
@@ -482,7 +477,7 @@ async function finishSteps({ page, thumbnailPath, scheduleISO, locale = "vi", mo
   // Kênh thường: nhảy thẳng bằng thanh bước. Kênh BKT: có thêm bước Kiếm tiền nên nhảy thẳng thường không
   // được, hoặc bị chặn nếu chưa qua bước đó → đi từng bước bằng Next cho tới khi thấy ô "Lên lịch".
   const io = pageIo(page);
-  const atVisibility = async () => !!(await page.$(SEL.scheduleRadio)) && (await io.visible(SEL.scheduleRadio));
+  const atVisibility = async () => io.visible(SEL.scheduleRadio);
   // Kênh thường: thử nhảy thẳng. Không tới được (kênh thực ra đã BKT nhưng cờ "Kênh BKT" đang tắt, hoặc
   // bước Kiếm tiền chặn nhảy) -> tự đi từng bước bằng Next; gặp bước Kiếm tiền thì đặt = Tắt. Không phụ thuộc cờ nữa.
   if (!monetized) {
@@ -554,13 +549,12 @@ async function finishSteps({ page, thumbnailPath, scheduleISO, locale = "vi", mo
 // ══════════════════════════════════════════════════════════
 async function openDraftDialog(page, videoId, log) {
   const dialogOpen = async () => {
-    const e = await page.$("#next-button, ytcp-uploads-dialog #step-badge-0");
-    return !!e && (await e.isVisible().catch(() => false));
+    return !!(await findVisible(page, SEL.draftDialogOpen)).el;
   };
   // Cách 1: trang Nội dung -> bấm vào tiêu đề bản nháp (Studio mở lại đúng hộp thoại upload nhiều bước).
   await page.goto("https://studio.youtube.com", { waitUntil: "domcontentloaded", timeout: 60_000 });
   await humanPause(1500, 2500);
-  if (await existClick(page, "#menu-item-1", { maxTries: 40, label: "menu Nội dung", log })) {
+  if (await existClick(page, SEL.contentMenu, { maxTries: 40, label: "menu Nội dung", log })) {
     await humanPause(2000, 3000);
     const link = `a#video-title[href*="/video/${videoId}/"]`;
     if (await existClick(page, link, { maxTries: 30, label: `bản nháp ${videoId}`, log })) {
@@ -581,6 +575,7 @@ async function openDraftDialog(page, videoId, log) {
  */
 export async function resumeDraft({ page, videoId, fromStep = "b4", thumbnailPath, scheduleISO, locale = "vi", monetized = false, log = () => {}, onStep = () => {} }) {
   const st = { step: fromStep, videoId };
+  await loadSelectors(log);
   try {
     if (!page) throw new Error("Thiếu page (trình duyệt GPM).");
     if (!videoId) throw new Error("Thiếu ID video của bản nháp.");

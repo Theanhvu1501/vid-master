@@ -10,9 +10,12 @@
 //
 // LƯU Ý: các selector ở đây chưa được kiểm chứng trên một kênh BKT thật.
 
+import { sel, findVisible, findAny } from "./ui-selectors.js";
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export const NEXT = "#next-button";
+// Selector lấy từ cấu hình (admin sửa trên web), là DANH SÁCH theo thứ tự ưu tiên. Đọc lúc dùng để luôn là bản mới nhất.
+const nextSel = () => sel("nextButton");
 
 /**
  * Bấm Next cho tới khi `isTarget()` trả true.
@@ -28,24 +31,24 @@ export async function clickNextUntil(io, { isTarget, maxSteps = 8, log = () => {
   for (;;) {
     if (await isTarget()) return { reached: true, clicks, steps, reason: "" };
     if (clicks >= maxSteps) return fail("max", `đã bấm Next ${clicks} lần mà chưa tới ${label}`);
-    if (!(await io.visible(NEXT))) return fail("no-next", `không còn nút Next trước khi tới ${label}`);
+    if (!(await io.visible(nextSel()))) return fail("no-next", `không còn nút Next trước khi tới ${label}`);
     // Việc cần làm ở bước hiện tại trước khi Next (vd kênh BKT: đặt Kiếm tiền = Tắt). Lỗi ở đây chỉ ghi log.
     if (beforeNext) { try { await beforeNext(); } catch (e) { log(`⚠️ ${String(e?.message || e).slice(0, 160)}`); } }
 
     // Next có thể khoá ngắn lúc bước vừa tải: chờ một chút trước khi kết luận là bị khoá thật.
-    let ready = await io.enabled(NEXT);
-    for (let i = 0; !ready && i < enableTries; i++) { await io.wait(800); ready = await io.enabled(NEXT); }
+    let ready = await io.enabled(nextSel());
+    for (let i = 0; !ready && i < enableTries; i++) { await io.wait(800); ready = await io.enabled(nextSel()); }
     // Next bị khoá: cho bên gọi gỡ (vd đặt Kiếm tiền = Tắt ở kênh có bước Kiếm tiền) rồi kiểm lại.
     if (!ready && onBlocked) {
       try { await onBlocked(); } catch (e) { log(`⚠️ ${String(e?.message || e).slice(0, 160)}`); }
-      for (let i = 0; !ready && i <= enableTries; i++) { ready = await io.enabled(NEXT); if (!ready) await io.wait(800); }
+      for (let i = 0; !ready && i <= enableTries; i++) { ready = await io.enabled(nextSel()); if (!ready) await io.wait(800); }
     }
     if (!ready) return fail("disabled", `nút Next đang bị khoá, không qua được bước hiện tại để tới ${label}`);
 
     let name = "";
     try { name = await io.step(); } catch { /* không đọc được tên bước thì thôi */ }
     steps.push(name || `bước ${clicks + 1}`);
-    await io.click(NEXT);
+    await io.click(nextSel());
     clicks++;
     await io.wait(pause);
   }
@@ -71,18 +74,13 @@ export function walkError(res, label, { monetized = false } = {}) {
     (monetized ? "" : '; nếu kênh đã bật kiếm tiền (có thêm bước) hãy bật "Kênh BKT" trong Sheet');
 }
 
-// Bước Kiếm tiền của kênh BKT. Selector CHƯA kiểm chứng trên mọi giao diện: mỗi lựa chọn có dự phòng và log rõ.
+// Bước Kiếm tiền của kênh BKT. Selector lấy từ cấu hình (mỗi khóa là danh sách dự phòng), đọc lúc dùng.
 export const MONETIZATION = {
-  host: "ytcp-video-monetization",
-  triggers: [
-    "ytcp-video-monetization #child-input",
-    "ytcp-video-monetization ytcp-icon-button",
-    "ytcp-video-monetization ytcp-dropdown-trigger",
-    "ytcp-video-monetization #edit-button",
-  ],
-  dialog: "ytcp-video-monetization-edit-dialog",
-  off: "#radio-off",
-  save: "#save-button",
+  get host() { return sel("monetizationHost"); },
+  get triggers() { return sel("monetizationTrigger"); },
+  get off() { return sel("monetizationOff"); },
+  get save() { return sel("monetizationSave"); },
+  get cancel() { return sel("monetizationCancel"); },
 };
 
 /** Đọc chữ hiện trên ô Kiếm tiền -> "off" | "on" | "" (không rõ). */
@@ -99,24 +97,23 @@ export function monetizationState(text) {
  */
 export function monetizationOffStep(page, { log = () => {}, delay = sleep } = {}) {
   let done = false;
-  const D = MONETIZATION.dialog;
-  const visible = async (sel) => { const e = await page.$(sel).catch(() => null); return e && (await e.isVisible().catch(() => false)) ? e : null; };
+  const visible = async (list) => (await findVisible(page, list)).el;
   // ytcp-button khoá bằng thuộc tính disabled / aria-disabled="true" (bấm vào không có tác dụng gì).
   const usable = async (e) => !!e && (await e.evaluate((n) => !(n.hasAttribute("disabled") || n.getAttribute("aria-disabled") === "true")).catch(() => false));
   // Radio "Tắt" có trong DOM kể cả khi hộp chọn đang đóng -> đọc thẳng trạng thái, không cần mở hộp.
   const offChecked = async () => {
-    const r = await page.$(`${D} ${MONETIZATION.off}`).catch(() => null);
+    const r = (await findAny(page, MONETIZATION.off)).el;
     return !!r && (await r.evaluate((n) => n.getAttribute("aria-checked") === "true" || n.hasAttribute("checked")).catch(() => false));
   };
-  const dialogOpen = async () => !!(await visible(`${D} ${MONETIZATION.off}`));
+  const dialogOpen = async () => !!(await visible(MONETIZATION.off));
   // Đóng hộp chọn: "Xong" nếu bấm được (có thay đổi), không thì "Hủy", cuối cùng Esc.
   // Hộp còn mở thì nó đè lên nút Next -> bấm Next treo (lỗi "waiting for locator('#next-button')").
   const closeDialog = async () => {
     for (let i = 0; i < 3 && (await dialogOpen()); i++) {
-      const save = await visible(`${D} ${MONETIZATION.save}`);
+      const save = await visible(MONETIZATION.save);
       if (save && (await usable(save))) await save.click();
       else {
-        const cancel = await visible(`${D} #cancel-button`);
+        const cancel = await visible(MONETIZATION.cancel);
         if (cancel) await cancel.click(); else await page.keyboard.press("Escape");
       }
       for (let j = 0; j < 6 && (await dialogOpen()); j++) await delay(400);
@@ -133,13 +130,12 @@ export function monetizationOffStep(page, { log = () => {}, delay = sleep } = {}
     if (await offChecked()) { done = true; log("   ✓ Kiếm tiền đang là Tắt (giữ nguyên)"); return; }
 
     log("   … bước Kiếm tiền: đặt Kiếm tiền = Tắt");
-    let trig = null;
-    for (const s of MONETIZATION.triggers) { trig = await visible(s); if (trig) break; }
+    const trig = await visible(MONETIZATION.triggers);
     await (trig || host).click();
     for (let i = 0; i < 10 && !(await dialogOpen()); i++) await delay(500);
     if (!(await dialogOpen())) throw new Error("Kiếm tiền: bấm ô Kiếm tiền nhưng không thấy hộp chọn Bật/Tắt");
 
-    const off = await visible(`${D} ${MONETIZATION.off}`);
+    const off = await visible(MONETIZATION.off);
     if (!(await offChecked())) await off.click();
     await delay(600);
     await closeDialog();
@@ -150,21 +146,26 @@ export function monetizationOffStep(page, { log = () => {}, delay = sleep } = {}
 }
 
 /** Tạo `io` từ một Playwright page (tách ra để phần logic ở trên test được mà không cần trình duyệt). */
+// sel ở đây là MỘT selector hoặc DANH SÁCH selector dự phòng (lấy cái đầu tiên đang hiện).
 export function pageIo(page, { delay = sleep } = {}) {
-  const el = (sel) => page.$(sel);
+  const el = async (s) => (await findVisible(page, s)).el || (await findAny(page, s)).el;
   return {
-    click: (sel) => page.click(sel),
+    click: async (s) => {
+      const e = (await findVisible(page, s)).el;
+      if (!e) throw new Error(`không thấy phần tử đang hiện: ${[].concat(s).join(" | ")}`);
+      await e.click({ timeout: 15000 });
+    },
     // "thấy" = có trong DOM VÀ đang hiển thị (nút Next ẩn ở bước cuối vẫn còn trong DOM).
-    visible: async (sel) => { const e = await el(sel); return !!e && (await e.isVisible().catch(() => false)); },
-    enabled: async (sel) => {
-      const e = await el(sel);
+    visible: async (s) => !!(await findVisible(page, s)).el,
+    enabled: async (s) => {
+      const e = await el(s);
       if (!e) return false;
       return e.evaluate((n) => !(n.disabled || n.hasAttribute("disabled") || n.getAttribute("aria-disabled") === "true")).catch(() => true);
     },
     wait: delay,
     // Tên bước hiện tại: nhãn của bước đang được chọn trên thanh tiến trình của hộp thoại.
     step: async () => {
-      const e = await el('[id^="step-badge-"][selected], [id^="step-badge-"][aria-selected="true"]');
+      const e = (await findAny(page, sel("stepBadgeSelected"))).el;
       return e ? ((await e.innerText().catch(() => "")) || "").trim().replace(/\s+/g, " ").slice(0, 40) : "";
     },
   };
