@@ -13,14 +13,24 @@ import XLSX from "xlsx";
 import { connectProfile, closeProfile } from "./gpm-client.js";
 import { splitPostTimes, toStudioTime, lastScheduledSlot } from "./schedule-slots.js";
 import { clickNextUntil, maxNextClicks, pageIo, walkError, monetizationOffStep } from "./studio-wizard.js";
+import { sel, selFor, locate, refreshSelectors, findVisible } from "./ui-selectors.js";
 
 // ============================================================================
 // Helpers
 // ============================================================================
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// Hộp thoại đang mở trong Studio (selector CHƯA kiểm chứng trên kênh BKT thật).
-const DIALOG_OPEN = "ytcp-dialog[opened], tp-yt-paper-dialog[opened]";
+// Selector lấy từ cấu hình trên web (Cấu hình → Selector YouTube Studio → Tự động hóa / Mẻ); mặc định = script GPM gốc.
+// Thao tác theo KHÓA: thử lần lượt các selector dự phòng, chờ tối đa 30s như page.click trước đây.
+const WAIT = 30000;
+async function clickKey(page, key, vars) { const { loc } = await locate(page, key, vars, { waitMs: WAIT }); await loc.click(); }
+async function hoverKey(page, key, vars) { const { loc } = await locate(page, key, vars, { waitMs: WAIT }); await loc.hover(); }
+async function fillKey(page, key, vars, value) { const { loc } = await locate(page, key, vars, { waitMs: WAIT }); await loc.fill(value); }
+// Lấy cấu hình selector mới nhất 1 lần đầu mỗi lượt chạy (không bao giờ ném lỗi).
+async function loadAutomationSelectors(log) {
+  const info = await refreshSelectors();
+  log(`Selector: ${info.source === "server" ? `cấu hình web phiên bản ${info.version}` : info.source === "cache" ? `bản đã lưu trên máy (phiên bản ${info.version})` : "bộ mặc định của app"}`);
+}
 
 export const randomDelay = (min, max) => sleep(Math.floor(Math.random() * (max - min + 1)) + min);
 
@@ -222,24 +232,25 @@ export async function runLogin(o) {
 // Mở Studio > Content > lọc theo Visibility
 // ============================================================================
 
-// checkboxLabelId: "checkbox-label-2" = Draft (lên lịch), "checkbox-label-4" = Scheduled (đổi thumb) — như script gốc.
-async function openFilteredContent(page, checkboxLabelId) {
+// filterKey: "autoFilterDraft" = Bản nháp (lên lịch), "autoFilterScheduled" = Đã lên lịch (đổi thumb) — như script gốc.
+async function openFilteredContent(page, filterKey) {
   await page.goto("https://studio.youtube.com", { waitUntil: "domcontentloaded", timeout: 60000 });
   await randomDelay(2000, 3000);
   try {
-    await page.waitForSelector("#menu-item-1", { timeout: 30000 });
+    const r = await locate(page, "autoContentMenu", null, { waitMs: WAIT });
+    if (r.missing) throw new Error("missing");
   } catch {
-    throw new Error("không thấy menu Studio — profile có thể chưa đăng nhập");
+    throw new Error("không thấy menu Studio — profile có thể chưa đăng nhập (hoặc selector autoContentMenu đã cũ)");
   }
-  await page.click("#menu-item-1");
+  await clickKey(page, "autoContentMenu");
   await randomDelay(1000, 2000);
-  await page.click("#text-input");
+  await clickKey(page, "autoFilterInput");
   await randomDelay(1000, 2000);
-  await page.click('tp-yt-paper-item[test-id*="VISIBILITY"]');
+  await clickKey(page, "autoFilterVisibility");
   await randomDelay(1000, 2000);
-  await page.click(`#${checkboxLabelId}`);
+  await clickKey(page, filterKey);
   await randomDelay(1000, 2000);
-  await page.click("#apply-button");
+  await clickKey(page, "autoFilterApply");
   await randomDelay(2000, 3000);
 }
 
@@ -257,15 +268,15 @@ function findThumbFile(folder, title) {
 }
 
 async function changeThumbsOne(page, o, p, log) {
-  const filterId = "checkbox-label-4";
+  const filterId = "autoFilterScheduled";
   await openFilteredContent(page, filterId);
 
   let done = 0, skipped = 0, failed = 0;
   const numVideos = p.numVideos || o.numVideos;
   for (let i = 0; i < numVideos; i++) {
     checkCancelled();
-    const row = page.locator(xp(`(//a[@id='video-title'])[${i + 1}]`));
-    if (!(await row.count())) { log(`hết video ở vị trí ${i + 1}, dừng`); break; }
+    const { loc: row, missing: noRow } = await locate(page, "thumbVideoTitle", { n: i + 1 });
+    if (noRow || !(await row.count())) { log(`hết video ở vị trí ${i + 1}, dừng`); break; }
 
     // Tên file thumbnail = tên video (chuẩn hoá NFC) — đúng quy ước của script gốc.
     const title = ((await row.innerText().catch(() => "")) || "").normalize("NFC").trim();
@@ -281,9 +292,9 @@ async function changeThumbsOne(page, o, p, log) {
       await row.click();
       await randomDelay(1000, 2000);
 
-      const url = ((await page.locator(xp(`//*[@id="details"]//a[@target="_blank" and contains(@href,'https://youtu.be')]`)).first().innerText({ timeout: 15000 }).catch(() => "")) || "").trim();
+      const url = ((await (await locate(page, "thumbVideoLink", null, { waitMs: 15000 })).loc.innerText({ timeout: 15000 }).catch(() => "")) || "").trim();
 
-      await page.locator(xp("//input[@type='file']")).first().setInputFiles(thumb);
+      await (await locate(page, "thumbFileInput", null, { waitMs: WAIT, preferVisible: false })).loc.setInputFiles(thumb);
       await randomDelay(3000, 4000);
       const io = pageIo(page);
       const monetized = !!(p.monetized ?? o.monetized);
@@ -292,24 +303,22 @@ async function changeThumbsOne(page, o, p, log) {
       // Chỉ khi Next bị KHOÁ ở bước Kiếm tiền mới đặt = Tắt (không đụng vào video đã bật kiếm tiền mà vẫn đi tiếp được).
       const onBlocked = monetizationOffStep(page, { log });
       // Tới bước "Yếu tố video" (nơi có nút Nhập từ video) rồi gắn end screen.
-      const toElements = await clickNextUntil(io, { isTarget: async () => await io.visible("#import-from-video-button"), maxSteps: max, label: "bước Yếu tố video", log, onBlocked });
+      const toElements = await clickNextUntil(io, { isTarget: async () => await io.visible(sel("thumbImportFromVideo")), maxSteps: max, label: "bước Yếu tố video", log, onBlocked });
       if (!toElements.reached) throw new Error(walkError(toElements, "bước Yếu tố video", { monetized }));
-      await page.click("#import-from-video-button");
+      await clickKey(page, "thumbImportFromVideo");
       await randomDelay(1000, 2000);
       const card = Math.floor(Math.random() * 6) + 1; // chọn ngẫu nhiên 1 trong 6 card
-      await page.click(xp(`//div[@id='cards-row']/div[contains(@class,'card')][${card}]`));
+      await clickKey(page, "thumbEndScreenCard", { card });
       await randomDelay(1000, 2000);
-      await page.click("#save-button");
+      await clickKey(page, "thumbEndScreenSave");
       await randomDelay(1000, 2000);
       // Tới nút Xong: bấm Next cho tới khi nút Xong hiện và dùng được (kênh BKT có thêm bước, nên số lần Next khác nhau).
-      const toDone = await clickNextUntil(io, { isTarget: async () => (await io.visible("#done-button")) && (await io.enabled("#done-button")), maxSteps: max, label: "nút Xong", log, onBlocked });
+      const toDone = await clickNextUntil(io, { isTarget: async () => (await io.visible(sel("thumbDoneButton"))) && (await io.enabled(sel("thumbDoneButton"))), maxSteps: max, label: "nút Xong", log, onBlocked });
       log(`   ${toElements.clicks + toDone.clicks} lần Next · ${[...toElements.steps, ...toDone.steps].join(" → ") || "(không rõ bước)"}`);
       if (!toDone.reached) throw new Error(walkError(toDone, "nút Xong", { monetized }));
-      await page.click("#done-button");
+      await clickKey(page, "thumbDoneButton");
       await randomDelay(1000, 2000);
-      const closeBtn = page.locator('#close-button[slot="secondary-footer"]');
-      await closeBtn.waitFor({ timeout: 30000 });
-      await closeBtn.click();
+      await clickKey(page, "thumbCloseAfterDone");
       await randomDelay(2000, 3000);
 
       done++;
@@ -334,6 +343,7 @@ async function changeThumbsOne(page, o, p, log) {
 export async function runChangeThumb(o) {
   const log = o.onLog || console.log;
   if (!o.profiles?.length) throw new Error("Chưa chọn kênh nào");
+  await loadAutomationSelectors(log);
   const opts = { ...o, numVideos: Math.max(1, parseInt(o.numVideos, 10) || 8) };
 
   return forEachProfile({
@@ -358,8 +368,10 @@ async function scheduleOne(page, o, p, log) {
   const perDay = timeSlots.length;
   const wanted = numDays * perDay;
 
-  await openFilteredContent(page, "checkbox-label-2");
-  const total = await page.locator(xp('//*[@id="row-container"]/div[3]/div/div')).count();
+  await openFilteredContent(page, "autoFilterDraft");
+  // Đếm theo selector đầu tiên khớp (đợi danh sách hiện như trước: page.locator().count() không tự chờ).
+  const rowsSel = (await locate(page, "schedRows", null, { waitMs: 5000, preferVisible: false })).selector;
+  const total = await page.locator(rowsSel).count();
   log(`có ${total} video nháp, cần lên lịch ${wanted} (${numDays} ngày × ${perDay} khung giờ)`);
   if (total === 0) throw new Error("không có video nháp (Draft) nào để lên lịch");
   const count = Math.min(total, wanted);
@@ -373,29 +385,30 @@ async function scheduleOne(page, o, p, log) {
     const nth = i + 1;          // thứ tự panel đã mở rộng
 
     log(`video ${nth}/${count}: ${day} ${time}`);
-    await page.click(xp(`(//*[@id="row-container"]/div[1]/ytcp-checkbox-lit/div)[${idx}]`));
+    const v = { row: idx, nth, timeInput: i * 2 + 1, dateInput: i * 2 + 2 };
+    await clickKey(page, "schedRowCheckbox", v);
     await randomDelay(1000, 2000);
-    await page.hover(xp(`(//*[@id="row-container"]/div[3]/div/div/span)[${idx}]`));
+    await hoverKey(page, "schedRowVisibility", v);
     await randomDelay(1000, 2000);
-    await page.click(xp(`(//*[@id="row-container"]/div[3]/div/div/span)[${idx}]`));
+    await clickKey(page, "schedRowVisibility", v);
     await randomDelay(1000, 2000);
-    await page.click(xp(`(//*[@id='second-container-expand-button'])[${nth}]`));
+    await clickKey(page, "schedExpand", v);
     await randomDelay(1000, 2000);
 
-    await page.locator(xp(`//*[@id="input-${i * 2 + 1}"]/input`)).fill(time);
+    await fillKey(page, "schedTimeInput", v, time);
     await randomDelay(500, 1000);
-    await page.click(xp(`(//*[@id="datepicker-trigger"]/ytcp-dropdown-trigger)[${nth}]`));
+    await clickKey(page, "schedDateTrigger", v);
     await randomDelay(1000, 2000);
-    await page.locator(xp(`//*[@id="input-${i * 2 + 2}"]/input`)).fill(day);
+    await fillKey(page, "schedDateInput", v, day);
     await randomDelay(1000, 2000);
-    await page.click(xp(`(//button[@aria-label="Schedule"])[${nth}]`));
+    await clickKey(page, "schedScheduleButton", v);
     await randomDelay(1000, 2000);
     // Kênh BKT: sau khi bấm Schedule có thể hiện hộp thoại chặn (chưa rõ là hộp thoại nào). Không đoán nút để bấm:
     // đọc nguyên văn hộp thoại rồi dừng với thông báo rõ ràng, để lần sau biết chính xác bước nào chặn.
     // Kiểm với MỌI kênh: kênh đã bật kiếm tiền nhưng cờ "Kênh BKT" đang tắt cũng có thể gặp hộp thoại này.
     {
-      const dlg = await page.$(DIALOG_OPEN);
-      if (dlg && (await dlg.isVisible().catch(() => false))) {
+      const dlg = (await findVisible(page, selFor("schedBlockingDialog"))).el;
+      if (dlg) {
         const text = ((await dlg.innerText().catch(() => "")) || "").replace(/\s+/g, " ").trim().slice(0, 200);
         throw new Error(`có hộp thoại chặn sau khi bấm Schedule (thường gặp ở kênh đã bật kiếm tiền) — "${text || "(không đọc được nội dung)"}". Hãy gửi nội dung này để chỉnh, hoặc xử lý tay rồi chạy lại.`);
       }
@@ -415,6 +428,7 @@ async function scheduleOne(page, o, p, log) {
 export async function runSchedule(o) {
   const log = o.onLog || console.log;
   if (!o.profiles?.length) throw new Error("Chưa chọn kênh nào");
+  await loadAutomationSelectors(log);
   const opts = { ...o, numDays: Math.max(1, parseInt(o.numDays, 10) || 1) };
   const profiles = o.profiles.map((p) => {
     const own = typeof p.postTimes === "string" && p.postTimes.trim() ? p.postTimes : o.postTimes;

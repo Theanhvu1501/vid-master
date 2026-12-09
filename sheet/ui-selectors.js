@@ -40,6 +40,33 @@ export const DEFAULTS = Object.freeze({
 
   contentMenu: ["#menu-item-1"],
   draftDialogOpen: ["#next-button", "ytcp-uploads-dialog #step-badge-0"],
+
+  // ── Tự động hóa / Mẻ (youtube-automation.js) — mặc định = đúng selector của script GPM gốc ──
+  autoContentMenu: ["#menu-item-1"],
+  autoFilterInput: ["#text-input"],
+  autoFilterVisibility: ['tp-yt-paper-item[test-id*="VISIBILITY"]'],
+  autoFilterScheduled: ["#checkbox-label-4"],
+  autoFilterDraft: ["#checkbox-label-2"],
+  autoFilterApply: ["#apply-button"],
+
+  thumbVideoTitle: ["xpath=(//a[@id='video-title'])[{n}]"],
+  thumbVideoLink: ["xpath=//*[@id=\"details\"]//a[@target=\"_blank\" and contains(@href,'https://youtu.be')]"],
+  thumbFileInput: ["xpath=//input[@type='file']"],
+  thumbImportFromVideo: ["#import-from-video-button"],
+  thumbEndScreenCard: ["xpath=//div[@id='cards-row']/div[contains(@class,'card')][{card}]"],
+  thumbEndScreenSave: ["#save-button"],
+  thumbDoneButton: ["#done-button"],
+  thumbCloseAfterDone: ['#close-button[slot="secondary-footer"]'],
+
+  schedRows: ["xpath=//*[@id=\"row-container\"]/div[3]/div/div"],
+  schedRowCheckbox: ["xpath=(//*[@id=\"row-container\"]/div[1]/ytcp-checkbox-lit/div)[{row}]"],
+  schedRowVisibility: ["xpath=(//*[@id=\"row-container\"]/div[3]/div/div/span)[{row}]"],
+  schedExpand: ["xpath=(//*[@id='second-container-expand-button'])[{nth}]"],
+  schedTimeInput: ["xpath=//*[@id=\"input-{timeInput}\"]/input"],
+  schedDateTrigger: ["xpath=(//*[@id=\"datepicker-trigger\"]/ytcp-dropdown-trigger)[{nth}]"],
+  schedDateInput: ["xpath=//*[@id=\"input-{dateInput}\"]/input"],
+  schedScheduleButton: ["xpath=(//button[@aria-label=\"Schedule\"])[{nth}]"],
+  schedBlockingDialog: ["ytcp-dialog[opened]", "tp-yt-paper-dialog[opened]"],
 });
 const OPTIONAL = new Set(["thumbnailFileInput"]);
 const MAX_ITEMS = 8, MAX_LEN = 300;
@@ -135,7 +162,42 @@ export async function refreshSelectors({ force = false } = {}) {
 }
 
 // ───────────────────────── tiện ích tìm phần tử theo danh sách selector ─────────────────────────
-const asList = (s) => (Array.isArray(s) ? s : s ? [s] : []);
+// "(//a)[2]" Playwright không tự nhận là XPath (chỉ nhận chuỗi bắt đầu bằng "//") → thêm tiền tố.
+const toPw = (s) => (/^\(\/\//.test(s) ? `xpath=${s}` : s);
+const asList = (s) => (Array.isArray(s) ? s : s ? [s] : []).map(toPw);
+
+/** Điền chỗ trống {tên} bằng vars. Chỗ trống không có giá trị giữ nguyên (selector sẽ không khớp, log sẽ báo). */
+export function fillVars(selector, vars = {}) {
+  return String(selector).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : m));
+}
+/** Danh sách selector của khóa, đã điền chỗ trống. */
+export function selFor(key, vars) { return sel(key).map((s) => fillVars(s, vars)); }
+
+/**
+ * Locator Playwright cho khóa (thay cho page.locator(selector cứng)). Thử lần lượt các selector trong danh sách,
+ * ưu tiên cái có phần tử ĐANG HIỆN, rồi cái CÓ trong DOM; chờ tối đa waitMs cho tới khi có. Không có cái nào thì trả
+ * locator của selector đầu tiên để thao tác tiếp theo báo lỗi/đếm 0 như trước. Trả { loc, selector, index }.
+ */
+// preferVisible=false: chỉ cần CÓ trong DOM (vd input[type=file] luôn ẩn) → không chờ phần tử hiện.
+export async function locate(page, key, vars, { waitMs = 0, intervalMs = 300, preferVisible = true } = {}) {
+  const list = selFor(key, vars).map(toPw);
+  if (!list.length) throw new Error(`chưa cấu hình selector cho "${key}"`);
+  const until = Date.now() + waitMs;
+  for (;;) {
+    let present = -1;
+    for (let i = 0; i < list.length; i++) {
+      const loc = page.locator(list[i]);
+      const n = await loc.count().catch(() => 0);
+      if (!n) continue;
+      if (!preferVisible) return { loc: loc.first(), selector: list[i], index: i };
+      if (await loc.first().isVisible().catch(() => false)) return { loc: loc.first(), selector: list[i], index: i };
+      if (present < 0) present = i;
+    }
+    if (present >= 0 && Date.now() >= until) return { loc: page.locator(list[present]).first(), selector: list[present], index: present };
+    if (Date.now() >= until) return { loc: page.locator(list[0]).first(), selector: list[0], index: 0, missing: true };
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
 
 /** Phần tử ĐANG HIỆN đầu tiên, thử lần lượt các selector. Trả { el, selector, index, matched } (el = null nếu không có). */
 export async function findVisible(page, selectors) {

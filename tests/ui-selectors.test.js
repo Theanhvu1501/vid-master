@@ -111,3 +111,63 @@ test("findVisible: bỏ qua bản trùng đang ẩn, thử selector dự phòng 
   assert.equal((await findVisible(page, [])).el, null);
   assert.equal((await findAny(page, ["#zzz", "#a"])).selector, "#a");
 });
+
+// ── Tự động hóa / Mẻ: chỗ trống {x}, XPath, locate ──
+import { fillVars, selFor, locate } from "../sheet/ui-selectors.js";
+
+test("mặc định Tự động hóa / Mẻ giữ đúng selector script GPM gốc", () => {
+  assert.deepEqual(selFor("thumbVideoTitle", { n: 3 }), ["xpath=(//a[@id='video-title'])[3]"]);
+  assert.deepEqual(selFor("schedTimeInput", { timeInput: 5 }), ['xpath=//*[@id="input-5"]/input']);
+  assert.deepEqual(selFor("schedScheduleButton", { nth: 2 }), ['xpath=(//button[@aria-label="Schedule"])[2]']);
+  assert.deepEqual(DEFAULTS.autoFilterScheduled, ["#checkbox-label-4"]);
+  assert.deepEqual(DEFAULTS.autoFilterDraft, ["#checkbox-label-2"]);
+  assert.deepEqual(DEFAULTS.thumbCloseAfterDone, ['#close-button[slot="secondary-footer"]']);
+});
+
+test("fillVars: điền chỗ trống có giá trị, giữ nguyên chỗ trống thiếu", () => {
+  assert.equal(fillVars("(//a)[{n}]/b[{card}]", { n: 2, card: 0 }), "(//a)[2]/b[0]");
+  assert.equal(fillVars("#x-{row}", {}), "#x-{row}");
+  assert.equal(fillVars("#plain"), "#plain");
+});
+
+// Trang giả theo kiểu locator của Playwright: map selector -> danh sách { visible }
+function fakeLocPage(map, seen = []) {
+  return {
+    locator: (s) => {
+      seen.push(s);
+      const items = map[s] || [];
+      const one = (i) => ({ _s: s, _i: i, isVisible: async () => !!items[i]?.visible, count: async () => items.length });
+      return { count: async () => items.length, first: () => one(0) };
+    },
+  };
+}
+
+test("locate: thử dự phòng theo thứ tự, ưu tiên cái đang hiện; '(//' tự thêm xpath=", async () => {
+  configureSelectors({ cacheFile: tmpCache() });
+  const seen = [];
+  const page = fakeLocPage({ "xpath=(//a[@id='video-title'])[2]": [{ visible: true }] }, seen);
+  const r = await locate(page, "thumbVideoTitle", { n: 2 });
+  assert.equal(r.loc._s, "xpath=(//a[@id='video-title'])[2]");
+  assert.equal(r.missing, undefined);
+
+  // cấu hình web có selector mới đứng đầu (dạng "(//" không tiền tố) + giữ cái cũ dự phòng
+  configureSelectors({ getBase: () => "http://s", getToken: () => "T", cacheFile: tmpCache(), fetchImpl: async () => res(200, { version: 9, selectors: { thumbVideoTitle: ["(//new-title)[{n}]", "xpath=(//a[@id='video-title'])[{n}]"] } }) });
+  await refreshSelectors({ force: true });
+  const p2 = fakeLocPage({ "xpath=(//new-title)[1]": [{ visible: false }], "xpath=(//a[@id='video-title'])[1]": [{ visible: true }] });
+  const r2 = await locate(p2, "thumbVideoTitle", { n: 1 });
+  assert.equal(r2.loc._s, "xpath=(//a[@id='video-title'])[1]", "cái đầu đang ẩn -> dùng cái đang hiện");
+  assert.equal(r2.index, 1);
+});
+
+test("locate: preferVisible=false lấy ngay phần tử ẩn (input file); không có gì thì chờ rồi báo missing", async () => {
+  configureSelectors({ cacheFile: tmpCache() });
+  const page = fakeLocPage({ "xpath=//input[@type='file']": [{ visible: false }] });
+  const t0 = Date.now();
+  const r = await locate(page, "thumbFileInput", null, { waitMs: 5000, preferVisible: false });
+  assert.ok(Date.now() - t0 < 500, "không được chờ phần tử ẩn hiện ra");
+  assert.equal(r.loc._s, "xpath=//input[@type='file']");
+
+  const none = await locate(fakeLocPage({}), "thumbImportFromVideo", null, { waitMs: 50, intervalMs: 10 });
+  assert.equal(none.missing, true);
+  assert.equal(none.loc._s, "#import-from-video-button");
+});
