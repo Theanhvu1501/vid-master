@@ -21,7 +21,9 @@ export const SEL = {
 
   title: "#title-textarea #child-input #textbox", // ô tiêu đề (contenteditable)
   description: "#description-textarea #child-input #textbox", // ô mô tả (contenteditable)
-  addThumbnail: "#add-photo-icon", // nút tải thumbnail tuỳ chỉnh (mở file chooser)
+  // Icon "Tải hình thu nhỏ lên" (mở file chooser). Trang có thể có NHIỀU #add-photo-icon (id bị trùng) →
+  // giới hạn trong ytcp-thumbnail-editor; existClick chỉ bấm cái đang hiện.
+  addThumbnail: "ytcp-thumbnail-editor #add-photo-icon",
   thumbnailFileInput: "", // (để trống nếu chưa biết input ẩn của thumbnail; điền sau khi dò DOM)
 
   uploadProgressLabel: ".progress-label", // nhãn tiến trình upload, text chứa "...%"
@@ -74,18 +76,33 @@ async function existClick(
   { intervalMs = 500, maxTries = Infinity, label = selector, log = () => {} } = {},
 ) {
   let tries = 0;
+  let lastErr = null;
   while (tries < maxTries) {
-    const el = await page.$(selector);
+    // Có thể có nhiều phần tử trùng selector (vd 1 cái ẩn phía sau hộp thoại) → ưu tiên cái đang hiện.
+    const all = await page.$$(selector);
+    let el = null;
+    let nVisible = 0;
+    for (const e of all) if (await e.isVisible().catch(() => false)) { nVisible++; if (!el) el = e; }
+    if (all.length > 1 && tries === 0) log(`   … ${label}: thấy ${all.length} phần tử trùng (${nVisible} đang hiện) → bấm cái hiện đầu tiên`);
     if (el) {
       await humanMouseTo(page, el); // di chuột kiểu người trước
-      await el.click();
-      log(`   ✓ click: ${label}`);
-      return true;
+      try {
+        await el.click({ timeout: 8000 });
+        log(`   ✓ click: ${label}`);
+        return true;
+      } catch (e) {
+        lastErr = e;
+        // Bị che/đang animate → click cưỡng bức, rồi click bằng JS. Không để treo 30s rồi văng lỗi.
+        try { await el.click({ force: true, timeout: 5000 }); log(`   ✓ click (force): ${label}`); return true; } catch { /* thử JS */ }
+        try { await el.evaluate((n) => n.click()); log(`   ✓ click (JS): ${label}`); return true; } catch { /* thử lại vòng sau */ }
+      }
     }
     tries++;
     await sleep(intervalMs);
   }
-  log(`   ✗ KHÔNG thấy (sai SEL?): ${label}  →  selector: ${selector}`);
+  log(lastErr
+    ? `   ✗ thấy nhưng KHÔNG click được: ${label} (${String(lastErr.message || lastErr).split("\n")[0].slice(0, 120)})`
+    : `   ✗ KHÔNG thấy (sai SEL?): ${label}  →  selector: ${selector}`);
   return false;
 }
 
@@ -430,15 +447,22 @@ async function finishSteps({ page, thumbnailPath, scheduleISO, locale = "vi", mo
     log("b3: thay thumbnail…");
     await humanPause();
     // Nạp ảnh thumbnail: thử input ẩn của thumbnail, fallback nút thêm ảnh.
-    const okThumb = await setFile(page, {
-      inputSelector: SEL.thumbnailFileInput, // để trống nếu chưa biết → dùng nút bên dưới
-      triggerSelector: SEL.addThumbnail,
-      filePath: thumbnailPath,
-      label: "thumbnail",
-      log,
-    });
+    // Lỗi thumbnail KHÔNG được làm hỏng cả video (bản nháp đã lên) → cảnh báo rồi đi tiếp lên lịch.
+    let okThumb = false;
+    try {
+      okThumb = await setFile(page, {
+        inputSelector: SEL.thumbnailFileInput, // để trống nếu chưa biết → dùng nút bên dưới
+        triggerSelector: SEL.addThumbnail,
+        filePath: thumbnailPath,
+        label: "thumbnail",
+        log,
+      });
+    } catch (e) {
+      log(`⚠ b3: lỗi khi nạp thumbnail (${String(e?.message || e).split("\n")[0].slice(0, 120)})`);
+    }
     if (!okThumb) {
-      log("⚠ b3: KHÔNG đặt được thumbnail — kiểm tra SEL.addThumbnail / SEL.thumbnailFileInput.");
+      log("⚠ b3: KHÔNG đặt được thumbnail — vẫn lên lịch tiếp, cần thay thumbnail tay cho video này.");
+      await onStep("⚠ b3: chưa thay được thumbnail (cần thay tay)");
     } else {
       // Đợi ảnh thumbnail upload xong rồi mới qua bước sau (tránh click khi chưa xong).
       log("b3: đã chọn ảnh, đợi thumbnail upload xong…");
