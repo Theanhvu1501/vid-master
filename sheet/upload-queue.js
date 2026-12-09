@@ -341,7 +341,10 @@ export function createUploadQueue({
     // Retry: chỉ thử lại khi CHƯA bắt đầu upload (tránh tạo bản nháp trùng trên YouTube).
     let uploaded = false;
     let lastErr = null;
-    for (let attempt = 1; attempt <= retries; attempt++) {
+    // Làm tiếp bản nháp: KHÔNG tự thử lại ở đây. Lượt quét kênh (sheet-runner) đã tự làm tiếp tối đa MAX_ATTEMPTS lượt;
+    // thử lại cả ở đây nữa thì nhân lên 3 × 3 = 9 lần mở Studio cho cùng một lỗi (vd nút thumbnail treo mãi).
+    const maxTries = resume?.videoId ? 1 : retries;
+    for (let attempt = 1; attempt <= maxTries; attempt++) {
       try {
         // Kiểm tra page còn sống không, nếu không thì lấy lại connection mới
         if (page.isClosed?.() || conns.get(profileId)?.browser?.isConnected?.() === false) {
@@ -370,9 +373,9 @@ export function createUploadQueue({
         if (/Target page, context or browser has been closed|Target closed|browser has been closed/i.test(String(e?.message || e))) {
           conns.delete(profileId);
         }
-        if (attempt < retries) {
+        if (attempt < maxTries) {
           const where = e?.step ? ` ở bước ${STEP_TEXT[e.step] || e.step}` : "";
-          log(`⚠️ [${sheetName}] ${title}: lỗi${where} — ${String(e?.message || e).split("\n")[0].slice(0, 200)} → tự thử lại ngay (lần ${attempt + 1}/${retries})`);
+          log(`⚠️ [${sheetName}] ${title}: lỗi${where} — ${String(e?.message || e).split("\n")[0].slice(0, 200)} → tự thử lại ngay (lần ${attempt + 1}/${maxTries})`);
           await sleepFn(retryDelayMs * attempt);
         }
       }

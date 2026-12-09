@@ -156,3 +156,22 @@ test("Telegram: đếm riêng 'đã up chưa xong'", () => {
   assert.match(buildDigest(rs), /✅ 1 lên lịch, 🟡 1 đã up chưa xong, ❌ 1 lỗi/);
   assert.match(buildChannelReport("K", rs), /✅ 1 lên lịch, 🟡 1 đã up chưa xong, ❌ 1 lỗi/);
 });
+
+test("upload-queue: làm tiếp bản nháp lỗi -> KHÔNG tự thử lại trong hàng đợi (không nhân 3×3 lần); vẫn giữ ID + bước", async () => {
+  const writes = [];
+  let resumeCalls = 0, upCalls = 0;
+  const q = createUploadQueue({
+    connect: async () => ({ browser: { isConnected: () => true }, page: { isClosed: () => false } }),
+    runUpload: async () => { upCalls++; throw new Error("Không thấy nút Tạo"); }, // lỗi TRƯỚC khi nạp file
+    runResume: async () => { resumeCalls++; const e = new Error("elementHandle.click: Timeout 30000ms exceeded."); e.step = "b3"; throw e; },
+    setUploadStatus: async (s, r, status) => writes.push(status),
+    now: () => new Date(2026, 11, 6, 8, 0), listFiles: () => [], sleepFn: async () => {}, idleCloseMs: 0,
+  });
+  const job = { sheetName: "K", gpmHost: "h", profileId: "p", videoPath: "v.mp4", overlaysDir: "o", title: "t", postTimes: "10:00", rowIndex: 2, sourceUrl: "u" };
+  await q.enqueue({ ...job, resume: { videoId: "AbCdEfGh_12", step: "b3" } });
+  assert.equal(resumeCalls, 1, "làm tiếp bản nháp chỉ chạy 1 lần mỗi lượt");
+  assert.deepEqual(parseUploadedError(writes.at(-1)), { videoId: "AbCdEfGh_12", step: "b3" }, "lượt quét sau vẫn làm tiếp được (tối đa 3 lượt)");
+
+  await q.enqueue({ ...job, sourceUrl: "u2", rowIndex: 3 });
+  assert.equal(upCalls, 3, "upload thường lỗi TRƯỚC khi nạp file vẫn tự thử lại 3 lần như cũ");
+});
