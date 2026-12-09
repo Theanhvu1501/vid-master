@@ -18,7 +18,7 @@ export const DEFAULTS = Object.freeze({
 
   title: ["#title-textarea #child-input #textbox"],
   description: ["#description-textarea #child-input #textbox"],
-  addThumbnail: ["ytcp-thumbnail-editor #add-photo-icon"],
+  addThumbnail: ["ytcp-thumbnail-editor #add-photo-icon", "#add-photo-icon"],
   thumbnailFileInput: [],
 
   nextButton: ["#next-button"],

@@ -11,7 +11,7 @@ const tmpCache = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "vm-uisel
 const res = (status, body, etag = "") => ({ status, ok: status >= 200 && status < 300, headers: { get: (h) => (h.toLowerCase() === "etag" ? etag : null) }, json: async () => body });
 
 test("mặc định giữ đúng selector app đang dùng", () => {
-  assert.deepEqual(DEFAULTS.addThumbnail, ["ytcp-thumbnail-editor #add-photo-icon"]);
+  assert.deepEqual(DEFAULTS.addThumbnail, ["ytcp-thumbnail-editor #add-photo-icon", "#add-photo-icon"]);
   assert.deepEqual(DEFAULTS.createIcon, ["ytcp-button.ytcpAppHeaderCreateIcon"]);
   assert.deepEqual(DEFAULTS.doneButton, ["#done-button"]);
   assert.deepEqual(DEFAULTS.thumbnailFileInput, []);
