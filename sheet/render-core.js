@@ -609,26 +609,39 @@ export function extractFfmpegError(stderr) {
     .join("\n");
 }
 
+// Trần bitrate video (Mbps) cho bản xuất 720p30. Không có trần thì cảnh nhiều chi tiết (nhiễu, mưa, hạt)
+// đẩy bitrate lên 8-45 Mbps: 1 giờ video thành 4-20 GB. 4 Mbps vẫn cao hơn mức YouTube khuyên cho 720p
+// (đo trên clip nhiều chi tiết: ~1,8 GB/giờ trường hợp xấu nhất, video thường nhỏ hơn nhiều).
+export const DEFAULT_MAX_BITRATE_MBPS = 4;
+
 // Chọn encoder + tham số. Tách riêng để test được mà không cần chạy ffmpeg thật.
-export function encoderSettings(useGPU, gpuVideoCodec = "h264_nvenc") {
-  if (useGPU && String(gpuVideoCodec).includes("nvenc")) {
+// Dùng chung cho render.js (tab Render / Mẻ) và render-core (render tự động) để hai đường không trôi khác nhau.
+export function encoderSettings(useGPU, gpuVideoCodec = "h264_nvenc", maxBitrateMbps = DEFAULT_MAX_BITRATE_MBPS) {
+  const mb = Number(maxBitrateMbps) > 0 ? Number(maxBitrateMbps) : DEFAULT_MAX_BITRATE_MBPS;
+  const cap = [`-maxrate ${mb}M`, `-bufsize ${mb * 2}M`];
+  const common = ["-pix_fmt yuv420p", `-r ${FIXED_FPS}`, `-g ${FIXED_GOP}`, `-keyint_min ${FIXED_GOP}`];
+  const codec = String(gpuVideoCodec || "");
+  if (useGPU && codec.includes("nvenc")) {
+    // -b:v 0: để cq quyết định chất lượng (không có nó nvenc lấy bitrate mặc định làm đích), maxrate chặn trần.
     return {
       codec: gpuVideoCodec,
-      options: [
-        "-pix_fmt yuv420p", `-r ${FIXED_FPS}`, `-g ${FIXED_GOP}`, `-keyint_min ${FIXED_GOP}`,
-        "-sc_threshold 0", "-preset medium", `-cq:v ${VIDEO_QUALITY}`, "-rc:v vbr", "-movflags +faststart",
-      ],
+      options: [...common, "-sc_threshold 0", "-preset medium", "-rc:v vbr", `-cq:v ${VIDEO_QUALITY}`, "-b:v 0", ...cap, "-movflags +faststart"],
     };
   }
-  if (useGPU) {
-    return { codec: gpuVideoCodec, options: ["-pix_fmt yuv420p", "-movflags +faststart"] };
+  if (useGPU && codec.includes("qsv")) {
+    // QSV: VBR với đích ~3/4 trần (trước đây không đặt gì -> bitrate mặc định của driver, rất cao).
+    return { codec: gpuVideoCodec, options: [...common, "-preset medium", `-b:v ${Math.max(1, Math.round(mb * 0.75))}M`, ...cap, "-movflags +faststart"] };
   }
+  if (useGPU && codec.includes("amf")) {
+    return { codec: gpuVideoCodec, options: [...common, "-quality balanced", "-rc vbr_peak", `-b:v ${Math.max(1, Math.round(mb * 0.75))}M`, ...cap, "-movflags +faststart"] };
+  }
+  if (useGPU) {
+    return { codec: gpuVideoCodec, options: [...common, `-b:v ${Math.max(1, Math.round(mb * 0.75))}M`, ...cap, "-movflags +faststart"] };
+  }
+  // CPU: veryfast thay ultrafast (ultrafast nén rất kém, file to gấp 2-5 lần), crf giữ chất lượng, maxrate chặn trần.
   return {
     codec: "libx264",
-    options: [
-      "-preset ultrafast", "-pix_fmt yuv420p", `-r ${FIXED_FPS}`, `-g ${FIXED_GOP}`,
-      `-keyint_min ${FIXED_GOP}`, "-sc_threshold 0", `-crf ${VIDEO_QUALITY}`, "-movflags +faststart",
-    ],
+    options: [...common, "-sc_threshold 0", "-preset veryfast", `-crf ${VIDEO_QUALITY}`, ...cap, "-movflags +faststart"],
   };
 }
 

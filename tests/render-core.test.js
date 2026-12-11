@@ -712,25 +712,40 @@ test("resolveFfmpegPaths returns string paths", () => {
   assert.ok(ffprobePath.length > 0);
 });
 
-test("encoderSettings: tắt GPU thì dùng libx264 + crf", () => {
+test("encoderSettings: tắt GPU thì dùng libx264 veryfast + crf + trần bitrate", () => {
   const { codec, options } = encoderSettings(false, "h264_nvenc");
   assert.equal(codec, "libx264");
   assert.ok(options.includes("-crf 23"));
-  assert.ok(options.includes("-preset ultrafast"));
+  assert.ok(options.includes("-preset veryfast"));
+  assert.ok(!options.includes("-preset ultrafast"));
+  assert.ok(options.includes("-maxrate 4M"));
+  assert.ok(options.includes("-bufsize 8M"));
 });
 
-test("encoderSettings: nvenc dùng cq/vbr chứ không dùng crf", () => {
+test("encoderSettings: nvenc dùng cq/vbr với -b:v 0 và trần bitrate", () => {
   const { codec, options } = encoderSettings(true, "h264_nvenc");
   assert.equal(codec, "h264_nvenc");
   assert.ok(options.includes("-cq:v 23"));
   assert.ok(options.includes("-rc:v vbr"));
+  assert.ok(options.includes("-b:v 0"));
+  assert.ok(options.includes("-maxrate 4M"));
   assert.ok(!options.some((o) => o.startsWith("-crf")));
 });
 
-test("encoderSettings: GPU không phải nvenc chỉ nhận tham số tối thiểu", () => {
-  const { codec, options } = encoderSettings(true, "h264_qsv");
-  assert.equal(codec, "h264_qsv");
-  assert.deepEqual(options, ["-pix_fmt yuv420p", "-movflags +faststart"]);
+test("encoderSettings: qsv/amf có bitrate đích và trần (trước đây để mặc định driver)", () => {
+  for (const c of ["h264_qsv", "h264_amf"]) {
+    const { codec, options } = encoderSettings(true, c);
+    assert.equal(codec, c);
+    assert.ok(options.includes("-b:v 3M"), c);
+    assert.ok(options.includes("-maxrate 4M"), c);
+  }
+});
+
+test("encoderSettings: chỉnh được trần bitrate, giá trị rác lùi về mặc định", () => {
+  assert.ok(encoderSettings(false, "", 3).options.includes("-maxrate 3M"));
+  assert.ok(encoderSettings(false, "", 3).options.includes("-bufsize 6M"));
+  assert.ok(encoderSettings(false, "", "abc").options.includes("-maxrate 4M"));
+  assert.ok(encoderSettings(true, "h264_nvenc", 0).options.includes("-maxrate 4M"));
 });
 
 test("encoderSettings: lùi về CPU cho ra đúng cấu hình libx264", () => {

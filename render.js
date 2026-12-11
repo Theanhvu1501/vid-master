@@ -14,6 +14,8 @@ import {
   buildComplexFilter as buildDualFrameFilter,
   buildStudioInputs as buildDualFrameInputs,
   resolveDualFrameAssets,
+  encoderSettings,
+  DEFAULT_MAX_BITRATE_MBPS,
 } from "./sheet/render-core.js";
 
 // Thêm hệ thống log tối ưu
@@ -294,6 +296,7 @@ let gpuVideoCodec = "h264_nvenc";
 let useGPU = false;
 let maxConcurrentProcesses = 2;
 let videoSpeed = 0.95;
+let maxBitrateMbps = DEFAULT_MAX_BITRATE_MBPS; // trần bitrate video, đọc từ config.maxBitrateMbps nếu có
 
 // VPS
 const useAutoUploadVps = false;
@@ -408,6 +411,7 @@ if (config) {
   if (config.renderMode) renderMode = config.renderMode;
   if (config.preset) composerPreset = config.preset;
   if (config.videoSpeed) videoSpeed = config.videoSpeed;
+  if (Number(config.maxBitrateMbps) > 0) maxBitrateMbps = Number(config.maxBitrateMbps);
   if (config.opacity !== undefined) opacity = config.opacity;
   if (config.chromaKeyMode) chromaKeyMode = config.chromaKeyMode;
   if (config.chromaKeyColor) color = config.chromaKeyColor;
@@ -1160,77 +1164,15 @@ const processVideo = async (
         .map("[final_video_speed]")
         .map("[final_audio_speed]");
 
-      if (gpuForThis) {
-        log(
-          `🚀 Sử dụng GPU (${gpuVideoCodec}) để render ${path.basename(
-            outputPath
-          )}`,
-          LOG_LEVEL.DEBUG
-        );
-
-        // Cấu hình GPU giống code cũ đã chạy được
-        if (gpuVideoCodec.includes("nvenc")) {
-          // NVIDIA NVENC - dùng cấu hình giống code cũ
-          command.videoCodec(gpuVideoCodec).outputOptions([
-            "-pix_fmt yuv420p", // Chuẩn màu
-            `-r ${FIXED_FPS}`, // FPS cố định
-            `-g ${FIXED_GOP}`, // Khoảng cách Keyframe
-            `-keyint_min ${FIXED_GOP}`, // Ép cứng Keyframe
-            "-sc_threshold 0", // Tắt phát hiện cảnh
-            "-preset medium", // Tốc độ render (giống code cũ)
-            `-cq:v ${VIDEO_QUALITY}`, // Chất lượng
-            "-rc:v vbr", // Bitrate biến thiên
-            "-movflags +faststart", // Hỗ trợ xem nhanh/web
-          ]);
-        } else if (gpuVideoCodec.includes("qsv")) {
-          // Intel QuickSync
-          command
-            .videoCodec(gpuVideoCodec)
-            .outputOptions([
-              "-preset",
-              "medium",
-              "-pix_fmt",
-              "yuv420p",
-              "-movflags",
-              "+faststart",
-            ]);
-        } else if (gpuVideoCodec.includes("amf")) {
-          // AMD AMF
-          command
-            .videoCodec(gpuVideoCodec)
-            .outputOptions([
-              "-preset",
-              "medium",
-              "-pix_fmt",
-              "yuv420p",
-              "-movflags",
-              "+faststart",
-            ]);
-        } else {
-          // Fallback nếu codec không xác định
-          command
-            .videoCodec(gpuVideoCodec)
-            .outputOptions(["-pix_fmt", "yuv420p", "-movflags", "+faststart"]);
-        }
-      } else {
-        // Cấu hình CPU cũ
-        log(
-          `🐌 Sử dụng CPU (ultrafast) để render ${path.basename(outputPath)}`,
-          LOG_LEVEL.DEBUG
-        );
-        command
-          .videoCodec("libx264")
-          .outputOptions([
-            "-preset ultrafast",
-            "-pix_fmt yuv420p",
-            `-r ${FIXED_FPS}`,
-            `-g ${FIXED_GOP}`,
-            `-keyint_min ${FIXED_GOP}`,
-            "-sc_threshold 0",
-            `-crf ${VIDEO_QUALITY}`,
-            "-movflags +faststart",
-          ]);
-      }
+      // Encoder + trần bitrate dùng chung với render tự động (sheet/render-core.js encoderSettings).
+      const enc = encoderSettings(gpuForThis, gpuVideoCodec, maxBitrateMbps);
+      log(
+        gpuForThis
+          ? `🚀 Sử dụng GPU (${gpuVideoCodec}) để render ${path.basename(outputPath)}`
+          : `🐌 Sử dụng CPU (libx264) để render ${path.basename(outputPath)}`,
+        LOG_LEVEL.DEBUG
+      );
+      command.videoCodec(enc.codec).outputOptions(enc.options);
 
       // Thu thập stderr để hiển thị lỗi chi tiết
       let ffmpegStderr = "";
