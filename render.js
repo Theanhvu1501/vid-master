@@ -15,6 +15,7 @@ import {
   buildStudioInputs as buildDualFrameInputs,
   resolveDualFrameAssets,
   encoderSettings,
+  maxBitrateForSource,
   DEFAULT_MAX_BITRATE_MBPS,
 } from "./sheet/render-core.js";
 
@@ -1165,11 +1166,13 @@ const processVideo = async (
         .map("[final_audio_speed]");
 
       // Encoder + trần bitrate dùng chung với render tự động (sheet/render-core.js encoderSettings).
-      const enc = encoderSettings(gpuForThis, gpuVideoCodec, maxBitrateMbps);
+      // Trần theo bitrate video nguồn (≤ maxBitrateMbps): nguồn nhẹ thì bản xuất cũng nhẹ.
+      const capMbps = maxBitrateForSource(metadata, maxBitrateMbps);
+      const enc = encoderSettings(gpuForThis, gpuVideoCodec, capMbps);
       log(
-        gpuForThis
+        (gpuForThis
           ? `🚀 Sử dụng GPU (${gpuVideoCodec}) để render ${path.basename(outputPath)}`
-          : `🐌 Sử dụng CPU (libx264) để render ${path.basename(outputPath)}`,
+          : `🐌 Sử dụng CPU (libx264) để render ${path.basename(outputPath)}`) + ` · trần ${capMbps} Mbps`,
         LOG_LEVEL.DEBUG
       );
       command.videoCodec(enc.codec).outputOptions(enc.options);

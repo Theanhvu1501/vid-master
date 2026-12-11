@@ -614,6 +614,27 @@ export function extractFfmpegError(stderr) {
 // (đo trên clip nhiều chi tiết: ~1,8 GB/giờ trường hợp xấu nhất, video thường nhỏ hơn nhiều).
 export const DEFAULT_MAX_BITRATE_MBPS = 4;
 
+// Trần bitrate theo video nguồn: không cần xuất nặng hơn nguồn quá nhiều. Nguồn YouTube (VP9/AV1) nén
+// gấp ~1,5 lần H.264, cộng thêm phần ghép nền/hiệu ứng, nên cho 1,5x nguồn; sàn 1,5 Mbps để nguồn quá
+// nén không làm hình xuất bị vỡ; trần không vượt quá ceilingMbps. Không đọc được bitrate thì dùng ceiling.
+// Ví dụ: nguồn 1,4 Mbps -> trần ~2,2 Mbps (clip 30s ~8 MB thay vì ~15 MB).
+export const SOURCE_BITRATE_FACTOR = 1.5;
+export const MIN_MAX_BITRATE_MBPS = 1.5;
+export function maxBitrateForSource(metadata, ceilingMbps = DEFAULT_MAX_BITRATE_MBPS) {
+  const ceiling = Number(ceilingMbps) > 0 ? Number(ceilingMbps) : DEFAULT_MAX_BITRATE_MBPS;
+  const v = (metadata?.streams || []).find((s) => s && s.codec_type === "video");
+  let bps = Number(v?.bit_rate);
+  if (!(bps > 0)) {
+    // Nhiều file (webm/mkv) không ghi bit_rate theo stream: lấy của cả file trừ phần âm thanh.
+    const total = Number(metadata?.format?.bit_rate);
+    const audio = (metadata?.streams || []).filter((s) => s && s.codec_type === "audio").reduce((n, s) => n + (Number(s.bit_rate) || 128000), 0);
+    if (total > 0) bps = total - audio;
+  }
+  if (!(bps > 0)) return ceiling;
+  const mbps = (bps / 1e6) * SOURCE_BITRATE_FACTOR;
+  return Math.round(Math.min(ceiling, Math.max(MIN_MAX_BITRATE_MBPS, mbps)) * 10) / 10;
+}
+
 // Chọn encoder + tham số. Tách riêng để test được mà không cần chạy ffmpeg thật.
 // Dùng chung cho render.js (tab Render / Mẻ) và render-core (render tự động) để hai đường không trôi khác nhau.
 export function encoderSettings(useGPU, gpuVideoCodec = "h264_nvenc", maxBitrateMbps = DEFAULT_MAX_BITRATE_MBPS) {
@@ -767,7 +788,7 @@ export function renderOne({
           .map("[final_video_speed]")
           .map("[final_audio_speed]");
 
-        const enc = encoderSettings(gpuOn, gpuVideoCodec);
+        const enc = encoderSettings(gpuOn, gpuVideoCodec, maxBitrateForSource(metadata, cfg.maxBitrateMbps));
         command.videoCodec(enc.codec).outputOptions(enc.options);
 
         let stderrLog = "";

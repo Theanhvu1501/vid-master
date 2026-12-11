@@ -13,6 +13,7 @@ import {
   pickAsset,
   resolveBlurFrameAssets,
   encoderSettings,
+  maxBitrateForSource,
   extractFfmpegError,
   pickPersonPos,
   personGeometry,
@@ -750,6 +751,17 @@ test("encoderSettings: chỉnh được trần bitrate, giá trị rác lùi v�
 
 test("encoderSettings: lùi về CPU cho ra đúng cấu hình libx264", () => {
   assert.deepEqual(encoderSettings(false, "h264_nvenc"), encoderSettings(false, "h264_qsv"));
+});
+
+test("maxBitrateForSource: 1,5x bitrate video nguồn, kẹp giữa 1,5 Mbps và trần", () => {
+  const meta = (vbps, fbps) => ({ streams: [{ codec_type: "video", bit_rate: vbps }, { codec_type: "audio", bit_rate: 128000 }], format: { bit_rate: fbps } });
+  assert.equal(maxBitrateForSource(meta(1400000)), 2.1);          // nguồn 1,4 Mbps -> 2,1
+  assert.equal(maxBitrateForSource(meta(500000)), 1.5);           // nguồn quá nén -> sàn 1,5
+  assert.equal(maxBitrateForSource(meta(8000000)), 4);            // nguồn nặng -> trần 4
+  assert.equal(maxBitrateForSource(meta(8000000), 6), 6);         // trần chỉnh được
+  assert.equal(maxBitrateForSource(meta(undefined, 1528000)), 2.1); // không có bit_rate stream: lấy của file trừ âm thanh
+  assert.equal(maxBitrateForSource({}), 4);                        // không đọc được -> trần
+  assert.equal(maxBitrateForSource(null, 3), 3);
 });
 
 test("extractFfmpegError giữ lại dòng [...] mà fluent-ffmpeg vứt bỏ", () => {
