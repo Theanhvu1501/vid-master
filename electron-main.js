@@ -1031,6 +1031,10 @@ ipcMain.handle("batches:save-render", async (e, { id, render } = {}) => {
   try {
     if (!webConfigured()) return { ok: false, error: "Chưa đăng nhập." };
     const patch = renderToBatchPatch(render);
+    // Ô "Ngày" ở tab Render là ngày người dùng muốn render: gửi kèm lên mẻ, không thì lần "Lấy cấu hình từ mẻ"
+    // hay chạy Render của mẻ sau đó ghi đè lại ngày cũ của mẻ.
+    const day = parseInt(render && render.day, 10);
+    if (Number.isFinite(day) && day >= 1) patch.currentDay = day;
     const batch = await webStore().updateBatch(Number(id), patch);
     return { ok: true, batch, sent: Object.keys(patch.render || {}).length };
   } catch (err) { return { ok: false, status: err?.status || 0, offline: !!err?.offline, error: String(err?.message || err) }; }

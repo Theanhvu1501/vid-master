@@ -193,6 +193,24 @@
       formKids.push(msg);
       const form = el("div", { class: "bt-form" }, ...formKids);
       for (const x of [name, days, per, cyc, warn, desc, curDay]) x.addEventListener("input", () => { st.dirty = true; });
+      // Ngày hiện tại nằm ở tab Render của mẻ, xa nút "Lưu thay đổi": sửa xong là tự lưu lên server (~0,8 giây),
+      // không thì tắt app hoặc load lại là mất, và lần render kế vẫn chạy ngày cũ.
+      if (!isNew) {
+        let dayTimer = null;
+        curDay.addEventListener("input", () => {
+          clearTimeout(dayTimer);
+          dayTimer = setTimeout(async () => {
+            const v = parseInt(curDay.value, 10);
+            if (!Number.isFinite(v) || v < 1 || st.offline) return;
+            const r = await api().batchesUpdate(b.id, { currentDay: v }).catch((e) => ({ ok: false, error: e.message }));
+            if (!r || r.ok === false) { toast("Không lưu được ngày hiện tại: " + ((r && r.error) || "lỗi"), "error"); return; }
+            const saved = r.batch && r.batch.currentDay;
+            const cur = byId(b.id); if (cur && saved) cur.currentDay = saved;
+            if (saved && saved !== v) { curDay.value = String(saved); toast("Ngày " + v + " vượt quá số ngày của vòng, đã lưu ngày " + saved, "error"); }
+            else toast("Đã lưu: lần render kế là ngày " + v);
+          }, 800);
+        });
+      }
 
       save.addEventListener("click", async () => {
         const body = { name: name.value.trim(), description: desc.value, totalDays: Number(days.value), videosPerDay: Number(per.value), cycleDays: Number(cyc.value), warnDays: Number(warn.value),
