@@ -220,7 +220,8 @@
   /**
    * Lọc dòng: q tìm theo tên/GPM/nguồn; mode: kiểu render; state: "on" | "off" | "warn" | "" (tất cả).
    */
-  function filterChannels(channels, { q = "", mode = "", state = "" } = {}) {
+  // gpmName (tuỳ chọn): id -> tên profile GPM, để tìm được kênh theo tên profile chứ không chỉ theo ID.
+  function filterChannels(channels, { q = "", mode = "", state = "" } = {}, gpmName = null) {
     const nq = norm(q);
     return (channels || []).filter((c) => {
       if (mode && c.renderMode !== mode) return false;
@@ -228,7 +229,7 @@
       if (state === "off" && c.enabled) return false;
       if (state === "warn" && !(Array.isArray(c.warnings) && c.warnings.length)) return false;
       if (!nq) return true;
-      return [c.name, c.gpmProfileId, c.sourceHandle].some((x) => norm(x).includes(nq));
+      return [c.name, c.gpmProfileId, c.sourceHandle, gpmName ? gpmName(c.gpmProfileId) : ""].some((x) => norm(x).includes(nq));
     });
   }
 

@@ -94,7 +94,8 @@ export function buildChannelReport(sheetName, results) {
   if (!mine.length) return "";
   const ok = mine.filter((r) => r.ok).length;
   const draft = mine.filter((r) => !r.ok && r.draft).length; // đã lên YouTube, chưa xong thumb/lịch (đếm riêng)
-  return `📋 ${sheetName} — ✅ ${ok} lên lịch${draft ? `, 🟡 ${draft} đã up chưa xong` : ""}, ❌ ${mine.length - ok - draft} lỗi`;
+  const noThumb = mine.filter((r) => r.ok && r.noThumb).length;
+  return `📋 ${sheetName} — ✅ ${ok} lên lịch${noThumb ? ` (⚠ ${noThumb} thiếu thumbnail)` : ""}${draft ? `, 🟡 ${draft} đã up chưa xong` : ""}, ❌ ${mine.length - ok - draft} lỗi`;
 }
 
 // Dựng tin digest dạng bảng từ danh sách kết quả upload (hàm thuần, test được).
@@ -113,7 +114,8 @@ export function buildDigest(results) {
   const totalDraft = results.filter((r) => !r.ok && r.draft).length;
   const totalErr = results.length - totalOk - totalDraft;
 
-  const lines = [`📊 Kết quả upload — ✅ ${totalOk} lên lịch${totalDraft ? `, 🟡 ${totalDraft} đã up chưa xong` : ""}, ❌ ${totalErr} lỗi`, ""];
+  const totalNoThumb = results.filter((r) => r.ok && r.noThumb).length;
+  const lines = [`📊 Kết quả upload — ✅ ${totalOk} lên lịch${totalNoThumb ? ` (⚠ ${totalNoThumb} thiếu thumbnail)` : ""}${totalDraft ? `, 🟡 ${totalDraft} đã up chưa xong` : ""}, ❌ ${totalErr} lỗi`, ""];
   for (const [ch, c] of byChannel) {
     lines.push(`• ${ch}: ✅ ${c.ok}${c.draft ? ` | 🟡 ${c.draft}` : ""} | ❌ ${c.err}`);
   }

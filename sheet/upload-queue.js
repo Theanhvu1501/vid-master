@@ -352,6 +352,7 @@ export function createUploadQueue({
     // Retry: chỉ thử lại khi CHƯA bắt đầu upload (tránh tạo bản nháp trùng trên YouTube).
     let uploaded = false;
     let lastErr = null;
+    let done = null; // { ok, thumb: "ok"|"failed"|"none"|"skipped" } từ yt-upload
     // Làm tiếp bản nháp: KHÔNG tự thử lại ở đây. Lượt quét kênh (sheet-runner) đã tự làm tiếp tối đa MAX_ATTEMPTS lượt;
     // thử lại cả ở đây nữa thì nhân lên 3 × 3 = 9 lần mở Studio cho cùng một lỗi (vd nút thumbnail treo mãi).
     const maxTries = resume?.videoId ? 1 : retries;
@@ -365,11 +366,11 @@ export function createUploadQueue({
         }
         if (resume?.videoId) {
           // Làm tiếp bản nháp đã có: không nạp file -> không tạo bản trùng, nên thử lại nhiều lần vẫn an toàn.
-          await runResume({
+          done = await runResume({
             page, videoId: resume.videoId, fromStep: resume.step || "b4", thumbnailPath, scheduleISO, locale, monetized, log, onStep,
           });
         } else {
-          await runUpload({
+          done = await runUpload({
             page, videoPath, title, customTitle, thumbnailPath, scheduleISO, locale, monetized, log,
             onUploaded: () => { uploaded = true; },
             onStep,
@@ -414,10 +415,13 @@ export function createUploadQueue({
     ch.usedSlots.push(scheduleISO);
     if (sourceUrl) ch.scheduledUrls.add(sourceUrl);
     results.push({ sheetName, title, ok: true, scheduleISO });
-    const schedText = `✅ lên lịch ${formatSchedule(scheduleISO)}`;
+    // Video lên lịch được nhưng thiếu thumbnail: vẫn là ✅ (không làm lại video), nhưng ghi rõ để thay tay.
+    const thumbNote = done?.thumb === "failed" ? "chưa thay được thumbnail" : done?.thumb === "none" ? "không có file thumbnail" : "";
+    if (thumbNote) results[results.length - 1].noThumb = true;
+    const schedText = `✅ lên lịch ${formatSchedule(scheduleISO)}${thumbNote ? ` · ⚠ ${thumbNote}` : ""}`;
     emitUpload(sheetName, schedText, { title, ok: true, url: sourceUrl });
     await writeStatus(sheetName, rowIndex, schedText);
-    log(`[${sheetName}] ✅ đã lên lịch: ${title}`);
+    log(`[${sheetName}] ✅ đã lên lịch: ${title}${thumbNote ? ` — ⚠ ${thumbNote}, cần thay thumbnail tay trong Studio` : ""}`);
   }
 
   // Enqueue 1 video; các video cùng kênh chạy TUẦN TỰ.

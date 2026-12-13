@@ -316,3 +316,8 @@ h2:has(> .page-ico) { display: inline-flex; align-items: center; }
 .bt-item { gap: 10px; }
 .cg-status.ok { color: var(--accent-success); font-weight: 600; }
 .cg-status { max-width: 560px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Ô GPM Profile: tên profile (đậm) + ID (mờ, chữ nhỏ) */
+.cg-gpm { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; }
+.cg-gpm-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.cg-gpm-id { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; min-width: 40px; }
+.cg-gpm-miss { color: var(--accent-warning); font-weight: 600; white-space: nowrap; }

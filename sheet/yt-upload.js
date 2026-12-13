@@ -52,7 +52,7 @@ async function humanMouseTo(page, el) {
 async function existClick(
   page,
   selector,
-  { intervalMs = 500, maxTries = Infinity, label = String(selector), log = () => {} } = {},
+  { intervalMs = 500, maxTries = Infinity, label = String(selector), log = () => {}, optional = false } = {},
 ) {
   let tries = 0;
   let lastErr = null;
@@ -79,6 +79,7 @@ async function existClick(
     tries++;
     await sleep(intervalMs);
   }
+  if (optional && !lastErr) { log(`   – không có ${label} (bình thường)`); return false; }
   log(lastErr
     ? `   ✗ thấy nhưng KHÔNG click được: ${label} (${String(lastErr.message || lastErr).split("\n")[0].slice(0, 120)})`
     : sawHidden
@@ -438,6 +439,8 @@ async function finishSteps({ page, thumbnailPath, scheduleISO, locale = "vi", mo
   // b3: THAY THUMBNAIL
   // ══════════════════════════════════════════════════════════
   st.step = "b3";
+  // Kết quả thumbnail trả về cho hàng đợi: lỗi thumb không làm hỏng video, nhưng phải báo ra trạng thái (trước đây bị ✅ che mất).
+  let thumb = skipThumb ? "skipped" : thumbnailPath ? "failed" : "none";
   if (thumbnailPath && !skipThumb) {
     log("b3: thay thumbnail…");
     await humanPause();
@@ -463,6 +466,7 @@ async function finishSteps({ page, thumbnailPath, scheduleISO, locale = "vi", mo
       log("b3: đã chọn ảnh, đợi thumbnail upload xong…");
       await humanPause(5000, 8000);
       log("b3: xong thumbnail.");
+      thumb = "ok";
       await onStep("b3: đã thay thumbnail");
     }
   }
@@ -529,18 +533,20 @@ async function finishSteps({ page, thumbnailPath, scheduleISO, locale = "vi", mo
   await existClick(page, SEL.prechecksWarningPrimary, {
     intervalMs: 1000,
     maxTries: 10,
-    label: "dialog cảnh báo (nếu có)",
+    label: "dialog cảnh báo",
     log,
+    optional: true,
   });
   // Nếu hiện hộp thoại "video vẫn đang xử lý" → đóng (chờ tối đa ~60s).
   await existClick(page, SEL.stillProcessingClose, {
     intervalMs: 1000,
     maxTries: 60,
-    label: "đóng dialog đang xử lý",
+    label: "dialog đang xử lý",
     log,
+    optional: true,
   });
   log("✅ Xong video này.");
-  return { ok: true };
+  return { ok: true, thumb };
 }
 
 // ══════════════════════════════════════════════════════════

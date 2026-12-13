@@ -78,6 +78,7 @@
     errors: new Map(),  // id -> { key: { raw, msg } }
     undo: [],           // [{ id, key, had, value, err }]
     selected: new Set(),
+    gpm: null,          // Map id -> { name, group } của GPM (null = chưa lấy được / GPM chưa mở)
     filter: { q: "", mode: "", state: "" },
     groups: loadGroups(),
     view: [], cols: [],
@@ -270,7 +271,7 @@
   function render() {
     if (!st.host) return;
     if (!st.schema) { renderMessage("Đang tải…"); return; }
-    st.view = G.filterChannels(st.channels, st.filter);
+    st.view = G.filterChannels(st.channels, st.filter, gpmNameOf);
     st.cols = G.columnsFor(st.schema, { groups: st.groups, channels: st.view.map(effective) });
     st.focus.r = Math.max(0, Math.min(st.focus.r, st.view.length - 1));
     st.focus.c = Math.max(0, Math.min(st.focus.c, st.cols.length - 1));
@@ -434,6 +435,11 @@
       return el("span", { class: "cg-colors" }, list.map((h) => el("span", { class: "cg-sw", title: "#" + h, style: `background:#${/^[0-9A-F]{6}$/i.test(h) ? h : "000000"}` })), el("span", { class: "cg-txt", text: list.join(", ") }));
     }
     if (f.key === "renderMode") return el("span", { class: "cg-pill", text: modeLabel(v) });
+    if (f.key === "gpmProfileId" && v && st.gpm) {
+      const p = st.gpm.get(String(v));
+      if (!p) return el("span", { class: "cg-gpm", title: "ID này không có trong GPM đang mở" }, el("span", { class: "cg-gpm-miss", text: "Không thấy trong GPM" }), el("span", { class: "cg-gpm-id", text: String(v) }));
+      return el("span", { class: "cg-gpm", title: `${p.name}${p.group ? " · nhóm " + p.group : ""}\n${v}` }, el("span", { class: "cg-gpm-name", text: p.name }), el("span", { class: "cg-gpm-id", text: String(v) }));
+    }
     return el("span", { class: "cg-txt", text: display(f, v) });
   }
 
@@ -511,6 +517,20 @@
     } else {
       input = el("input", { class: "cg-editor", type: "text", spellcheck: "false", autocomplete: "off", "aria-label": col.label, placeholder: f.placeholder || "" });
       input.value = initial !== undefined ? initial : cur;
+      // GPM Profile: gõ tên để chọn trong danh sách profile của GPM (tự điền ID), hoặc dán ID trực tiếp như cũ.
+      if (f.key === "gpmProfileId" && st.gpm && st.gpm.size) {
+        const listId = "cg-gpm-list";
+        let dl = document.getElementById(listId);
+        if (!dl) { dl = el("datalist", { id: listId }); document.body.append(dl); }
+        const used = new Map(st.channels.filter((x) => x.gpmProfileId && x.id !== ch.id).map((x) => [String(x.gpmProfileId), x.name]));
+        dl.replaceChildren(...[...st.gpm].sort((a, b) => a[1].name.localeCompare(b[1].name, "vi", { numeric: true }))
+          .map(([id, p]) => el("option", { value: id, label: `${p.name}${p.group ? " · " + p.group : ""}${used.has(id) ? " · đang dùng ở " + used.get(id) : ""}` })));
+        input.setAttribute("list", listId);
+        input.placeholder = "Gõ tên profile để chọn, hoặc dán ID";
+        input.title = "Gõ tên profile GPM rồi chọn trong danh sách (tự điền ID), hoặc dán ID";
+        // Chọn một mục trong danh sách = xong luôn (không phải bấm Enter).
+        input.addEventListener("input", (ev) => { if ((!ev.inputType || ev.inputType === "insertReplacementText") && st.gpm.has(input.value.trim())) { commitEdit(); moveFocus(r, c); } });
+      }
     }
     td.classList.add("cg-editing");
     td.replaceChildren(input);
@@ -532,6 +552,7 @@
     const col = st.cols[ed.c];
     if (!col || !st.view[ed.r]) { render(); return; }
     // Giá trị không đổi: chỉ vẽ lại dòng để bỏ ô nhập, không ghi vào hoàn tác.
+    if (col.key === "gpmProfileId") ed.input.value = gpmIdFromText(ed.input.value);
     const ch0 = st.view[ed.r], f0 = col.field, er0 = (st.errors.get(ch0.id) || {})[f0.key];
     const cur0 = er0 ? er0.raw : G.toText(f0, G.cellValue(effective(ch0), f0, st.edits));
     if (!bulk && ed.input.value === cur0) { refresh([ch0.id], ""); return; }
@@ -616,7 +637,31 @@
   }
 
   // ---------------------------------------------------------------- gắn vào tab Kênh
+  // ---------------------------------------------------------------- GPM profile
+  function gpmNameOf(id) { const p = id && st.gpm && st.gpm.get(String(id)); return p ? p.name : ""; }
+  // Gõ đúng tên một profile (không phân biệt hoa thường) -> đổi ra ID; còn lại giữ nguyên chữ đã gõ (ID dán tay).
+  function gpmIdFromText(text) {
+    const t = String(text || "").trim();
+    if (!t || !st.gpm || st.gpm.has(t)) return t;
+    const hits = [...st.gpm].filter(([, p]) => p.name.trim().toLowerCase() === t.toLowerCase());
+    return hits.length === 1 ? hits[0][0] : t;
+  }
+  let gpmLoadedAt = 0;
+  async function loadGpm() {
+    const fn = window.electronAPI && window.electronAPI.sheet && window.electronAPI.sheet.gpmListProfilesFull;
+    if (!fn || Date.now() - gpmLoadedAt < 60_000) return;
+    gpmLoadedAt = Date.now();
+    try {
+      const r = await fn();
+      if (!r || !r.ok) { gpmLoadedAt = 0; return; }
+      const groups = Object.fromEntries((r.groups || []).map((g) => [g.id, g.name]));
+      st.gpm = new Map((r.profiles || []).map((p) => [String(p.id), { name: String(p.name || p.id), group: groups[p.groupId ?? p.group_id] || "" }]));
+      if (st.host && st.host.isConnected && !st.editing && st.host.querySelector(".cg-table")) { const { r: fr, c: fc } = st.focus; render(); if (st.host.contains(document.activeElement) || document.activeElement === document.body) moveFocus(fr, fc); }
+    } catch { gpmLoadedAt = 0; }
+  }
+
   async function mount(host) {
+    loadGpm();
     st.host = host;
     if (!host.dataset.cgBound) {
       host.dataset.cgBound = "1";
@@ -637,11 +682,11 @@
       if (!isGrid && (dirtyCount() || errorCount())) { toast("Bảng còn thay đổi chưa lưu — vẫn giữ, quay lại bảng để Lưu.", "info"); }
       grid.hidden = !isGrid; list.hidden = isGrid;
       for (const b of sw.querySelectorAll("[data-view]")) { const on = b.dataset.view === v; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); }
-      localStorage.setItem("sw_view", v);
+      localStorage.setItem("sw_view_v2", v);
       if (isGrid) mount(grid);
     };
     sw.addEventListener("click", (ev) => { const b = ev.target.closest("[data-view]"); if (b) set(b.dataset.view); });
-    set(localStorage.getItem("sw_view") === "grid" ? "grid" : "list");
+    set(localStorage.getItem("sw_view_v2") === "list" ? "list" : "grid"); // mặc định: Bảng cấu hình (khóa mới để máy đang lưu "Danh sách" cũng mở Bảng một lần)
   }
   document.addEventListener("DOMContentLoaded", bindViewSwitch);
   // Ctrl+N ở tab Kênh = Thêm kênh (như Công nợ: Ctrl+N = Thêm)

@@ -95,3 +95,11 @@ test("filterChannels: tìm theo tên/GPM, lọc kiểu render và trạng thái"
   assert.deepEqual(G.filterChannels(list, { state: "off" }).map((c) => c.id), [2]);
   assert.deepEqual(G.filterChannels(list, { state: "warn" }).map((c) => c.id), [2]);
 });
+
+test("filterChannels: tìm theo tên profile GPM khi có bảng tên", () => {
+  const G = require("../sheet/channel-grid-core.cjs");
+  const chs = [{ id: 1, name: "A", gpmProfileId: "x1" }, { id: 2, name: "B", gpmProfileId: "x2" }];
+  const names = { x1: "Profile Lofi", x2: "Truyen JP" };
+  assert.deepEqual(G.filterChannels(chs, { q: "lofi" }, (id) => names[id]).map((c) => c.id), [1]);
+  assert.deepEqual(G.filterChannels(chs, { q: "lofi" }).map((c) => c.id), []);
+});
