@@ -74,7 +74,7 @@ import { runNurture } from "./sheet/nurture-runner.js";
 import { collectCandidates } from "./sheet/nurture-collect.js";
 import { watchVideo } from "./sheet/watch-session.js";
 import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment } from "./sheet/interactions.js";
-import { withGpmProfileLock } from "./sheet/gpm-lock.js";
+import { withGpmProfileLock, acquireGpmProfile } from "./sheet/gpm-lock.js";
 import { create as createYoutubeDl } from "youtube-dl-exec";
 
 const require = createRequire(import.meta.url);
@@ -1952,6 +1952,10 @@ function buildSheetRunner(win) {
   // Hàng đợi upload GPM (state riêng, log ra cùng luồng sự kiện Sheet).
   const uploadQueue = createUploadQueue({
     lockProfile,
+    // Giữ profile GPM suốt lúc upload 1 video: thay thumb / lên lịch / quét trend / nuôi kênh không được mở lại profile giữa chừng.
+    holdProfile: (profileId, job) => acquireGpmProfile(profileId, `đang upload video của kênh ${job?.sheetName || ""}`.trim(), {
+      onWait: (owner) => emitEvent({ type: "log", message: `[${job?.sheetName || profileId}] ⏳ profile GPM đang bận (${owner}) — đợi xong rồi mới upload` }),
+    }),
     // Nguồn sự thật = Sheet cột C: đọc trạng thái upload của kênh → slot đã dùng + url đã lên lịch.
     readChannelUploads: async (sheetName) => {
       const rows = await store.readChannelUrls(sheetName);

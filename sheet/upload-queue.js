@@ -81,6 +81,9 @@ export function createUploadQueue({
   capture = captureContentPage,        // (page, opts) → Buffer PNG (tiêm để test)
   setUploadStatus = async () => {},    // async (sheetName, rowIndex, status) — ghi ngược vào Sheet
   lockProfile = async () => () => {},   // async (profileId) -> release. Chặn việc mở lại profile khi bước AI đang dùng nó
+  // async (profileId, job) -> release. Giữ profile GPM suốt MỘT video (khóa dùng chung gpm-lock): việc khác (thay thumb, lên lịch,
+  // quét trend, nuôi kênh) không được mở lại profile giữa lúc đang upload — mở lại là đóng trình duyệt, video thành "Upload interrupted".
+  holdProfile = async () => () => {},
   titleProvider = null,                // async (job) → { title, usedAi } — AI viết title (tuỳ chọn). Lỗi/treo thì dùng title gốc, KHÔNG chặn upload
   titleTimeoutMs = 45_000,             // chờ AI tối đa bấy lâu rồi bỏ qua
   retries = 3,                         // số lần thử lại khi lỗi (chỉ khi CHƯA bắt đầu upload)
@@ -283,7 +286,15 @@ export function createUploadQueue({
     log(`⏸ [${sheetName}] ${title}: ${msg}`);
   }
 
+  // Giữ profile GPM trong suốt một video; việc khác đang dùng profile thì ĐỢI (không bỏ video).
   async function runJob(job) {
+    let release = () => {};
+    try { release = await holdProfile(job.profileId, job); }
+    catch (e) { log(`[${job.sheetName}] không giữ được profile GPM (${e?.message || e}) — vẫn chạy tiếp`); }
+    try { return await runJobInner(job); } finally { release(); }
+  }
+
+  async function runJobInner(job) {
     const { sheetName, gpmHost, profileId, videoPath, overlaysDir, title, postTimes, locale, rowIndex, sourceUrl, monetized = false, customTitle: jobCustomTitle = "", resume = null } = job;
     lastProfile.set(sheetName, { gpmHost, profileId });
 

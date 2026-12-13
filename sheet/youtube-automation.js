@@ -11,6 +11,7 @@ import path from "path";
 import pLimit from "p-limit";
 import XLSX from "xlsx";
 import { connectProfile, closeProfile } from "./gpm-client.js";
+import { withGpmProfileLock } from "./gpm-lock.js";
 import { splitPostTimes, toStudioTime, lastScheduledSlot } from "./schedule-slots.js";
 import { clickNextUntil, maxNextClicks, pageIo, walkError, monetizationOffStep } from "./studio-wizard.js";
 import { sel, selFor, locate, refreshSelectors, findVisible } from "./ui-selectors.js";
@@ -126,28 +127,34 @@ export async function forEachProfile({ gpmHost, profiles, concurrency = 1, log, 
     if (cancelled) { res.skipped++; await report(p, { status: "skip", message: "đã dừng" }, plog); return; }
     let browser;
     try {
-      plog("mở profile…");
-      const conn = await connectProfile(gpmHost, p.id, { log: plog });
-      browser = conn.browser;
-      activeBrowsers.add(browser);
-      checkCancelled(); // bấm Dừng đúng lúc đang mở profile
-      const r = await work(conn.page, p, plog);
-      if (r === "skip") { res.skipped++; await report(p, { status: "skip", message: "bỏ qua" }, plog); return; }
-      res.ok++;
-      plog("✅ xong");
-      // work() có thể trả chuỗi (thông báo) hoặc object { message, scheduledUntil, ... } (Auto lên lịch)
-      const info = r && typeof r === "object" ? r : null;
-      await report(p, { status: "ok", message: typeof r === "string" ? r : info?.message || "", ...(info?.scheduledUntil ? { scheduledUntil: info.scheduledUntil } : {}) }, plog);
+      // Giữ khóa GPM dùng chung: kênh đang upload (hoặc đang quét trend / nuôi kênh) thì KHÔNG mở profile —
+      // mở lại profile là đóng trình duyệt đang upload, video trên YouTube thành "Upload interrupted".
+      await withGpmProfileLock(p.id, async () => {
+        try {
+          plog("mở profile…");
+          const conn = await connectProfile(gpmHost, p.id, { log: plog });
+          browser = conn.browser;
+          activeBrowsers.add(browser);
+          checkCancelled(); // bấm Dừng đúng lúc đang mở profile
+          const r = await work(conn.page, p, plog);
+          if (r === "skip") { res.skipped++; await report(p, { status: "skip", message: "bỏ qua" }, plog); return; }
+          res.ok++;
+          plog("✅ xong");
+          // work() có thể trả chuỗi (thông báo) hoặc object { message, scheduledUntil, ... } (Auto lên lịch)
+          const info = r && typeof r === "object" ? r : null;
+          await report(p, { status: "ok", message: typeof r === "string" ? r : info?.message || "", ...(info?.scheduledUntil ? { scheduledUntil: info.scheduledUntil } : {}) }, plog);
+        } finally {
+          if (browser) {
+            activeBrowsers.delete(browser);
+            try { await closeProfile(gpmHost, p.id, { browser }); plog("đã đóng profile"); }
+            catch (e) { plog(`⚠️ đóng profile lỗi: ${e.message}`); }
+          }
+        }
+      }, `Tự động hóa · ${p.name}`);
     } catch (err) {
       res.fail++;
       plog(`❌ ${err?.message || err}`);
       await report(p, { status: "error", message: String(err?.message || err) }, plog);
-    } finally {
-      if (browser) {
-        activeBrowsers.delete(browser);
-        try { await closeProfile(gpmHost, p.id, { browser }); plog("đã đóng profile"); }
-        catch (e) { plog(`⚠️ đóng profile lỗi: ${e.message}`); }
-      }
     }
   })));
 

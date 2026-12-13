@@ -726,3 +726,21 @@ test("queue + AI: video đã lên lịch rồi thì không gọi AI (tránh tố
   q.enqueue(aiJob()); await q.drain();
   assert.equal(ai, 0);
 });
+
+test("queue: giữ profile GPM suốt lúc upload 1 video, nhả khi xong (kể cả khi lỗi)", async () => {
+  const events = [];
+  const q = createUploadQueue({
+    readChannelUploads: emptyUploads,
+    connect: async () => ({ page: {} }),
+    holdProfile: async (profileId, job) => { events.push(`giữ ${profileId} ${job.title}`); return () => events.push(`nhả ${profileId}`); },
+    runUpload: async ({ title }) => { events.push(`upload ${title}`); if (title === "v2") throw new Error("hỏng"); },
+    now: () => NOW,
+    listFiles: () => [],
+    retries: 1,
+  });
+  const base = { sheetName: "K", gpmHost: "h", profileId: "P1", overlaysDir: "/o", postTimes: "8:00, 18:00", locale: "vi" };
+  q.enqueue({ ...base, videoPath: "/o/v1.mp4", title: "v1" });
+  q.enqueue({ ...base, videoPath: "/o/v2.mp4", title: "v2" });
+  await q.drain();
+  assert.deepEqual(events, ["giữ P1 v1", "upload v1", "nhả P1", "giữ P1 v2", "upload v2", "nhả P1"]);
+});
