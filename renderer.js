@@ -251,6 +251,31 @@ function closeUserMenu() {
   if (dropdown) dropdown.classList.remove("active");
 }
 
+// Giao diện sáng (kiểu app Công nợ, mặc định) / tối. Giá trị đã được đặt sẵn trong <head> để không nháy màu.
+function syncThemeMenu() {
+  const light = document.documentElement.dataset.theme !== "dark";
+  const icon = document.getElementById("theme-toggle-icon"), label = document.getElementById("theme-toggle-label");
+  if (icon) icon.textContent = light ? "🌙" : "☀️";
+  if (label) label.textContent = light ? "Giao diện tối" : "Giao diện sáng";
+}
+function toggleAppTheme() {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("app_theme", next);
+  syncThemeMenu();
+}
+
+// Cỡ chữ toàn app: Nhỏ 80% / Vừa 90% (mặc định) / Lớn 100%. Nhớ trong localStorage "ui_zoom".
+function uiZoomDefault() { return 0.9; }
+function setUiZoom(f, { remember = true } = {}) {
+  const z = Number(f) || uiZoomDefault();
+  if (remember) { try { localStorage.setItem("ui_zoom", String(z)); } catch { /* bỏ qua */ } }
+  window.electronAPI?.setZoom?.(z);
+  document.querySelectorAll(".ui-zoom-seg [data-zoom]").forEach((b) => b.classList.toggle("on", Number(b.dataset.zoom) === z));
+}
+setUiZoom([0.8, 0.9, 1].includes(Number(localStorage.getItem("ui_zoom"))) ? Number(localStorage.getItem("ui_zoom")) : uiZoomDefault(), { remember: false });
+document.addEventListener("DOMContentLoaded", syncThemeMenu);
+
 function showLogoutDialog() {
   const dialog = document.getElementById("logoutDialog");
   if (dialog) dialog.classList.add("active");
@@ -7107,3 +7132,43 @@ function openChangeGATransferUrl() {
     });
   });
 })();
+
+// ============================================================================
+// ĐẦU TRANG: đường dẫn "Nhóm › Trang" ở thanh trên cùng + ô icon màu cạnh tiêu đề mỗi trang
+// (icon lấy đúng từ mục menu bên trái nên luôn khớp). Chỉ là lớp hiển thị, không đụng logic chuyển tab.
+// ============================================================================
+(function setupPageChrome() {
+  const crumb = document.getElementById("header-crumb");
+  const active = () => document.querySelector(".tab-button.active");
+  function paintCrumb() {
+    const b = active();
+    if (!crumb || !b) return;
+    const page = b.querySelector(".tab-label")?.textContent?.trim() || b.textContent.trim();
+    const grp = b.closest(".tab-group")?.querySelector(".grp-label")?.textContent?.trim() || "";
+    crumb.replaceChildren();
+    if (grp) { const g = document.createElement("span"); g.className = "crumb-grp"; g.textContent = grp; crumb.append(g, Object.assign(document.createElement("span"), { className: "crumb-sep", textContent: "›" })); }
+    const p = document.createElement("span"); p.className = "crumb-page"; p.textContent = page; crumb.append(p);
+  }
+  function addTile(h2, svg) {
+    if (!h2 || !svg || h2.querySelector(".page-ico")) return;
+    const tile = document.createElement("span");
+    tile.className = "page-ico"; tile.setAttribute("aria-hidden", "true");
+    const ic = svg.cloneNode(true); ic.setAttribute("width", "20"); ic.setAttribute("height", "20"); ic.removeAttribute("class");
+    tile.append(ic); h2.prepend(tile);
+  }
+  function paintTiles() {
+    document.querySelectorAll(".tab-button[data-tab]").forEach((b) => {
+      const pane = document.getElementById(b.dataset.tab);
+      if (!pane) return;
+      const h2 = pane.querySelector(".tab-header h2, .sw-head h2, .bt-head h2, h2");
+      addTile(h2, b.querySelector("svg"));
+    });
+  }
+  document.addEventListener("click", (ev) => { if (ev.target.closest?.(".tab-button")) setTimeout(() => { paintCrumb(); paintTiles(); }, 0); });
+  // Một số trang (Mẻ, Kênh…) vẽ lại tiêu đề bằng JS: thêm lại ô icon khi tiêu đề mới xuất hiện
+  let pending = false;
+  new MutationObserver(() => { if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; paintTiles(); paintCrumb(); }); })
+    .observe(document.querySelector(".content") || document.body, { childList: true, subtree: true });
+  paintCrumb(); paintTiles();
+})();
+

@@ -1,6 +1,8 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webFrame } = require("electron");
 
 contextBridge.exposeInMainWorld("electronAPI", {
+  // Cỡ chữ toàn app (thu/phóng cả giao diện). 1 = 100%.
+  setZoom: (f) => { const n = Number(f); if (n >= 0.6 && n <= 1.6) webFrame.setZoomFactor(n); },
   selectFolder: () => ipcRenderer.invoke("select-folder"),
   selectFile: (options) => ipcRenderer.invoke("select-file", options),
   runScript: (scriptPath, args, options) =>

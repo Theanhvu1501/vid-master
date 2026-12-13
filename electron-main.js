@@ -612,8 +612,7 @@ function createWindow() {
 
   mainWindow.loadFile("renderer.html");
   mainWindow.maximize(); // mở full màn hình
-  // Thu giao diện còn 85% cho vừa nhiều thông tin hơn (đặt lại sau mỗi lần nạp trang)
-  mainWindow.webContents.on("did-finish-load", () => { try { mainWindow.webContents.setZoomFactor(0.85); } catch { /* ignore */ } });
+  // Cỡ chữ (thu/phóng) do người dùng chọn trong menu tài khoản; renderer tự đặt lúc mở (renderer.js applyUiZoom).
 
   // Auto-run sheet-watch khi mở app nếu người dùng đã bật "Tự chạy khi mở app"
   // Delay 4 s để renderer kịp gắn listener 'sheet:event' trước khi runner bắt đầu emit

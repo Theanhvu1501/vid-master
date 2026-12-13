@@ -68,6 +68,13 @@
       .sort((a, b) => a.s.rank - b.s.rank || (a.s.days ?? 1e9) - (b.s.days ?? 1e9) || String(a.c.name).localeCompare(String(b.c.name)));
   }
 
+  /** Đếm kênh theo tình trạng lịch: { out, soon, ok, none, total }. */
+  function healthCounts(b, now = Date.now()) {
+    const n = { out: 0, soon: 0, ok: 0, none: 0, total: 0 };
+    for (const { s } of sortChannels(b.channels, b.warnDays, now)) { n[s.key]++; n.total++; }
+    return n;
+  }
+
   // ---------------------------------------------------------------- màn hình
   const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return !Number.isFinite(m) ? "" : m < 1 ? "vừa xong" : m < 60 ? m + " phút trước" : m < 1440 ? Math.round(m / 60) + " giờ trước" : Math.round(m / 1440) + " ngày trước"; };
   const field = (label, input, help) => el("div", { class: "form-group bt-group" }, el("label", { text: label }), input, help ? el("small", { text: help }) : null);
@@ -106,6 +113,37 @@
       st.sel = id; st.dirty = false; paint();
     }
 
+    // ---- phần nhìn: thanh tiến độ vòng, thanh màu tình trạng lịch kênh, dải số liệu
+    function roundBar(b) {
+      const total = Math.max(1, Number(b.totalDays) || 1), day = Math.min(total, Math.max(0, Number(b.currentDay) || 0));
+      const pct = Math.round((day / total) * 100);
+      return el("div", { class: "bt-prog", title: day ? `Ngày ${day}/${total} của vòng ${b.roundNo || 1}` : "Chưa render ngày nào" },
+        el("div", { class: "bt-prog-top" }, el("span", { text: day ? `Ngày ${day}/${total}` : "Chưa bắt đầu" }), el("span", { class: "bt-muted", text: `vòng ${b.roundNo || 1} · ${pct}%` })),
+        el("div", { class: "bt-prog-track" }, el("div", { class: "bt-prog-fill", style: `width:${pct}%` })));
+    }
+    function healthBar(b, withLegend) {
+      const n = healthCounts(b);
+      if (!n.total) return el("div", { class: "bt-hbar-empty bt-muted", text: "Chưa có kênh" });
+      const seg = (k) => n[k] ? el("span", { class: "bt-hseg " + k, style: `flex:${n[k]}`, title: `${n[k]} kênh: ${HEALTH_TEXT[k]}` }) : null;
+      const bar = el("div", { class: "bt-hbar", role: "img", "aria-label": ["out", "soon", "ok", "none"].filter((k) => n[k]).map((k) => `${n[k]} ${HEALTH_TEXT[k]}`).join(", ") }, seg("out"), seg("soon"), seg("ok"), seg("none"));
+      if (!withLegend) return bar;
+      const lg = (k) => n[k] ? el("span", { class: "bt-lg" }, el("i", { class: "bt-hseg " + k }), `${n[k]} ${HEALTH_TEXT[k]}`) : null;
+      return el("div", { class: "bt-health" }, bar, el("div", { class: "bt-legend" }, lg("out"), lg("soon"), lg("ok"), lg("none")));
+    }
+    const HEALTH_TEXT = { out: "hết lịch", soon: "sắp hết", ok: "còn lịch", none: "chưa có lịch" };
+    function summaryStrip() {
+      const all = st.batches, chs = all.reduce((a, b) => a + (b.channels || []).length, 0);
+      const sum = all.reduce((a, b) => { const n = healthCounts(b); a.out += n.out; a.soon += n.soon; return a; }, { out: 0, soon: 0 });
+      const due = all.filter((b) => { const d = renderDue(b.lastRenderAt, b.cycleDays); return d && d.daysLeft <= 1; }).length;
+      const running = all.filter((b) => BA() && BA().ACTION_IDS.some((k) => actionState(b, k).status === "running")).length;
+      const tile = (label, val, tone, hint) => el("div", { class: "bt-stat" + (tone && val ? " " + tone : ""), title: hint || "" }, el("span", { class: "bt-stat-v", text: String(val) }), el("span", { class: "bt-stat-l", text: label }));
+      return el("div", { class: "bt-stats" },
+        tile("mẻ", all.length), tile("kênh trong mẻ", chs),
+        tile("đang chạy", running, "info", "Mẻ có hành động đang chạy"),
+        tile("tới hạn render", due, "warn", "Mẻ tới hạn render vòng mới trong ≤ 1 ngày"),
+        tile("kênh sắp hết lịch", sum.soon, "warn"), tile("kênh hết lịch", sum.out, "err"));
+    }
+
     function paint() {
       const head = el("div", { class: "bt-head" },
         el("div", {}, el("h2", { text: "Mẻ" }), el("p", { class: "bt-sub", text: "Mỗi mẻ gồm nhiều kênh làm chung một đợt: render, thay thumb, lên lịch. Bấm một mẻ để xem và sửa bên phải. Web theo dõi mẻ nào đang chạy và kênh nào sắp hết lịch." })),
@@ -113,11 +151,13 @@
           el("button", { class: "btn btn-secondary bt-add", type: "button", text: "⟳ Làm mới", onclick: () => load(true) }),
           el("button", { class: "btn btn-primary bt-add", type: "button", text: "＋ Thêm mẻ", disabled: st.offline, onclick: () => select("new") })));
       const kids = [head];
+      if (st.batches.length) kids.push(summaryStrip());
       if (st.offline) kids.push(el("div", { class: "bt-note warn", text: "Mất kết nối tới máy chủ: đang xem bản đã lưu, chưa thêm hoặc sửa được." }));
       if (st.err) kids.push(el("div", { class: "bt-note err", text: st.err }));
       const list = el("div", { class: "bt-list" });
       if (st.loading && !st.batches.length) list.append(el("div", { class: "bt-empty", text: "Đang tải…" }));
-      else if (!st.batches.length && !st.err) list.append(el("div", { class: "bt-empty" }, el("strong", { text: "Chưa có mẻ nào" }), el("span", { text: "Bấm “＋ Thêm mẻ” để tạo mẻ đầu tiên." })));
+      else if (!st.batches.length && !st.err) list.append(el("div", { class: "bt-empty ui-empty" }, el("span", { class: "ui-empty-ico", "aria-hidden": "true" }), el("strong", { text: "Chưa có mẻ nào" }), el("span", { text: "Tạo mẻ đầu tiên để các kênh chạy chung một đợt." }),
+        el("button", { class: "btn btn-primary", type: "button", text: "＋ Tạo mẻ đầu tiên", disabled: st.offline, onclick: () => select("new") })));
       for (const b of st.batches) list.append(item(b));
       const side = el("aside", { class: "bt-side", "aria-label": "Chi tiết mẻ" });
       kids.push(el("div", { class: "bt-layout" }, list, side));
@@ -133,9 +173,9 @@
       const node = el("div", { class: "bt-item" + (cur ? " cur" : ""), role: "button", tabindex: "0", "aria-current": cur ? "true" : null, onclick: () => select(b.id),
         onkeydown: (ev) => { if ((ev.key === "Enter" || ev.key === " ") && ev.target === node) { ev.preventDefault(); select(b.id); } } },
         el("div", { class: "bt-item-top" }, el("strong", { text: b.name }), el("span", { class: "bt-count", text: (b.channels || []).length + " kênh" })),
+        roundBar(b), healthBar(b, false),
         el("div", { class: "bt-chips" },
           el("span", { class: "bt-chip brand", text: b.totalDays + " ngày × " + b.videosPerDay + " video/ngày" }),
-          b.currentDay ? el("span", { class: "bt-chip blue", text: "ngày " + b.currentDay + "/" + b.totalDays + " · vòng " + (b.roundNo || 1) }) : null,
           due ? el("span", { class: "bt-chip " + (due.overdue ? "err" : due.daysLeft <= 1 ? "warn" : "blue"), text: due.overdue ? "tới hạn render vòng mới" : "render sau " + due.daysLeft + " ngày" }) : el("span", { class: "bt-chip", text: "chưa render" }),
           out ? el("span", { class: "bt-chip err", text: out + " hết lịch" }) : null, soon ? el("span", { class: "bt-chip warn", text: soon + " sắp hết" }) : null),
         actionDots(b));
@@ -144,7 +184,22 @@
 
     // ---- khung bên phải: form sửa tại chỗ
     async function renderSide(side) {
-      if (st.sel === null) { side.replaceChildren(el("div", { class: "bt-empty" }, el("strong", { text: "Chưa chọn mẻ" }), el("span", { text: "Bấm một mẻ ở bên trái để xem và sửa, hoặc “＋ Thêm mẻ”." }))); return; }
+      if (st.sel === null) {
+        // Chưa có mẻ nào: giải thích mẻ dùng để làm gì (3 bước) thay vì một khung trống
+        if (!st.batches.length) {
+          const step = (n, t, d) => el("div", { class: "ui-step" }, el("span", { class: "ui-step-n", text: String(n) }), el("div", {}, el("strong", { text: t }), el("span", { text: d })));
+          side.replaceChildren(el("div", { class: "ui-intro" },
+            el("h3", { text: "Mẻ giúp gì?" }),
+            el("p", { text: "Gom nhiều kênh vào một mẻ để render, thay thumbnail và lên lịch cùng một lúc, thay vì làm từng kênh." }),
+            el("div", { class: "ui-steps" },
+              step(1, "Chọn kênh", "Tích các kênh sẽ chạy chung một đợt."),
+              step(2, "Cấu hình chung", "Số ngày, số video mỗi ngày, kiểu render dùng chung cho cả mẻ."),
+              step(3, "Chạy & theo dõi", "Web báo mẻ nào đang chạy và kênh nào sắp hết lịch.")),
+            el("button", { class: "btn btn-primary", type: "button", text: "＋ Tạo mẻ đầu tiên", disabled: st.offline, onclick: () => select("new") })));
+          return;
+        }
+        side.replaceChildren(el("div", { class: "bt-empty ui-empty" }, el("span", { class: "ui-empty-ico", "aria-hidden": "true" }), el("strong", { text: "Chưa chọn mẻ" }), el("span", { text: "Bấm một mẻ ở bên trái để xem và sửa." }))); return;
+      }
       const isNew = st.sel === "new", b = isNew ? null : byId(st.sel);
       if (!isNew && !b) { side.replaceChildren(); return; }
       const schema = await loadSchema();
@@ -231,7 +286,20 @@
       const tog = el("button", { class: "bt-toggle", type: "button", "aria-expanded": "false", text: "▸ Cài đặt mẻ", onclick: () => {
         const o = tog.getAttribute("aria-expanded") === "true"; tog.setAttribute("aria-expanded", o ? "false" : "true"); tog.textContent = (o ? "▸" : "▾") + " Cài đặt mẻ"; wrap.classList.toggle("open", !o); } });
       const wrap = el("div", { class: "bt-collapse" }, el("div", { class: "bt-sep bt-sep-inside" }, tog), el("div", { class: "bt-collapse-body" }, form, footer));
-      side.replaceChildren(head, actionsBlock(b), channelsBlock(b), wrap);
+      side.replaceChildren(head, overview(b), actionsBlock(b), channelsBlock(b), wrap);
+    }
+
+    // Tổng quan mẻ: tiến độ vòng · hạn render vòng mới · tình trạng lịch các kênh
+    function overview(b) {
+      const due = renderDue(b.lastRenderAt, b.cycleDays);
+      const dueBox = el("div", { class: "bt-ov-card" + (due && due.overdue ? " err" : due && due.daysLeft <= 1 ? " warn" : "") },
+        el("div", { class: "bt-ov-l", text: "Render vòng mới" }),
+        el("div", { class: "bt-ov-v", text: !due ? "Chưa render" : due.overdue ? "Tới hạn rồi" : `sau ${due.daysLeft} ngày` }),
+        el("div", { class: "bt-muted", text: b.lastRenderAt ? "lần cuối " + ago(b.lastRenderAt) + ` · chu kỳ ${b.cycleDays} ngày` : `chu kỳ ${b.cycleDays} ngày` }));
+      return el("div", { class: "bt-ov" },
+        el("div", { class: "bt-ov-card" }, el("div", { class: "bt-ov-l", text: "Tiến độ vòng" }), roundBar(b), el("div", { class: "bt-muted", text: `${b.videosPerDay} video/ngày/kênh` })),
+        dueBox,
+        el("div", { class: "bt-ov-card" }, el("div", { class: "bt-ov-l", text: `Lịch ${(b.channels || []).length} kênh` }), healthBar(b, true)));
     }
 
     function channelsBlock(b) {

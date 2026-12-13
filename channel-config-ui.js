@@ -13,6 +13,8 @@
   const $ = (id) => document.getElementById(id);
   let st = { data: null, offline: false, byName: new Map(), loading: false };
   const listeners = new Set();
+  // Thông báo nổi + ghi vào "Log chi tiết" của tab Kênh (thông báo nổi tự tắt sau vài giây, log thì còn đó)
+  const note = (m, o) => { if (window.appToast) window.appToast(m, o); const k = o && o.kind; if ((k === "success" || k === "error") && window.swLogNote) window.swLogNote(m, k); };
 
   // ---------------------------------------------------------------- dựng phần tử an toàn
   function el(tag, props = {}, ...kids) {
@@ -129,10 +131,11 @@
     let raw = rawOf(c, schema);
     const mode = () => raw.renderMode || "topTransparent";
     const fieldByKey = (k) => schema.fields.find((f) => f.key === k);
+    // Giải thích của từng ô nằm trong dấu (?) cạnh tên ô (rê chuột để xem), không chiếm một dòng dưới ô nữa.
+    const tip = (text) => text ? el("span", { class: "ccu-tip", tabindex: "0", title: text, "aria-label": text, text: "?" }) : null;
     const group = (f, withDefault) => {
-      const g = el("div", { class: "ccu-group" }, el("label", { for: `ccu-${f.key}`, text: f.label }));
+      const g = el("div", { class: "ccu-group" }, el("label", { for: `ccu-${f.key}` }, f.label, tip(f.help)));
       g.append(control(f, raw[f.key], withDefault));
-      if (f.help) g.append(el("div", { class: "ccu-help", text: f.help }));
       return g;
     };
 
@@ -162,18 +165,30 @@
       const n = el("section", { class: "ccc" }, el("div", { class: "ccc-head" }, el("span", { class: "ccc-title", text: `${icon} ${title}` }), sub ? el("span", { class: "ccm-chip", text: sub }) : null), b);
       n.body = b; form.append(n); return n;
     };
-    const cInfo = card("🏷️", "Thông tin kênh");
+    // Phần "Tùy chỉnh thêm": mỗi nhóm là một mục gập (mặc định gập). Bên phải tiêu đề ghi "mặc định" / "đã chỉnh N mục"
+    // để nhìn là biết kênh có cài riêng hay không. Ô bên trong vẫn nằm trong <form> nên đọc/lưu như cũ.
+    const advanced = el("div", { class: "ccu-adv" }, el("div", { class: "ccu-adv-title", text: "Tùy chỉnh thêm" }),
+      el("div", { class: "ccu-adv-sub", text: "Để trống là app dùng mặc định. Chỉ mở khi cần chỉnh." }));
+    const fold = (icon, title, count) => {
+      const b = el("div", { class: "ccc-body" });
+      const state = el("span", { class: "ccu-fold-state" });
+      const n = el("details", { class: "ccc ccu-fold" }, el("summary", { class: "ccc-head" }, el("span", { class: "ccc-title", text: `${icon} ${title}` }), state), b);
+      n.body = b; n.paint = () => { const k = count ? count() : 0; state.textContent = k ? `đã chỉnh ${k} mục` : "mặc định"; state.classList.toggle("on", !!k); };
+      advanced.append(n); return n;
+    };
+    const filled = (keys) => keys.filter((k) => String(raw[k] ?? "").trim() !== "").length;
+
+    const cInfo = card("📌", "Cần điền", "5 mục chính");
     let nameInput = el("input", { id: "ccu-name", type: "text", autocomplete: "off", maxlength: "60", placeholder: "vd: LOFI_01 (cũng là tên thư mục trên máy)", value: c.name || "" });
-    cInfo.body.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-name", text: "Tên kênh *" }), nameInput,
-      el("div", { class: "ccu-help", text: creating ? "Không chứa \\ / : * ? \" < > |" : "Cũng là tên thư mục kênh trên máy. Đổi tên sẽ đổi thư mục và giữ nguyên video, proxy, khóa AI của kênh." })));
-    cInfo.body.append(row("enabled", "uploadEnabled"), group(core("channelUrl"), false));
-    const cSrc = card("📥", "Nguồn video & lịch đăng");
-    cSrc.body.append(row("videosPerDay", "videoSource"), group(core("sourceHandle"), false), group(core("postTimes"), false));
-    const cGpm = card("🖥️", "GPM & Proxy", "trình duyệt upload + proxy tải");
+    cInfo.body.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-name" }, "Tên kênh *", tip(creating ? "Không chứa \\ / : * ? \" < > |" : "Cũng là tên thư mục kênh trên máy. Đổi tên sẽ đổi thư mục và giữ nguyên video, proxy, khóa AI của kênh.")), nameInput));
+    cInfo.body.append(row("enabled", "uploadEnabled"), group(core("sourceHandle"), false), row("postTimes", "videosPerDay"));
+    const cSrc = fold("📥", "Nguồn video & link kênh", () => (raw.videoSource === "local" ? 1 : 0) + filled(["channelUrl"]) + (raw.monetized === "1" ? 1 : 0));
+    cSrc.body.append(row("videoSource", "monetized"), group(core("channelUrl"), false));
+    const cGpm = cInfo; // GPM Profile nằm trong "Cần điền"; proxy tải tách sang mục gập riêng bên dưới
 
     // GPM Profile: custom dropdown với tìm kiếm, hiện "Tên (Group)"
     const gpmGroup = el("div", { class: "ccu-group" });
-    const gpmLabel = el("label", { for: "ccu-gpmProfileId-input", text: "GPM Profile" });
+    const gpmLabel = el("label", { for: "ccu-gpmProfileId-input" }, "GPM Profile", tip("Trình duyệt GPM dùng để upload cho kênh này. Gõ để tìm, bấm để chọn."));
     const gpmHidden = el("input", { type: "hidden", id: "ccu-gpmProfileId", "data-k": "gpmProfileId", value: raw.gpmProfileId || "" });
     const gpmWrap = el("div", { class: "ccu-gpm-wrap" });
     const gpmInput = el("input", { type: "text", id: "ccu-gpmProfileId-input", class: "ccu-gpm-input", autocomplete: "off", placeholder: "Tìm hoặc chọn profile..." });
@@ -182,7 +197,7 @@
     gpmWrap.append(gpmInput, gpmClear, gpmDropdown);
     const gpmHelp = el("div", { class: "ccu-help", text: "Profile GPM để chạy kênh này. Gõ để tìm, click để chọn." });
     gpmGroup.append(gpmLabel, gpmHidden, gpmWrap, gpmHelp);
-    cGpm.body.append(el("div", { class: "ccu-row" }, gpmGroup, group(core("monetized"), false)));
+    cInfo.body.append(gpmGroup);
 
     // GPM Profile dropdown logic
     let gpmProfiles = [], gpmGroups = {}, gpmSelected = null;
@@ -316,15 +331,17 @@
     const pxHelp = "Proxy dùng để TẢI video của kênh này (có thể có user/mật khẩu: ip:port:user:pass). Lưu riêng, mã hóa trên máy này; web chỉ nhận địa chỉ ip:port để tra hạn. Để trống thì lấy từ GPM Profile (nếu có).";
     const proxyInput = el("input", { id: "ccu-proxy", "data-k": "proxy", type: "text", autocomplete: "off", spellcheck: "false", class: "ccu-mono", value: raw.proxy || "", placeholder: "ip:port:user:pass  hoặc  socks5://user:pass@ip:port" });
     const proxyHelpEl = el("div", { class: "ccu-help", text: pxHelp });
-    cGpm.body.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-proxy", text: "Proxy tải" }), proxyInput, proxyHelpEl));
+    const cProxy = fold("🌐", "Proxy tải & hạn proxy", () => filled(["proxy"]));
+    cProxy.body.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-proxy", text: "Proxy tải" }), proxyInput, proxyHelpEl));
     // ownProxyLoaded = giá trị ô lúc mở form. Không đổi so với lúc mở thì KHÔNG lưu gì (kênh đang dùng proxy của GPM vẫn dùng GPM);
     // người dùng sửa/xóa/nhập mới thì mới lưu thành proxy tải riêng của kênh.
     let ownProxyLoaded = String(raw.proxy || "");
+    const proxyAtOpen = ownProxyLoaded; // raw.proxy đổi theo từng phím gõ, nên giữ riêng giá trị lúc mở để so
     if (!creating && api().dlProxyGet) {
       api().dlProxyGet(c.name, { gpmProfileId: c.gpmProfileId, webProxy: c.proxy, videoSource: c.videoSource }).then((r) => {
         if (!r || !r.ok || !r.value) return;
         // Chỉ điền nếu người dùng chưa kịp gõ gì vào ô
-        if (String(proxyInput.value || "") !== String(raw.proxy || "")) return;
+        if (String(proxyInput.value || "") !== proxyAtOpen) return;
         ownProxyLoaded = r.value; proxyInput.value = r.value; raw.proxy = r.value;
         const NOTE = {
           own: "Đang dùng proxy tải RIÊNG của kênh (lưu mã hóa trên máy này). Xóa trắng rồi Lưu để bỏ.",
@@ -336,30 +353,57 @@
     }
     if (c.proxy || c.proxyManual) {
       const st2 = c.proxyExpiryState || "unknown";
-      if (c.proxyExpiresAt) cGpm.body.append(el("div", { class: "ccu-auto" }, `Hết hạn ${new Date(c.proxyExpiresAt).toLocaleDateString("vi-VN")} · còn ${c.proxyDaysLeft} ngày${c.proxyExpiryProvider ? " · theo " + c.proxyExpiryProvider : ""}`));
-      else cGpm.body.append(el("div", { class: "ccu-expwait" }, st2 === "searching" ? "Đang hỏi lần lượt các nhà cung cấp proxy…" : st2 === "notfound" ? "Không nhà cung cấp nào đã kết nối có IP này — nhập tay hạn proxy ở dưới." : "Chưa tra được hạn proxy — nhập tay ở dưới."));
+      if (c.proxyExpiresAt) cProxy.body.append(el("div", { class: "ccu-auto" }, `Hết hạn ${new Date(c.proxyExpiresAt).toLocaleDateString("vi-VN")} · còn ${c.proxyDaysLeft} ngày${c.proxyExpiryProvider ? " · theo " + c.proxyExpiryProvider : ""}`));
+      else cProxy.body.append(el("div", { class: "ccu-expwait" }, st2 === "searching" ? "Đang hỏi lần lượt các nhà cung cấp proxy…" : st2 === "notfound" ? "Không nhà cung cấp nào đã kết nối có IP này — nhập tay hạn proxy ở dưới." : "Chưa tra được hạn proxy — nhập tay ở dưới."));
     }
-    if (!creating && c.id) form.append(manualBox(c));
+    if (!creating && c.id) cProxy.body.append(manualBox(c));
 
     // cách render: đổi kiểu thì dựng lại phần thông số
-    const cRender = card("🎬", "Cách render");
-    const modeBox = el("div", { class: "ccu-modebox" });
     const AI_KEYS = new Set(["aiTitle", "aiTitleRule", "aiThumbRule", "aiThumbSamples"]);
+    const modeFieldKeys = () => schema.fields.filter((f) => f.section === "mode" && f.modes.includes(mode()) && !AI_KEYS.has(f.key)).map((f) => f.key);
+    const cRender = fold("🎬", "Thông số render", () => filled(modeFieldKeys()));
+    const modeBox = el("div", { class: "ccu-modebox" });
     const drawMode = () => {
       const md = (schema.modes || []).find((x) => x.id === mode());
       const fs = schema.fields.filter((f) => f.section === "mode" && f.modes.includes(mode()) && !AI_KEYS.has(f.key));
-      modeBox.replaceChildren(
-        md ? el("div", { class: "ccu-help", text: md.help }) : null,
+      // replaceChildren() in chữ "null" cho phần tử rỗng, nên lọc bỏ trước
+      modeBox.replaceChildren(...[
+        md && md.help ? el("div", { class: "ccu-help", text: `${md.label}: ${md.help}` }) : null,
         mode() === "composer" ? group(core("presetName"), false) : null,
         fs.length ? el("div", { class: "ccu-grid" }, fs.map((f) => group(f, true))) : el("div", { class: "ccu-help", text: "Kiểu này không có thông số riêng." }),
-      );
+      ].filter(Boolean));
     };
-    cRender.body.append(group(core("renderMode"), false), modeBox);
+    // "Chép thông số render từ kênh khác": kênh cùng kiểu render thường dùng chung thông số → chọn một kênh là chép hết.
+    const copyFrom = el("select", { class: "ccu-copyfrom", "aria-label": "Chép thông số render từ kênh khác" });
+    const fillCopyFrom = () => {
+      const others = [...st.byName.values()].filter((x) => x.name !== c.name);
+      copyFrom.replaceChildren(el("option", { value: "", text: others.length ? "Chép thông số từ kênh…" : "Chưa có kênh khác để chép" }),
+        ...others.sort((a, b) => (a.renderMode === mode() ? 0 : 1) - (b.renderMode === mode() ? 0 : 1) || a.name.localeCompare(b.name)).map((x) => {
+          const md = (schema.modes || []).find((m2) => m2.id === x.renderMode);
+          return el("option", { value: x.name, text: `${x.name} · ${md ? md.label : x.renderMode}` });
+        }));
+    };
+    copyFrom.addEventListener("change", () => {
+      const src = st.byName.get(copyFrom.value);
+      copyFrom.value = "";
+      if (!src) return;
+      raw = { ...raw, ...readAll(form) };
+      const sr = rawOf(src, schema);
+      raw.renderMode = sr.renderMode;
+      for (const f of schema.fields) if (f.section === "mode" && !AI_KEYS.has(f.key) && f.modes.includes(sr.renderMode)) raw[f.key] = sr[f.key];
+      if (sr.renderMode === "composer") raw.presetName = sr.presetName;
+      const rm = form.querySelector('[data-k="renderMode"]'); if (rm) rm.value = sr.renderMode;
+      drawMode(); cRender.open = true; cRender.paint();
+      note(`Đã chép thông số render của “${src.name}”. Bấm Lưu để áp dụng.`, { kind: "success" });
+    });
+    fillCopyFrom();
+    cInfo.body.append(group(core("renderMode"), false));
+    cRender.body.append(el("div", { class: "ccu-copyrow" }, copyFrom), modeBox);
     drawMode();
 
     // ─── Nối video ──────────────────────────────────────────────────────────────
     // Ghép nhiều video đã render thành 1 video dài hơn trước khi upload
-    const cConcat = card("🔗", "Nối video", "ghép nhiều video thành 1 trước khi upload");
+    const cConcat = fold("🔗", "Nối video", () => ((parseInt(raw.concatCount, 10) || 0) > 1 ? 1 : 0) + (raw.concatUseThumbs === "1" ? 1 : 0));
     const concatCountInput = el("input", { id: "ccu-concatCount", "data-k": "concatCount", type: "number", min: "0", max: "10", step: "1", value: raw.concatCount || "0", placeholder: "0 = không nối" });
     const concatThumbsInput = el("select", { id: "ccu-concatUseThumbs", "data-k": "concatUseThumbs" });
     concatThumbsInput.append(el("option", { value: "", text: "Không" }), el("option", { value: "1", text: "Có" }));
@@ -367,11 +411,11 @@
     const concatThumbDurInput = el("input", { id: "ccu-concatThumbDuration", "data-k": "concatThumbDuration", type: "number", min: "1", max: "10", step: "1", value: raw.concatThumbDuration || "3", placeholder: "3" });
     cConcat.body.append(
       el("div", { class: "ccu-row" },
-        el("div", { class: "ccu-group" }, el("label", { for: "ccu-concatCount", text: "Số video nối" }), concatCountInput, el("div", { class: "ccu-help", text: "0 hoặc 1 = không nối. VD: 3 = ghép 3 video liên tiếp thành 1." })),
-        el("div", { class: "ccu-group" }, el("label", { for: "ccu-concatUseThumbs", text: "Chèn thumbnail" }), concatThumbsInput, el("div", { class: "ccu-help", text: "Chèn ảnh thumbnail giữa các video." })),
+        el("div", { class: "ccu-group" }, el("label", { for: "ccu-concatCount" }, "Số video nối", tip("0 hoặc 1 = không nối. VD: 3 = ghép 3 video liên tiếp thành 1.")), concatCountInput),
+        el("div", { class: "ccu-group" }, el("label", { for: "ccu-concatUseThumbs" }, "Chèn thumbnail", tip("Chèn ảnh thumbnail giữa các video.")), concatThumbsInput),
       ),
       el("div", { class: "ccu-row" },
-        el("div", { class: "ccu-group" }, el("label", { for: "ccu-concatThumbDuration", text: "Thời lượng thumb (s)" }), concatThumbDurInput, el("div", { class: "ccu-help", text: "Số giây hiện thumbnail (nếu bật chèn)." })),
+        el("div", { class: "ccu-group" }, el("label", { for: "ccu-concatThumbDuration" }, "Thời lượng thumb (s)", tip("Số giây hiện thumbnail (nếu bật chèn).")), concatThumbDurInput),
       ),
     );
 
@@ -447,7 +491,7 @@
             const file = ev.target.files[0];
             if (!file) return;
             ev.target.value = "";
-            if (!/^image\//.test(file.type)) { window.appToast && window.appToast("Chọn file ảnh (jpg, png, webp)", { kind: "error" }); return; }
+            if (!/^image\//.test(file.type)) { note("Chọn file ảnh (jpg, png, webp)", { kind: "error" }); return; }
             // Thu nhỏ về tối đa 480px rộng + JPEG 70%: mẫu chỉ để AI học phong cách, không cần ảnh gốc nặng.
             const reader = new FileReader();
             reader.onload = () => {
@@ -459,7 +503,7 @@
                 const url = cv.toDataURL("image/jpeg", 0.7);
                 if (samples.length < MAX_SAMPLES) { samples.push(url); renderSamples(); }
               };
-              im.onerror = () => { window.appToast && window.appToast("Không đọc được ảnh này", { kind: "error" }); };
+              im.onerror = () => { note("Không đọc được ảnh này", { kind: "error" }); };
               im.src = reader.result;
             };
             reader.readAsDataURL(file);
@@ -473,9 +517,9 @@
       const getSamples = () => samples;
 
       aiConfigPanel.append(
-        el("div", { class: "ccu-group" }, el("label", { for: "ccu-aiTitleRule", text: "📝 Rule viết title" }), titleRuleIn, el("div", { class: "ccu-help", text: "Để trống = AI tự quyết định cách viết." })),
-        el("div", { class: "ccu-group" }, el("label", { for: "ccu-aiThumbRule", text: "🖼️ Rule vẽ thumbnail" }), thumbRuleIn, el("div", { class: "ccu-help", text: "Để trống = AI tự quyết định phong cách." })),
-        el("div", { class: "ccu-group" }, el("label", { text: "📸 Hình mẫu thumbnail (CTR tốt)" }), thumbSamples, el("div", { class: "ccu-help", text: "Tải lên tối đa 3 hình. AI sẽ vẽ thumbnail mới theo phong cách tương tự." })),
+        el("div", { class: "ccu-group" }, el("label", { for: "ccu-aiTitleRule" }, "Rule viết title", tip("Để trống = AI tự quyết định cách viết.")), titleRuleIn),
+        el("div", { class: "ccu-group" }, el("label", { for: "ccu-aiThumbRule" }, "Rule vẽ thumbnail", tip("Để trống = AI tự quyết định phong cách.")), thumbRuleIn),
+        el("div", { class: "ccu-group" }, el("label", {}, "Hình mẫu thumbnail (CTR tốt)", tip("Tải lên tối đa 3 hình. AI sẽ vẽ thumbnail mới theo phong cách tương tự.")), thumbSamples),
         el("div", { class: "ccu-help", text: "Thumbnail mới được vẽ bằng Google Flow. Cần đăng nhập Google Flow trong profile GPM của kênh một lần; chưa đăng nhập thì chỉ đổi title, thumbnail giữ nguyên." }),
       );
 
@@ -487,11 +531,15 @@
       aiToggleRow.addEventListener("change", updateAiPanel);
 
       aiSection.append(aiConfigPanel);
-      card("✨", "AI tối ưu title + thumbnail", "Gemini + Google Flow").body.append(aiSection);
+      fold("✨", "AI tối ưu title + thumbnail", () => (raw.aiTitle === "1" ? 1 : 0) + filled(["aiTitleRule", "aiThumbRule"])).body.append(aiSection);
       setTimeout(updateAiPanel, 0);
 
       getSamplesFn = getSamples; // submit sẽ lấy hình mẫu từ đây (readAll chỉ đọc các ô có data-k)
     }
+    form.append(advanced);
+    const repaintFolds = () => advanced.querySelectorAll("details.ccu-fold").forEach((d) => d.paint && d.paint());
+    repaintFolds();
+    form.addEventListener("input", () => { raw = { ...raw, ...readAll(form) }; repaintFolds(); });
     form.append(el("div", { class: "ccu-note", text: creating ? "Kênh được tạo cho máy này. Một GPM Profile chỉ dùng cho một kênh hoặc một mẻ." : "Cấu hình kênh chỉ sửa trong app; web chỉ để theo dõi." }));
 
     const msg = el("div", { class: "ccu-msg", role: "alert", "aria-live": "polite" });
@@ -504,7 +552,8 @@
     const rerender = (nc) => render(nc, opts);
 
     form.addEventListener("change", (e) => {
-      if (e.target.dataset && e.target.dataset.k === "renderMode") { raw = { ...raw, ...readAll(form) }; drawMode(); const f = $("ccu-renderMode"); if (f) f.focus(); }
+      if (e.target.dataset && e.target.dataset.k === "renderMode") { raw = { ...raw, ...readAll(form) }; drawMode(); repaintFolds(); const f = $("ccu-renderMode"); if (f) f.focus(); }
+      else { raw = { ...raw, ...readAll(form) }; repaintFolds(); }
     });
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -573,7 +622,7 @@
           save.disabled = false; save.textContent = "Lưu thay đổi";
           msg.className = "ccu-msg err";
           msg.textContent = `Máy chủ chưa đổi tên (vẫn là “${renamedFrom}”). Có thể server chưa chạy bản mới; các thay đổi khác đã lưu.`;
-          window.appToast && window.appToast("Máy chủ chưa đổi tên kênh — kiểm tra server đã cập nhật chưa.", { kind: "error" });
+          note("Máy chủ chưa đổi tên kênh — kiểm tra server đã cập nhật chưa.", { kind: "error" });
           const again = await load(); const nc = again.ok && st.byName.get(renamedFrom);
           if (nc) {
             c = nc; rerender(nc);
@@ -593,7 +642,7 @@
         const warnText = r.local && Array.isArray(r.local.warnings) && r.local.warnings.length ? " · cảnh báo: " + r.local.warnings.join(" ") : "";
         const okText = (didRename ? "Đã đổi tên kênh" : "Đã lưu") + warnText;
         msg.textContent = okText; msg.className = "ccu-msg ok";
-        window.appToast && window.appToast(didRename ? "Đã đổi tên kênh" : "Đã lưu cấu hình kênh", { kind: "success" });
+        note(didRename ? "Đã đổi tên kênh" : "Đã lưu cấu hình kênh", { kind: "success" });
         listeners.forEach((cb) => { try { cb(r.channel, didRename ? { renamedFrom, renamedTo } : null); } catch { /* ignore */ } });
         // nạp lại để hiện cảnh báo/hạn proxy mới nhất, giữ hộp thoại mở
         const again = await load(); const nc = again.ok && st.byName.get(c.name);
@@ -659,7 +708,7 @@
       }
       await load();
       listeners.forEach((cb) => { try { cb(r.channel); } catch { /* ignore */ } });
-      if (window.appToast) window.appToast("Đã clone thành “" + name + "”. Hãy chọn GPM Profile rồi sửa các phần cần đổi.", { kind: "success" });
+      note("Đã clone thành “" + name + "”. Hãy chọn GPM Profile rồi sửa các phần cần đổi.", { kind: "success" });
       await open(name); // mở bản sao để sửa
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = label; }
@@ -694,7 +743,7 @@
       item.addEventListener("click", function() {
         close();
         setTimeout(function() { openCreate(t.defaults); }, 100);
-        if (window.appToast) window.appToast("Da chon template: " + t.name, { kind: "success" });
+        note("Da chon template: " + t.name, { kind: "success" });
       });
       list.append(item);
     });
@@ -765,7 +814,7 @@
       btn.disabled = true; btn.textContent = "Đang lưu…";
       const r = await api().channelsManualSet(c.id, { proxyExpiresAt: px.input.value, scheduledUntil: sc.input.value }).catch((e) => ({ ok: false, error: e.message }));
       btn.disabled = false; btn.textContent = "Lưu";
-      if (r && r.ok) { msg.className = "ccm-msg ok"; msg.textContent = "✓ Đã lưu"; window.appToast && window.appToast("Đã lưu hạn proxy / lịch tới nhập tay", { kind: "success" }); }
+      if (r && r.ok) { msg.className = "ccm-msg ok"; msg.textContent = "✓ Đã lưu"; note("Đã lưu hạn proxy / lịch tới nhập tay", { kind: "success" }); }
       else { msg.className = "ccm-msg err"; msg.textContent = "Không lưu được: " + ((r && r.error) || "lỗi"); }
     });
     return el("div", { class: "ccm" + (c.monetized ? " bkt" : "") },
@@ -793,6 +842,8 @@
     get: (name) => st.byName.get(name) || null,
     isOffline: () => st.offline,
     onChange(cb) { listeners.add(cb); return () => listeners.delete(cb); },
+    // Nơi khác (Bảng kênh) vừa lưu cấu hình: báo cho các màn hình đang nghe để nạp lại, giống khi lưu ở hộp thoại.
+    notify(channel, meta) { listeners.forEach((cb) => { try { cb(channel, meta || null); } catch { /* ignore */ } }); },
     proxyLine,
   };
 })();

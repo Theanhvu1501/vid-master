@@ -1,19 +1,17 @@
 // downloader.js
-import ffmpegPath from "ffmpeg-static";
 import ffmpeg from "fluent-ffmpeg";
 import fs from "fs";
 import path from "path";
 import { Readable } from "stream";
 import { fileURLToPath } from "url";
 
-// Cấu hình đường dẫn cho FFmpeg
-ffmpeg.setFfmpegPath(ffmpegPath);
-
 /* =========================
    PATH SETUP
 ========================= */
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+// Dùng chung ffmpeg trong bin/ như download.js, concat-video.js (gói ffmpeg-static đã bỏ: nặng và trùng).
+ffmpeg.setFfmpegPath(path.join(__dirname, "bin", "ffmpeg.exe"));
 
 /* =========================
    USER SETTINGS (CẤU HÌNH Ở ĐÂY - dùng khi chạy standalone)
