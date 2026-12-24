@@ -279,17 +279,41 @@ async function connectOverCDPWithRetry(address, deps = {}, retries = 10, interva
       return await connect(address);
     } catch (err) {
       lastErr = err;
-      await new Promise((r) => setTimeout(r, intervalMs));
+      await sleep(intervalMs);
     }
   }
   throw new Error(`Không thể kết nối CDP tới ${address}: ${lastErr.message}`);
 }
 
+// Start profile rồi nối CDP. GPM start xong là Chrome của profile ĐÃ chạy; nếu bước sau đó hỏng (không nối
+// được CDP, không lấy được tab) thì caller chỉ nhận về một lỗi, không có browser nào trong tay để đóng —
+// Chrome đó bị bỏ lại, không nằm trong danh sách nào, không hẹn giờ nào đóng nó. Kênh lỗi (vd proxy hết hạn)
+// được thử lại mỗi lượt quét, nên cứ thế RAM của máy đầy dần. Vì vậy hỏng giữa chừng thì ĐÓNG profile ngay
+// tại đây rồi mới ném lại lỗi gốc.
+async function startAndConnect(gpmHost, profileId, deps, use) {
+  const address = await startProfile(gpmHost, profileId, deps);
+  let browser = null;
+  try {
+    browser = await connectOverCDPWithRetry(address, deps);
+    return await use(browser);
+  } catch (err) {
+    try { await browser?.close(); } catch { /* CDP chưa nối hoặc đã chết */ }
+    openedBrowsers.delete(profileId);
+    const r = await resetProfile(gpmHost, profileId, deps); // không bao giờ ném
+    deps.log?.(r.ok
+      ? `Mở profile ${profileId} hỏng giữa chừng — đã đóng lại Chrome của profile để không bỏ sót`
+      : `Mở profile ${profileId} hỏng giữa chừng và KHÔNG đóng lại được Chrome của nó (${r.error}) — hãy đóng tay trong GPM`);
+    throw err;
+  }
+}
+
 export async function connectAndOpenStudio(gpmHost, profileId, deps = {}) {
   // Đóng phiên đang mở của profile (kể cả phiên người dùng tự mở trong GPM) rồi mới start.
   await openFresh(gpmHost, profileId, deps);
-  const address = await startProfile(gpmHost, profileId, deps);
-  const browser = await connectOverCDPWithRetry(address, deps);
+  // Không nối được CDP thì dọn Chrome ngay. Còn từ đây trở đi (mở tab, vào Studio) mà lỗi thì GIỮ cửa sổ:
+  // đây là nút người dùng tự bấm, họ cần nhìn thấy trang lỗi (vd proxy chết); browser đã được ghi vào
+  // openedBrowsers nên lần bấm sau sẽ đóng nó trước khi mở lại.
+  const browser = await startAndConnect(gpmHost, profileId, deps, async (b) => b);
   openedBrowsers.set(profileId, { browser });
 
   const ctx = browser.contexts()[0] ?? await browser.newContext();
@@ -313,11 +337,11 @@ async function openFresh(gpmHost, profileId, deps = {}) {
 // Không mở trang sẵn — caller (uploadAndSchedule) tự goto Studio.
 export async function connectProfile(gpmHost, profileId, deps = {}) {
   await openFresh(gpmHost, profileId, deps);
-  const address = await startProfile(gpmHost, profileId, deps);
-  const browser = await connectOverCDPWithRetry(address, deps);
-  const ctx = browser.contexts()[0] ?? (await browser.newContext());
-  const page = ctx.pages()[0] ?? (await ctx.newPage());
-  return { browser, page };
+  return startAndConnect(gpmHost, profileId, deps, async (browser) => {
+    const ctx = browser.contexts()[0] ?? (await browser.newContext());
+    const page = ctx.pages()[0] ?? (await ctx.newPage());
+    return { browser, page };
+  });
 }
 
 // Đặt (hoặc xoá, rawProxy="") proxy của một profile. GPM có thể trả success mà không đổi gì

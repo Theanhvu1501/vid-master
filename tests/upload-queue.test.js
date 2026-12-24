@@ -744,3 +744,49 @@ test("queue: giữ profile GPM suốt lúc upload 1 video, nhả khi xong (kể 
   await q.drain();
   assert.deepEqual(events, ["giữ P1 v1", "upload v1", "nhả P1", "giữ P1 v2", "upload v2", "nhả P1"]);
 });
+
+// ---- profile mở hỏng: không bật Chrome lại cho từng video còn chờ của cùng kênh ----
+
+test("profile vừa mở hỏng -> các video còn lại của kênh chuyển thẳng ⏸, KHÔNG mở lại profile; hết thời gian nghỉ mới thử lại", async () => {
+  let connects = 0, t = 1_000_000;
+  const statuses = [];
+  const q = createUploadQueue({
+    readChannelUploads: emptyUploads,
+    connect: async () => { connects++; throw new Error("GPM error: proxy die"); },
+    runUpload: async () => {},
+    now: () => NOW, listFiles: () => [], retries: 1, sleepFn: () => Promise.resolve(), flushMs: 5000,
+    setUploadStatus: async (ch, row, st) => { statuses.push(`${row}:${st}`); },
+    connectCooldownMs: 120_000, clockMs: () => t,
+  });
+  const job = (n) => q.enqueue({ sheetName: "K", gpmHost: "h", profileId: "p", videoPath: `/o/v${n}.mp4`, overlaysDir: "/ov", title: `v${n}`, postTimes: "8:00, 9:00, 10:00, 11:00", rowIndex: n, sourceUrl: `http://u/${n}` });
+  job(1); job(2); job(3);
+  await q.drain();
+  assert.equal(connects, 1, "ba video cùng kênh chỉ được thử mở profile MỘT lần");
+  const last = (row) => statuses.filter((s) => s.startsWith(row + ":")).at(-1);
+  assert.match(last(1), /⏸.*proxy die/);
+  assert.match(last(2), /⏸.*proxy die.*lượt sau thử lại/);
+  assert.match(last(3), /⏸.*proxy die.*lượt sau thử lại/);
+
+  t += 60_000; job(4); await q.drain();
+  assert.equal(connects, 1, "còn trong thời gian nghỉ thì chưa mở lại");
+  t += 61_000; job(5); await q.drain();
+  assert.equal(connects, 2, "hết thời gian nghỉ thì lượt sau thử mở lại");
+});
+
+test("profile mở hỏng rồi lần sau mở được -> hết bị chặn; kênh khác (profile khác) không bị vạ lây", async () => {
+  let t = 0; const calls = [];
+  const q = createUploadQueue({
+    readChannelUploads: emptyUploads,
+    connect: async (h, id) => { calls.push(id); if (id === "bad" && calls.filter((x) => x === "bad").length === 1) throw new Error("không nối được"); return { page: {}, browser: {} }; },
+    runUpload: async () => {},
+    now: () => NOW, listFiles: () => [], retries: 1, sleepFn: () => Promise.resolve(), flushMs: 5000,
+    connectCooldownMs: 1000, clockMs: () => t, idleCloseMs: 0,
+  });
+  const job = (ch, id, n) => q.enqueue({ sheetName: ch, gpmHost: "h", profileId: id, videoPath: `/o/${ch}${n}.mp4`, overlaysDir: "/ov", title: `${ch}${n}`, postTimes: "8:00, 9:00, 10:00", rowIndex: n, sourceUrl: `http://u/${ch}/${n}` });
+  job("A", "bad", 1); job("B", "good", 1);
+  await q.drain();
+  assert.deepEqual(calls.sort(), ["bad", "good"]);
+  t = 2000; job("A", "bad", 2); await q.drain();
+  t = 2001; job("A", "bad", 3); await q.drain();
+  assert.equal(calls.filter((x) => x === "bad").length, 2, "mở được rồi thì dùng lại kết nối, không còn bị tính là hỏng");
+});

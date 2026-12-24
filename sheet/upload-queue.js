@@ -90,10 +90,16 @@ export function createUploadQueue({
   retryDelayMs = 3000,
   flushMs = 3000,                      // chờ rảnh bao lâu trước khi gửi digest
   idleCloseMs = 600_000,               // rảnh bao lâu thì đóng trình duyệt GPM (0 = không đóng)
+  // Một profile vừa mở HỎNG (GPM từ chối, proxy chết, không nối được CDP) thì trong bấy lâu KHÔNG mở lại:
+  // các video còn lại của kênh đó chuyển thẳng sang ⏸ chờ. Không có ngưỡng này thì kênh có 10 video chờ
+  // là 10 lần liên tiếp bật Chrome lên rồi hỏng. Ngắn hơn chu kỳ quét (mặc định 5 phút) để lượt sau vẫn thử lại.
+  connectCooldownMs = 120_000,
+  clockMs = () => Date.now(),
   sleepFn = (ms) => new Promise((r) => setTimeout(r, ms)),
 } = {}) {
   const chains = new Map();       // sheetName -> Promise (chuỗi serial theo kênh)
   const conns = new Map();        // profileId -> { browser, page, gpmHost } (tái dùng kết nối)
+  const connectFailed = new Map(); // profileId -> { at, message } (lần mở hỏng gần nhất, xem connectCooldownMs)
   const channelCache = new Map(); // sheetName -> { scheduledUrls, usedSlots } (đọc từ Sheet 1 lần/lượt)
   const results = [];             // kết quả từ lượt bận hiện tại (để gộp digest)
   const lastProfile = new Map();  // sheetName -> { gpmHost, profileId } (để biết chụp bằng profile nào)
@@ -145,9 +151,18 @@ export function createUploadQueue({
       }
     }
     // connectProfile tự đóng phiên đang mở của profile trước khi start (gpm-client): phải đợi bước AI trả profile xong.
+    const failed = connectFailed.get(profileId);
+    if (failed && connectCooldownMs > 0 && clockMs() - failed.at < connectCooldownMs) {
+      throw new Error(`${failed.message} (profile vừa mở hỏng, lượt sau thử lại)`);
+    }
     const release = await lockProfile(profileId);
     let c;
-    try { c = await connect(gpmHost, profileId); } finally { release(); }
+    try { c = await connect(gpmHost, profileId); }
+    catch (e) {
+      connectFailed.set(profileId, { at: clockMs(), message: String(e?.message || e).split("\n")[0].slice(0, 140) });
+      throw e;
+    } finally { release(); }
+    connectFailed.delete(profileId);
     conns.set(profileId, { ...c, gpmHost });
     return conns.get(profileId);
   }

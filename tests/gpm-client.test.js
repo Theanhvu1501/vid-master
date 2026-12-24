@@ -378,3 +378,60 @@ test("connectProfile: báo log khi thật sự đóng được phiên đang mở
     `phải có log báo đã đóng p1, đang có: ${JSON.stringify(logs)}`,
   );
 });
+
+// ---- mở hỏng giữa chừng: không được bỏ sót Chrome của profile ----
+
+test("connectProfile: GPM đã bật Chrome nhưng không nối được CDP -> ĐÓNG lại profile rồi mới ném lỗi gốc", async () => {
+  const events = [];
+  const gpm = fakeGpm("v3");
+  let closes = 0;
+  const fetch = async (url) => {
+    if (/\/profiles\/close\//.test(url)) { closes++; events.push(`close#${closes}`); if (closes === 1) return { ok: true, status: 200, json: async () => ({ success: false, message: "Profile is not running" }) }; }
+    else if (/\/profiles\/start\//.test(url)) events.push("start");
+    return gpm(url);
+  };
+  const logs = [];
+  await assert.rejects(
+    () => connectProfile("h", "p1", { fetch, sleep: async () => {}, connectOverCDP: async () => { throw new Error("ECONNREFUSED"); }, log: (m) => logs.push(m) }),
+    /Không thể kết nối CDP.*ECONNREFUSED/,
+  );
+  // close#1 = dọn trước khi mở (profile chưa chạy); close#2 = dọn Chrome vừa bật mà không dùng được.
+  assert.deepEqual(events, ["close#1", "start", "close#2"]);
+  assert.ok(logs.some((m) => /p1/.test(m) && /đã đóng lại/i.test(m)), JSON.stringify(logs));
+});
+
+test("connectProfile: nối được CDP nhưng không lấy được tab -> ngắt CDP, đóng profile, ném lỗi gốc", async () => {
+  const events = [];
+  const gpm = fakeGpm("v3");
+  const fetch = async (url) => { if (/\/profiles\/(close|start)\//.test(url)) events.push(url.match(/(close|start)/)[1]); return gpm(url); };
+  const browser = { contexts: () => [{ pages: () => [], newPage: async () => { throw new Error("Target closed"); } }], close: async () => { events.push("cdp-close"); } };
+  await assert.rejects(
+    () => connectProfile("h", "p1", { fetch, sleep: async () => {}, connectOverCDP: async () => browser }),
+    /Target closed/,
+  );
+  assert.deepEqual(events.slice(-3), ["start", "cdp-close", "close"]);
+});
+
+test("connectProfile: GPM từ chối start (vd proxy chết) -> chưa có Chrome nào, không gọi đóng thừa", async () => {
+  const events = [];
+  const gpm = fakeGpm("v3");
+  const fetch = async (url) => {
+    if (/\/profiles\/close\//.test(url)) { events.push("close"); return { ok: true, status: 200, json: async () => ({ success: false }) }; }
+    if (/\/profiles\/start\//.test(url)) { events.push("start"); return { ok: true, status: 200, json: async () => ({ success: false, message: "Proxy die" }) }; }
+    return gpm(url);
+  };
+  await assert.rejects(() => connectProfile("h", "p1", { fetch, sleep: async () => {}, connectOverCDP: async () => fakeBrowser() }), /Proxy die/);
+  assert.deepEqual(events, ["close", "start"]);
+});
+
+test("connectProfile: dọn Chrome cũng hỏng thì vẫn ném LỖI GỐC và báo người dùng đóng tay", async () => {
+  const gpm = fakeGpm("v3");
+  let closes = 0;
+  const fetch = async (url) => { if (/\/profiles\/close\//.test(url) && ++closes === 2) throw new Error("GPM sập"); return gpm(url); };
+  const logs = [];
+  await assert.rejects(
+    () => connectProfile("h", "p1", { fetch, sleep: async () => {}, connectOverCDP: async () => { throw new Error("ECONNREFUSED"); }, log: (m) => logs.push(m) }),
+    /ECONNREFUSED/,
+  );
+  assert.ok(logs.some((m) => /KHÔNG đóng lại được/.test(m) && /GPM sập/.test(m)), JSON.stringify(logs));
+});
