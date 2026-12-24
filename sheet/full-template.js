@@ -4,7 +4,11 @@
 
 import fs from "fs";
 import JSZip from "jszip";
-import XLSX from "xlsx";
+import { createRequire } from "module";
+// Thư viện nặng: chỉ nạp khi thật sự dùng tới (xem tests/lazy-heavy-libs.test.js), để mở app không gánh sẵn.
+const lazyRequire = createRequire(import.meta.url);
+let xlsxLib = null;
+const xlsx = () => (xlsxLib ||= lazyRequire("xlsx"));
 import { COLUMN_LABELS as L, COLUMN_GROUPS } from "./channel-sheet.js";
 
 const escXml = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -64,7 +68,7 @@ export async function writeFullSheetSample(srcPath, filePath, { forImport = fals
   const existing = new Set([...row2.matchAll(/<t[^>]*>([^<]*)<\/t>/g)].map((m) => m[1].trim().toLowerCase()));
   const dim = sheet.match(/<dimension ref="[A-Z]+\d+:([A-Z]+)(\d+)"/);
   if (!dim) throw new Error("Template đầy đủ: không đọc được vùng dữ liệu của ⚙config");
-  const lastCol = XLSX.utils.decode_col(dim[1]);
+  const lastCol = xlsx().utils.decode_col(dim[1]);
 
   // Cột cần thêm, gom theo nhóm màu (đúng thứ tự COLUMN_GROUPS) để các cột cùng nhóm nằm liền nhau.
   const missing = (names) => names.filter((n) => n && !existing.has(n.toLowerCase()));
@@ -103,7 +107,7 @@ export async function writeFullSheetSample(srcPath, filePath, { forImport = fals
   for (const { g, labels } of groups) {
     const first = c;
     labels.forEach((label, idx) => {
-      const name = XLSX.utils.encode_col(c);
+      const name = xlsx().utils.encode_col(c);
       r1 += idx === 0
         ? `<c r="${name}1" s="${style[g.id].band}" t="inlineStr"><is><t>${escXml(g.label)}</t></is></c>`
         : `<c r="${name}1" s="${style[g.id].band}" />`;
@@ -111,9 +115,9 @@ export async function writeFullSheetSample(srcPath, filePath, { forImport = fals
       colsXml += `<col width="${Math.max(14, Math.min(26, label.length + 6))}" customWidth="1" min="${c + 1}" max="${c + 1}" />`;
       c++;
     });
-    if (labels.length > 1) { merges += `<mergeCell ref="${XLSX.utils.encode_col(first)}1:${XLSX.utils.encode_col(c - 1)}1" />`; mergeN++; }
+    if (labels.length > 1) { merges += `<mergeCell ref="${xlsx().utils.encode_col(first)}1:${xlsx().utils.encode_col(c - 1)}1" />`; mergeN++; }
   }
-  const newLast = XLSX.utils.encode_col(c - 1);
+  const newLast = xlsx().utils.encode_col(c - 1);
 
   const append = (xml, rowNum, cells) => {
     const re = new RegExp(`(<row r="${rowNum}"[\\s\\S]*?)</row>`);

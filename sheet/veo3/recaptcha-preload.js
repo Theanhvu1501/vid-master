@@ -25,7 +25,7 @@ function resolveVeo3RecaptchaAssetSource(name, assetDir) {
  * The script traps grecaptcha.enterprise.execute and captures the pristine
  * implementation before Flow's x2a trap replaces it with the
  * extension_hijack_detected action. It is registered with
- * evaluateOnNewDocument so every future navigation runs it at document_start
+ * addInitScript so every future navigation runs it at document_start
  * (the CDP equivalent of a MAIN-world manifest content script), and evaluated
  * once on the current document so a page that already loaded still exposes
  * window.__fk_hijack (trapped state → assign-neuter fallback).
@@ -35,7 +35,7 @@ export async function installVeo3HijackBypass(page, assetDir = resolveVeo3Recapt
         return;
     hijackBypassInstalledPages.add(page);
     const source = resolveVeo3RecaptchaAssetSource(HIJACK_BYPASS_SCRIPT, assetDir);
-    await page.evaluateOnNewDocument(source);
+    await page.addInitScript(source);
     const alreadyInstalled = await page.evaluate(() => Boolean(window.__fk_hijack));
     if (!alreadyInstalled) {
         await page.evaluate(source);
@@ -61,7 +61,7 @@ export async function preloadVeo3Recaptcha(page, assetDir = resolveVeo3Recaptcha
             const enterprise = window.grecaptcha?.enterprise;
             return typeof enterprise?.ready === 'function' &&
                 typeof enterprise.render === 'function' && typeof enterprise.execute === 'function';
-        }, { timeout: 15000 });
+        }, undefined, { timeout: 15000 }); // Playwright: (hàm, tham số, tuỳ chọn) — tuỳ chọn là đối số THỨ BA
     }
     catch {
         throw new Error('Veo3 reCAPTCHA preload không hoạt động trên tab Flow; chưa gửi yêu cầu tạo ảnh.');

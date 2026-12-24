@@ -1,7 +1,6 @@
 import { spawn } from "child_process";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from "electron";
 import fs from "fs";
-import XLSX from "xlsx";
 import https from "https";
 import { createRequire } from "module";
 import os from "os";
@@ -19,29 +18,20 @@ import { createManualStore, applyManualProxy, applyManualSchedule } from "./shee
 import { createFileLog } from "./sheet/file-log.js";
 import { isUploadedError } from "./sheet/resume-plan.js";
 import { parseScheduledISO, formatStamp } from "./sheet/schedule-slots.js";
-import { testGpmConnection, connectAndOpenStudio, connectProfile, closeProfile, getGpmApiVersion, listGpmGroups, listGpmProfilesFull, createGpmProfile, updateGpmProfileProxy } from "./sheet/gpm-client.js";
-import { runLogin, runChangeThumb, runSchedule, stopAutomation, resetCancel, forEachProfile, loginOne, checkCancelled, isCancelled } from "./sheet/youtube-automation.js";
-import { runDistribute, buildPlan, listVideos } from "./sheet/distribute.js";
-import { runProxyCheck, maskProxy, checkProxy, toGpmProxy } from "./sheet/proxy-tools.js";
+import { testGpmConnection, connectAndOpenStudio, connectProfile, getGpmApiVersion, listGpmGroups, listGpmProfilesFull, updateGpmProfileProxy } from "./sheet/gpm-client.js";
+import { maskProxy, checkProxy, toGpmProxy } from "./sheet/proxy-tools.js";
 import { createMonitorAgent, createProxyHealth, buildSnapshot, proxyIdentity, toHttpBase, DEFAULT_SERVER_URL } from "./sheet/monitor-agent.js";
 import { renderToBatchPatch, batchToRenderShared, mergeRenderSettings, batchBodyWithRender, batchRenderSchema } from "./sheet/render-share.js";
-import { createTaskTracker, channelResultEvent, isTrackedTask, lastMeaningfulLine, batchesOfProfiles, batchTaskLabel, taskLabel } from "./sheet/task-monitor.js";
-import { readLoginAccounts, readChannelPlans, attachProfileData, countNames } from "./sheet/excel-import.js";
-import { resolveThumbRun, resolveScheduleRun } from "./sheet/run-options.js";
-import { runCreateChannel, createChannelOne } from "./sheet/create-channel.js";
-import { writeSample, SAMPLE_FILES, uniquePath } from "./sheet/excel-samples.js";
-import { createDownloadProxyStore, describeProxy, initialProxyForForm } from "./sheet/download-proxy.js";
+import { createTaskTracker, isTrackedTask, lastMeaningfulLine, batchTaskLabel, taskLabel } from "./sheet/task-monitor.js";
+import { createDownloadProxyStore, initialProxyForForm } from "./sheet/download-proxy.js";
 import { createUploadQueue } from "./sheet/upload-queue.js";
 import * as veo3Adapter from "./sheet/veo3-adapter.js";
 import { createNoticeService } from "./sheet/notice-window.js";
-import puppeteer from "puppeteer-core";
+import { registerLazyIpcGroups } from "./ipc/lazy-groups.js";
 import { createChannelKeyStore } from "./sheet/ai-keys.js";
 import { optimizeVideo, buildThumbPrompt } from "./sheet/ai-optimize.js";
-import { importCookiesIntoBrowser } from "./sheet/veo3/cookies-import.js";
 import { createThumbAccountPool, drawWithAccounts, classifyDrawError } from "./sheet/ai-thumb-pool.js";
 import { generateTitle, buildPrompt as buildTitlePromptPreview } from "./sheet/ai-title.js";
-import { handleVeo3Generate } from "./sheet/veo3/image-generation.js";
-import { startProfile as gpmStartProfile } from "./sheet/gpm-client.js";
 import { sendTelegram, sendTelegramPhoto, buildDigest, buildChannelReport, parseTopicId } from "./sheet/telegram-notify.js";
 import { renderOne, resolveFfmpegPaths } from "./sheet/render-core.js";
 import { detectChromaColor } from "./sheet/chroma-detect.js";
@@ -58,26 +48,16 @@ import { pickClipStart } from "./sheet/test-render-channel.js";
 // Trend Research
 import * as trendStore from "./sheet/trend-store.js";
 import * as trendApi from "./sheet/trend-api.js";
-import { runScan, getDashboardData, searchByKeyword, exportToExcel, sanitizeExportFilters, addWatchChannel, removeWatchChannel, checkWatchChannels } from "./sheet/trend-research.js";
-import { createQuotaTracker, quotaLevel } from "./sheet/yt-quota.js";
+import { createQuotaTracker } from "./sheet/yt-quota.js";
 import { startScheduler, stopScheduler } from "./sheet/trend-scheduler.js";
-import { analyzeVideos } from "./sheet/trend-ai-analysis.js";
 // Competitor (Video đối thủ — spec §5)
-import * as competitorStore from "./sheet/competitor-store.js";
-import { rankCompetitorVideos } from "./sheet/competitor-scoring.js";
-import { scanCompetitorChannels, estimateScanUnits } from "./sheet/competitor-scan.js";
-import { downloadCompetitorVideo } from "./sheet/competitor-download.js";
-import { parseChannelInput } from "./sheet/trend-watch.js";
 // Nuôi kênh (spec §6)
-import * as nurtureStore from "./sheet/nurture-store.js";
-import { runNurture } from "./sheet/nurture-runner.js";
-import { collectCandidates } from "./sheet/nurture-collect.js";
-import { watchVideo } from "./sheet/watch-session.js";
-import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment } from "./sheet/interactions.js";
-import { withGpmProfileLock, acquireGpmProfile } from "./sheet/gpm-lock.js";
-import { create as createYoutubeDl } from "youtube-dl-exec";
+import { acquireGpmProfile } from "./sheet/gpm-lock.js";
 
 const require = createRequire(import.meta.url);
+// Thư viện nặng chỉ nạp khi dùng tới, không nạp lúc mở app.
+let xlsxLib = null;
+const xlsx = () => (xlsxLib ||= require("xlsx"));
 const { autoUpdater } = require("electron-updater");
 
 const __filename = fileURLToPath(import.meta.url);
@@ -800,14 +780,8 @@ app.whenReady().then(async () => {
     // Mặc định LUÔN đồng bộ lên web; chỉ bỏ qua khi người dùng đã tắt rõ ràng (monitorEnabled === false).
     try { if (loadSheetSettings().monitorEnabled !== false) monitorAgent.start(); } catch (err) { console.error("monitor start:", err); }
 
-    // Làm nóng server PO token ngay lúc mở app: lần đầu trên máy mới, antivirus quét
-    // node.exe nên server lên chậm — dựng sẵn ở đây thì lúc bấm tải là đã có token.
-    // KHÔNG await: server lên chậm không được chặn cửa sổ hiện ra.
-    ensurePotServer((message) => {
-      const win = BrowserWindow.getAllWindows()[0];
-      if (win && !win.isDestroyed()) win.webContents.send("sheet:event", { type: "log", message });
-      console.log(message);
-    });
+    // Server PO token KHÔNG dựng lúc mở app nữa (một tiến trình node riêng, ~130 MB+): nó được
+    // dựng khi một luồng tải sắp chạy — xem warmPotServer()/potServerReady() bên dưới.
 
     // Start Trend Research background scheduler (checks every 5 min if any profile is due).
     // Initial check runs ~30s after startup. Does not block app startup.
@@ -1552,132 +1526,6 @@ const makeAiOptimizer = (emitEvent) => async ({ channel, title, descriptionPath,
   },
 });
 
-// ================= Sinh ảnh bằng Veo3 (Google Flow API qua Puppeteer) =================
-// Quản lý nhiều account Google, mỗi account một Chrome profile riêng.
-const veo3Settings = { model: "Nano Banana pro", aspectRatio: "16:9", parallelJobs: 1, headless: true, outputDir: "" };
-let veo3Run = null; // AbortController khi đang chạy
-const veo3OutputDir = () => {
-  if (veo3Settings.outputDir && fs.existsSync(veo3Settings.outputDir)) return veo3Settings.outputDir;
-  const d = path.join(getConfigDir(), "veo3", "output");
-  try { fs.mkdirSync(d, { recursive: true }); } catch { /* veo3 tự tạo */ }
-  return d;
-};
-
-ipcMain.handle("veo3:get", () => {
-  try {
-    return { ok: true, accounts: veo3Adapter.accounts.list(), settings: veo3Settings, running: !!veo3Run };
-  } catch (err) {
-    return { ok: false, error: String(err?.message || err) };
-  }
-});
-
-ipcMain.handle("veo3:add-account", () => {
-  try {
-    veo3Adapter.accounts.add({});
-    return { ok: true, accounts: veo3Adapter.accounts.list() };
-  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
-});
-
-ipcMain.handle("veo3:remove-account", async (e, accountId) => {
-  try {
-    await veo3Adapter.closeAccountBrowser(accountId);
-    veo3Adapter.accounts.remove(accountId);
-    return { ok: true, accounts: veo3Adapter.accounts.list() };
-  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
-});
-
-// Nhập cookie đăng nhập Google cho một account (thay cho đăng nhập tay). Giá trị cookie không bao giờ được ghi log.
-ipcMain.handle("veo3:import-cookies", async (e, { accountId, text } = {}) => {
-  try {
-    const acc = veo3Adapter.accounts.get(accountId);
-    if (!acc) return { ok: false, error: "Account không tồn tại." };
-    const browser = await veo3Adapter.ensureBrowserFor(accountId, { headless: true });
-    const r = await importCookiesIntoBrowser({ browser, text: String(text || "").slice(0, 2_000_000) });
-    if (r.ok) veo3Adapter.accounts.update(accountId, { lastLoginStatus: r.loggedIn ? "logged_in" : "logged_out" });
-    await veo3Adapter.closeAccountBrowser(accountId); // đóng để cookie được ghi xuống profile
-    return { ok: r.ok, loggedIn: r.loggedIn, count: r.count, domains: r.summary?.domains, error: r.error, accounts: veo3Adapter.accounts.list() };
-  } catch (err) { return { ok: false, error: String(err?.message || err).slice(0, 200) }; }
-});
-ipcMain.handle("veo3:pool-status", () => ({ ok: true, now: Date.now(), accounts: thumbPool.status() }));
-
-ipcMain.handle("veo3:open-login", async (e, accountId) => {
-  try {
-    await veo3Adapter.openLoginWindow(accountId);
-    return { ok: true };
-  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
-});
-
-ipcMain.handle("veo3:close-browser", async (e, accountId) => {
-  try {
-    await veo3Adapter.closeAccountBrowser(accountId);
-    return { ok: true };
-  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
-});
-
-ipcMain.handle("veo3:save-settings", (e, patch) => {
-  try {
-    if (patch && typeof patch === "object") {
-      if (patch.model) veo3Settings.model = String(patch.model);
-      if (patch.aspectRatio) veo3Settings.aspectRatio = String(patch.aspectRatio);
-      if (patch.parallelJobs !== undefined) veo3Settings.parallelJobs = Math.max(1, Math.min(10, Number(patch.parallelJobs) || 1));
-      if (patch.outputDir !== undefined) veo3Settings.outputDir = String(patch.outputDir || "");
-    }
-    return { ok: true, settings: veo3Settings };
-  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
-});
-
-ipcMain.handle("veo3:run", async (e, prompts) => {
-  if (veo3Run) return { ok: false, error: "Đang có một lô ảnh chạy. Đợi xong hoặc bấm Dừng." };
-  const list = (Array.isArray(prompts) ? prompts : []).map((x) => String(x ?? "").slice(0, 2000)).filter(Boolean).slice(0, 200);
-  if (!list.length) return { ok: false, error: "Không có prompt nào." };
-  const accounts = veo3Adapter.accounts.list();
-  if (!accounts.length) return { ok: false, error: "Chưa có account nào. Thêm account và đăng nhập trước." };
-
-  const controller = new AbortController();
-  veo3Run = controller;
-  const send = (payload) => { try { mainWindow?.webContents.send("veo3:progress", payload); } catch { /* cửa sổ đã đóng */ } };
-
-  try {
-    const results = await veo3Adapter.generateImages(
-      list,
-      { model: veo3Settings.model, aspectRatio: veo3Settings.aspectRatio, parallelJobs: veo3Settings.parallelJobs, headless: true, outputDir: veo3OutputDir() },
-      (ev) => send({ type: "item", ...ev }),
-      { signal: controller.signal }
-    );
-    return { ok: true, results };
-  } catch (err) {
-    if (err.name === "AbortError") return { ok: false, error: "Đã hủy." };
-    return { ok: false, error: String(err?.message || err) };
-  } finally {
-    veo3Run = null;
-    send({ type: "end" });
-  }
-});
-
-ipcMain.handle("veo3:stop", () => {
-  if (veo3Run) { veo3Run.abort(); veo3Run = null; }
-  return { ok: true };
-});
-
-ipcMain.handle("veo3:open-file", (e, p) => {
-  try {
-    const f = String(p || "");
-    if (f && fs.existsSync(f)) { shell.showItemInFolder(f); return { ok: true }; }
-    return { ok: false, error: "Không thấy file." };
-  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
-});
-
-ipcMain.handle("veo3:read-image", (e, p) => {
-  try {
-    const f = path.resolve(String(p || ""));
-    if (!/\.(png|jpe?g|webp)$/i.test(f) || !fs.existsSync(f)) return { ok: false, error: "Không hợp lệ." };
-    const st = fs.statSync(f);
-    if (st.size > 8 * 1024 * 1024) return { ok: false, error: "Ảnh quá lớn để xem trước." };
-    const mime = /\.png$/i.test(f) ? "image/png" : /\.webp$/i.test(f) ? "image/webp" : "image/jpeg";
-    return { ok: true, dataUrl: `data:${mime};base64,${fs.readFileSync(f).toString("base64")}` };
-  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
-});
-
 // Cài đặt yt-dlp dùng chung toàn app (ytdlp-settings.json). Tách khỏi project JSON để
 // YouTube đổi cơ chế thì sửa đúng MỘT chỗ, áp cho cả tải thủ công lẫn chạy theo Sheet.
 ipcMain.handle("ytdlp:get-settings", async () => loadYtdlpSettings(getConfigDir()));
@@ -1876,7 +1724,7 @@ let sheetRunnerWin = null;   // cửa sổ mà runner đang phát sự kiện t�
 let sheetRunnerKey = null;   // ảnh chụp cấu hình lúc dựng runner (đổi -> phải dựng lại)
 
 // --- PO token (bgutil) ------------------------------------------------------
-// Một server duy nhất cho cả app, dựng lúc mở và tắt lúc thoát. Không có nó thì
+// Một server duy nhất cho cả app, dựng khi luồng tải đầu tiên cần tới và tắt lúc thoát. Không có nó thì
 // yt-dlp báo "PO Token Providers: none" và YouTube hoặc chặn thẳng, hoặc âm thầm
 // chỉ trả về format rác (đo được: 360p thay vì 2160p).
 let potServer = null;
@@ -1885,23 +1733,45 @@ function bgutilPaths() {
   return getBgutilPaths(getAppPath());
 }
 
-async function ensurePotServer(log = () => {}) {
+let potStarting = null;      // Promise đang dựng: hai luồng tải gọi cùng lúc không spawn hai server
+let potFailedAt = 0;         // dựng hỏng thì nghỉ một lúc, không để MỖI lượt tải lại chờ dựng lại
+const POT_RETRY_MS = 5 * 60 * 1000;
+
+function potLog(message) {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (win && !win.isDestroyed()) win.webContents.send("sheet:event", { type: "log", message });
+  console.log(message);
+}
+
+async function ensurePotServer(log = potLog) {
   if (potServer) return potServer;
+  if (potStarting) return potStarting;
+  if (potFailedAt && Date.now() - potFailedAt < POT_RETRY_MS) return null;
   const { serverDir } = bgutilPaths();
   if (!serverDir) {
+    potFailedAt = Date.now();
     log("⚠️ Chưa có bin/bgutil — chạy `node scripts/setup-bgutil.mjs` để tránh bị YouTube chặn");
     return null;
   }
-  potServer = await startPotServer({
-    nodePath: getNodeExecutable(getAppPath()),
-    serverDir,
-    log,
-  });
-  return potServer;
+  potStarting = startPotServer({ nodePath: getNodeExecutable(getAppPath()), serverDir, log })
+    .then((srv) => { potServer = srv; potFailedAt = srv ? 0 : Date.now(); return srv; })
+    .catch(() => { potFailedAt = Date.now(); return null; })
+    .finally(() => { potStarting = null; });
+  return potStarting;
+}
+
+// Dựng server ở nền, không chờ: gọi khi biết sắp có tải (dựng runner sheet-watch).
+function warmPotServer() { ensurePotServer().catch(() => {}); }
+
+// Chờ server lên nhưng CÓ HẠN: quá hạn thì tải tiếp bằng script mode như trước, server vẫn dựng tiếp ở nền.
+function potServerReady(maxWaitMs = 8000) {
+  return Promise.race([ensurePotServer().catch(() => null), new Promise((r) => setTimeout(() => r(null), maxWaitMs))]);
 }
 
 async function stopPotServer() {
   try {
+    // Đang dựng dở lúc thoát app: chờ xong rồi tắt, kẻo để lại tiến trình node mồ côi.
+    if (potStarting) await potStarting;
     await potServer?.stop?.();
   } catch {
     // Tắt app rồi, tiến trình con chết theo cũng được.
@@ -1935,6 +1805,7 @@ function getCookiePool({ folder, file }) {
 }
 
 function buildSheetRunner(win) {
+  warmPotServer(); // sheet-watch sắp tải video: dựng server PO token ở nền ngay từ bây giờ
   const s = loadSheetSettings();
   const store = webStore();
   const statePath = path.join(s.channelsRoot, "runner-state.json");
@@ -2466,11 +2337,11 @@ ipcMain.handle("channels:videos-excel-pick", async (e, { sheetName } = {}) => {
   try {
     const r = await dialog.showOpenDialog(mainWindow, { title: "Chọn file Excel danh sách video", properties: ["openFile"], filters: [{ name: "Excel", extensions: ["xlsx", "xls", "csv"] }] });
     if (r.canceled || !r.filePaths?.[0]) return { ok: false, canceled: true };
-    const wb = XLSX.readFile(r.filePaths[0]);
+    const wb = xlsx().readFile(r.filePaths[0]);
     const want = String(sheetName || "").trim().toLowerCase();
     const tabs = wb.SheetNames.map((n) => ({
       name: n,
-      rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "", raw: false })
+      rows: xlsx().utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "", raw: false })
         .filter((x) => Array.isArray(x) && String(x[0] ?? "").trim())
         .map((x) => [String(x[0]).trim(), String(x[1] ?? ""), String(x[2] ?? "")]),
     }));
@@ -2935,295 +2806,7 @@ ipcMain.handle("gpm:get-profile-proxy", async (e, { profileId } = {}) => {
   }
 });
 
-// ============================================================================
-// YouTube Automation IPC Handlers (Auto Login, Auto Thumb, Auto Schedule)
-// ============================================================================
-
-// ============================================================================
-// TỰ ĐỘNG HOÁ: chạy trên các profile GPM do người dùng chọn (danh sách lấy từ GPM local).
-// Log đẩy về renderer qua "automation:log". Luồng Google Sheet (tạo profile, gán proxy, tạo channel)
-// nằm ở tab Theo dõi Sheet, dùng chung cấu hình Sheet ở đó.
-// ============================================================================
 const gpmHostOf = (h) => (h || "").trim() || "127.0.0.1:19995";
-
-// Chặn chạy chồng: hai tác vụ cùng mở/đóng profile GPM sẽ đá nhau; và Theo dõi Sheet đang chạy
-// thì đóng profile của nó giữa chừng upload.
-let automationBusy = null;
-// Mẻ của máy này (bản đã lưu trên đĩa nếu mất mạng). Dùng để gắn tên mẻ vào tác vụ: web hiện "Lên lịch đăng · Mẻ A".
-// Lỗi ở đây không bao giờ được làm hỏng tác vụ thật: không biết mẻ thì dùng nhãn thường.
-async function batchLabelFor(key, profiles) {
-  const base = taskLabel(key);
-  try {
-    if (!webConfigured() || !Array.isArray(profiles) || !profiles.length) return { label: base, batches: [] };
-    const r = await webStore().listBatches();
-    const hit = batchesOfProfiles(r.batches, profiles);
-    return { label: batchTaskLabel(base, hit), batches: hit };
-  } catch { return { label: base, batches: [] }; }
-}
-function guardedHandler(channel, run) {
-  ipcMain.handle(channel, async (e, opts = {}) => {
-    try {
-      if (automationBusy) return { success: false, error: `Đang chạy "${automationBusy}" — đợi xong hoặc bấm Dừng rồi chạy lại` };
-      if (sheetRunner?.isRunning?.()) return { success: false, error: "Theo dõi Sheet đang chạy một lượt — đợi xong rồi chạy lại để tránh đóng nhầm profile đang upload" };
-      const win = BrowserWindow.fromWebContents(e.sender);
-      // Ghi file cả log tự động hoá, TRỪ tác vụ dùng tài khoản/mật khẩu (đăng nhập, tạo channel — UNTRACKED_TASKS).
-      const toFile = isTrackedTask(channel);
-      const onLog = (msg) => {
-        if (toFile) { try { fileLog().write(msg, channel.replace(/^automation:/, "")); } catch { /* ignore */ } }
-        if (win && !win.isDestroyed()) win.webContents.send("automation:log", { task: channel, msg });
-      };
-      automationBusy = channel;
-      resetCancel(); // mỗi lượt bắt đầu với cờ dừng sạch
-      // Theo dõi cho web giám sát. Mọi lỗi của phần theo dõi bị nuốt, không bao giờ ảnh hưởng tới việc chạy thật.
-      // Đăng nhập kênh, tạo channel, tự động hóa theo Sheet làm TRỰC TIẾP trong app và KHÔNG báo lên web
-      // (chúng dùng tài khoản/mật khẩu). Xem UNTRACKED_TASKS trong sheet/task-monitor.js.
-      const tracked = isTrackedTask(channel);
-      const taskLbl = tracked ? await batchLabelFor(channel, opts.profiles) : null;
-      const taskId = tracked ? taskTracker.start(channel, { total: Array.isArray(opts.profiles) ? opts.profiles.length : null, label: taskLbl.label }) : null;
-      const userOnResult = opts.onResult;
-      const onResult = tracked
-        ? async (p, r) => {
-            try { monitorAgent?.onTaskChannelResult(taskId, channelResultEvent(channel, p, r)); taskTracker.progress(taskId, { channel: p?.name }); } catch { /* ignore */ }
-            return userOnResult?.(p, r);
-          }
-        : userOnResult;
-      let result, stopped = false;
-      try {
-        result = await run({ ...opts, onLog, onResult });
-        return result;
-      } catch (err) {
-        result = { success: false, error: String(err?.message || err) };
-        return result;
-      } finally {
-        try { stopped = isCancelled(); } catch { /* ignore */ }
-        if (taskId) taskTracker.finish(taskId, result, { stopped });
-      }
-    } catch (err) {
-      return { success: false, error: String(err?.message || err) };
-    } finally {
-      automationBusy = null;
-    }
-  });
-}
-
-const needProfiles = (o) => {
-  if (!Array.isArray(o.profiles) || !o.profiles.length) throw new Error("Chưa chọn profile nào");
-  // label = tên + đuôi ID khi tên trùng (do giao diện tính) — chỉ để hiển thị trong log, KHÔNG dùng để ghép.
-  return o.profiles.map((p) => ({ id: String(p.id), name: String(p.name ?? ""), label: String(p.label || p.name || "") }));
-};
-
-// Cờ "Kênh BKT" của từng profile, tra theo PROFILE ID trong cột "GPM Profile ID" của Sheet (không theo tên).
-// Không đọc được Sheet (chưa cấu hình, mất mạng...) thì coi mọi kênh là kênh thường và báo ra log, không chặn việc chạy.
-async function monetizedFlags(o, host) {
-  try {
-    const channels = await webChannels();
-    const map = new Map();
-    for (const c of channels) if (c.gpmProfileId) map.set(c.gpmProfileId, !!c.monetized);
-    return { map, note: "" };
-  } catch (e) {
-    return { map: new Map(), note: `không đọc được cờ "Kênh BKT" từ web (${String(e?.message || e).split("\n")[0]}) — mọi kênh được coi là kênh thường` };
-  }
-}
-
-// Gắn cờ BKT vào các profile sắp chạy và ghi rõ kênh nào được chạy theo quy trình BKT.
-async function withMonetized(o, host, list) {
-  const { map, note } = await monetizedFlags(o, host);
-  if (note) o.onLog(`⚠️ ${note}`);
-  const out = list.map((p) => ({ ...p, monetized: map.get(p.id) === true }));
-  const bkt = out.filter((p) => p.monetized).map((p) => p.label || p.name);
-  if (bkt.length) o.onLog(`💰 Chạy theo quy trình kênh BKT: ${bkt.join(", ")}`);
-  return out;
-}
-
-// Số profile GPM theo từng tên. Tên trùng thì ghép theo tên sẽ nhầm profile nên phải biết để chặn.
-async function gpmNameCounts(host) {
-  return countNames(await listGpmProfilesFull(host));
-}
-
-function logAttachSkips(o, r) {
-  for (const n of r.missing) o.onLog(`[${n}] ⏭ bỏ qua: không có dòng nào trong Excel khớp (cột A: Profile ID hoặc tên profile)`);
-  for (const n of r.ambiguous) o.onLog(`[${n}] ⏭ bỏ qua: Excel có nhiều dòng cùng khoá ở cột A`);
-  for (const n of r.duplicated) o.onLog(`[${n}] ⏭ bỏ qua: tên profile trùng với profile khác trong GPM — hãy ghi Profile ID vào cột A để không bị nhầm`);
-}
-
-// --- Chạy trên profile GPM đã chọn ---
-guardedHandler("automation:login", async (o) => {
-  const profiles = needProfiles(o);
-  const host = gpmHostOf(o.gpmHost);
-  if (!o.accountsFile || !fs.existsSync(o.accountsFile)) throw new Error("Chưa chọn file Excel tài khoản (hoặc file không tồn tại)");
-  const r = attachProfileData(profiles, readLoginAccounts(o.accountsFile), await gpmNameCounts(host));
-  logAttachSkips(o, r);
-  if (!r.matched.length) throw new Error("Không profile nào khớp với file Excel (cột A: Profile ID hoặc tên profile)");
-  return runLogin({ ...o, gpmHost: host, profiles: r.matched.map((p) => ({ id: p.id, name: p.name, label: p.label, account: p.data })) });
-});
-
-// Đổi thumbnail: thư mục riêng của từng profile ghép theo Profile ID (o.thumbFolders = { [id]: thư mục }),
-// profile nào không có thư mục riêng thì dùng thư mục chung (o.thumbFolder).
-guardedHandler("automation:change-thumb", async (o) => {
-  const profiles = needProfiles(o);
-  const run = resolveThumbRun({ profiles, folders: o.thumbFolders, defaultFolder: o.thumbFolder, numVideos: o.numVideos });
-  if (run.error) throw new Error(run.error);
-  for (const x of run.skipped) o.onLog(`[${x.name}] ⏭ bỏ qua: ${x.reason}`);
-  if (!run.profiles.length) throw new Error("Không có profile nào chạy được — xem các dòng bỏ qua ở trên");
-  const host = gpmHostOf(o.gpmHost);
-  return runChangeThumb({ ...o, gpmHost: host, profiles: await withMonetized(o, host, run.profiles) });
-});
-
-// Lên lịch: không dùng Excel. Giờ đăng, số ngày, ngày bắt đầu nhập chung cho mọi profile đã chọn.
-guardedHandler("automation:schedule", async (o) => {
-  const run = resolveScheduleRun({ profiles: needProfiles(o), postTimes: o.postTimes, numDays: o.numDays, startDate: o.startDate });
-  if (run.error) throw new Error(run.error);
-  const host = gpmHostOf(o.gpmHost);
-  return runSchedule({ ...o, ...run.options, gpmHost: host, profiles: await withMonetized(o, host, run.profiles) });
-});
-
-guardedHandler("automation:distribute", async (o) => {
-  if (!o.videoFolder || !fs.existsSync(o.videoFolder)) throw new Error("Chưa chọn thư mục video (hoặc thư mục không tồn tại)");
-  if (!String(o.postTimes || "").trim()) throw new Error("Chưa nhập giờ đăng");
-  const host = gpmHostOf(o.gpmHost);
-  return runDistribute({ ...o, gpmHost: host, profiles: await withMonetized(o, host, needProfiles(o)) });
-});
-
-guardedHandler("automation:proxy-check", (o) => runProxyCheck({ ...o, gpmHost: gpmHostOf(o.gpmHost), profiles: needProfiles(o) }));
-
-guardedHandler("automation:create-channel", async (o) => {
-  const profiles = needProfiles(o);
-  const host = gpmHostOf(o.gpmHost);
-  if (!o.planFile || !fs.existsSync(o.planFile)) throw new Error("Chưa chọn file Excel tạo channel (hoặc file không tồn tại)");
-  const counts = await gpmNameCounts(host);
-  const r = attachProfileData(profiles, readChannelPlans(o.planFile), counts);
-  logAttachSkips(o, r);
-  if (!r.matched.length) throw new Error("Không profile nào khớp với file Excel (cột A: Profile ID hoặc tên profile)");
-  // File tài khoản (tuỳ chọn) cũng ghép theo Profile ID trước, tên sau, và chặn khi tên trùng.
-  let accounts = new Map();
-  if (o.accountsFile && fs.existsSync(o.accountsFile)) {
-    const a = attachProfileData(r.matched, readLoginAccounts(o.accountsFile), counts);
-    accounts = new Map(a.matched.map((p) => [p.id, p.data]));
-  }
-  return runCreateChannel({
-    ...o, gpmHost: host,
-    profiles: r.matched.map((p) => ({
-      id: p.id, name: p.name, label: p.label, account: accounts.get(p.id) || null,
-      plan: { title: p.data.title, description: p.data.description, videoDescription: p.data.videoDescription, tags: p.data.tags, handle: p.data.handle },
-    })),
-  });
-});
-
-// Đổi GA (Google Account): chuyển kênh YouTube sang account khác.
-guardedHandler("automation:change-ga", async (o) => {
-  const { runChangeGA } = await import("./sheet/change-ga.js");
-  const { readChangeGAPlans } = await import("./sheet/excel-import.js");
-  const profiles = needProfiles(o);
-  const host = gpmHostOf(o.gpmHost);
-  if (!o.planFile || !fs.existsSync(o.planFile)) throw new Error("Chưa chọn file Excel đổi GA (hoặc file không tồn tại)");
-  const counts = await gpmNameCounts(host);
-  const r = attachProfileData(profiles, readChangeGAPlans(o.planFile), counts);
-  logAttachSkips(o, r);
-  if (!r.matched.length) throw new Error("Không profile nào khớp với file Excel (cột A: Profile ID hoặc tên profile)");
-  // File tài khoản (tuỳ chọn) để đăng nhập trước nếu cần.
-  let accounts = new Map();
-  if (o.accountsFile && fs.existsSync(o.accountsFile)) {
-    const a = attachProfileData(r.matched, readLoginAccounts(o.accountsFile), counts);
-    accounts = new Map(a.matched.map((p) => [p.id, p.data]));
-  }
-  return runChangeGA({
-    ...o, gpmHost: host,
-    manualTimeout: (o.manualTimeout || 300) * 1000, // convert từ giây sang ms
-    profiles: r.matched.map((p) => ({
-      id: p.id, name: p.name, label: p.label, account: accounts.get(p.id) || null,
-      plan: { channelId: p.data.channelId, targetEmail: p.data.targetEmail, targetName: p.data.targetName },
-    })),
-  });
-});
-
-// Xem trước kế hoạch rải video (không mở trình duyệt, không đăng gì).
-ipcMain.handle("automation:distribute-preview", async (e, o = {}) => {
-  try {
-    const profiles = needProfiles(o);
-    if (!o.videoFolder || !fs.existsSync(o.videoFolder)) throw new Error("Chưa chọn thư mục video (hoặc thư mục không tồn tại)");
-    if (!String(o.postTimes || "").trim()) throw new Error("Chưa nhập giờ đăng");
-    const plan = buildPlan({ ...o, profiles, videos: listVideos(o.videoFolder), startDate: new Date() });
-    return { success: true, plan: {
-      leftover: plan.leftover.length,
-      channels: plan.channels.map((c) => ({ name: c.name, items: c.items.map((i) => ({ title: i.title, hasThumb: !!i.thumbnailPath, scheduleISO: i.scheduleISO })) })),
-    } };
-  } catch (err) { return { success: false, error: String(err?.message || err) }; }
-});
-
-// Xem trước các chức năng chạy theo Excel (không mở trình duyệt, không ghi gì).
-ipcMain.handle("automation:preview-excel", async (e, o = {}) => {
-  try {
-    const profiles = needProfiles(o);
-    const file = o.kind === "login" ? o.accountsFile : o.planFile;
-    if (!file || !fs.existsSync(file)) throw new Error("Chưa chọn file Excel (hoặc file không tồn tại)");
-    let items;
-    if (o.kind === "login") {
-      items = readLoginAccounts(file);
-    } else if (o.kind === "changega") {
-      const { readChangeGAPlans } = await import("./sheet/excel-import.js");
-      items = readChangeGAPlans(file);
-    } else {
-      items = readChannelPlans(file);
-    }
-    const r = attachProfileData(profiles, items, await gpmNameCounts(gpmHostOf(o.gpmHost)));
-    return {
-      success: true, total: items.length,
-      ready: r.matched.map((p) => `${p.label}${p.by === "id" ? " (khớp theo Profile ID)" : ""}`),
-      missing: r.missing, ambiguous: r.ambiguous, duplicated: r.duplicated,
-    };
-  } catch (err) { return { success: false, error: String(err?.message || err) }; }
-});
-
-// Xem trước đổi thumbnail / lên lịch (không mở trình duyệt, không ghi gì).
-ipcMain.handle("automation:preview-run", async (e, o = {}) => {
-  try {
-    const profiles = needProfiles(o);
-    const { map: bktMap, note: bktNote } = await monetizedFlags(o, gpmHostOf(o.gpmHost));
-    const bktSet = new Set([...bktMap].filter(([, v]) => v).map(([k]) => k));
-    if (o.kind === "thumb") {
-      const run = resolveThumbRun({ profiles, folders: o.thumbFolders, defaultFolder: o.thumbFolder, numVideos: o.numVideos });
-      if (run.error) throw new Error(run.error);
-      return {
-        success: true, kind: "thumb", skipped: run.skipped,
-        ready: run.profiles.map((p) => ({ name: p.label, folder: p.thumbFolder, images: p.imageCount, numVideos: p.numVideos, own: p.ownFolder, bkt: bktSet.has(p.id) })),
-      };
-    }
-    if (o.kind === "schedule") {
-      const run = resolveScheduleRun({ profiles, postTimes: o.postTimes, numDays: o.numDays, startDate: o.startDate });
-      if (run.error) throw new Error(run.error);
-      return { success: true, kind: "schedule", profiles: run.profiles.map((p) => p.label), bkt: run.profiles.filter((p) => bktSet.has(p.id)).map((p) => p.label), days: run.days, times: run.studioTimes, videosPerProfile: run.videosPerProfile };
-    }
-    throw new Error("Loại xem trước không hợp lệ");
-  } catch (err) { return { success: false, error: String(err?.message || err) }; }
-});
-
-// Tạo profile và đăng nhập kênh làm TRỰC TIẾP trong app (tab Tự động hóa, bằng file Excel): tài khoản và mật khẩu không bao giờ lên web.
-
-// Lưu file Excel mẫu: hộp thoại "Lưu thành", rồi ghi file. Windows tự hỏi nếu ghi đè file có sẵn.
-ipcMain.handle("excel-sample:save", async (e, { kind, direct } = {}) => {
-  try {
-    if (!SAMPLE_FILES[kind]) throw new Error(`Không có file mẫu loại "${kind}"`);
-    const isTxt = /\.txt$/i.test(SAMPLE_FILES[kind]);
-    const win = BrowserWindow.fromWebContents(e.sender);
-    // direct: lưu thẳng vào thư mục Downloads (không hỏi gì), tên không đè file cũ, rồi mở thư mục chứa file.
-    const r = direct
-      ? { canceled: false, filePath: uniquePath(app.getPath("downloads"), SAMPLE_FILES[kind]) }
-      : await dialog.showSaveDialog(win, {
-        title: "Lưu file mẫu",
-        defaultPath: path.join(app.getPath("documents"), SAMPLE_FILES[kind]),
-        filters: isTxt ? [{ name: "Văn bản", extensions: ["txt"] }] : [{ name: "Excel", extensions: ["xlsx"] }],
-      });
-    if (r.canceled || !r.filePath) return { success: true, canceled: true };
-    // Mẫu đầy đủ ⚙config là file có sẵn trong docs/sheet-mau (59 cột, màu theo mode, tab hướng dẫn).
-    const fullSheetSource = path.join(getAppPath(), "docs", "sheet-mau", "Vid-Master-Template-3.xlsx");
-    const outPath = await writeSample(kind, r.filePath, { fullSheetSource });
-    if (direct) { try { shell.showItemInFolder(outPath); } catch { /* không mở được thư mục thì thôi, file đã lưu */ } }
-    return { success: true, path: outPath };
-  } catch (err) { return { success: false, error: String(err?.message || err) }; }
-});
-
-ipcMain.handle("automation:stop", () => { stopAutomation(); return { ok: true }; });
-
 // ============================================================================
 // TREND RESEARCH - Nghiên cứu video tiềm năng
 // ============================================================================
@@ -3242,906 +2825,21 @@ const ytQuota = createQuotaTracker({
 });
 trendApi.setQuotaTracker(ytQuota);
 
-ipcMain.handle("trend:quota", (event, { profileId } = {}) => {
-  const p = trendStore.getProfile(profileId);
-  if (!p || !p.apiKey) return { ok: true, hasKey: false };
-  const st = ytQuota.status(p.apiKey);
-  return { ok: true, hasKey: true, ...st, level: quotaLevel(st) };
-});
-
-ipcMain.handle("trend:watch-add", async (event, { profileId, input } = {}) => addWatchChannel(profileId, input));
-ipcMain.handle("trend:watch-remove", (event, { profileId, channelId } = {}) => removeWatchChannel(profileId, channelId));
-ipcMain.handle("trend:watch-check", async (event, { profileId, channelId } = {}) => checkWatchChannels(profileId, { onlyChannelId: channelId || null, log: (m) => console.log("[trend:watch]", m) }));
-
-ipcMain.handle("trend:list-profiles", () => {
-  // Trả về profiles với apiKey thay bằng hasApiKey (không gửi key thật xuống renderer)
-  // Cũng bỏ seenHotIds (privacy/size) nhưng giữ hotCount
-  trendStore.ensureDefaultRulesForAll(); // profile tạo từ trước khi có tính năng rule: gắn bộ rule mặc định một lần
-  return trendStore.loadProfiles().map(trendStore.toPublicProfile);
-});
-
-ipcMain.handle("trend:add-profile", (event, profile) => {
-  const created = trendStore.addProfile(profile);
-  trendStore.ensureDefaultRules(created.id);
-  return trendStore.toPublicProfile(trendStore.getProfile(created.id));
-});
-
-ipcMain.handle("trend:update-profile", (event, { id, updates }) => {
-  // Nếu apiKey là empty/undefined, không cập nhật (giữ key cũ)
-  const { apiKey, ...rest } = updates;
-  const safeUpdates = apiKey ? { ...rest, apiKey } : rest;
-  const updated = trendStore.updateProfile(id, safeUpdates);
-  // updateProfile returns null for unknown id; toPublicProfile(null) returns null
-  return trendStore.toPublicProfile(updated);
-});
-
-ipcMain.handle("trend:delete-profile", (event, id) => {
-  trendStore.deleteProfile(id);
-  return { ok: true };
-});
-
-ipcMain.handle("trend:clear-hot", (event, { profileId }) => {
-  // Validate profileId is a non-empty string
-  if (typeof profileId !== "string" || !profileId.trim()) {
-    return { ok: false, error: "profileId phải là chuỗi không rỗng" };
-  }
-  // Check profile exists
-  const profile = trendStore.getProfile(profileId);
-  if (!profile) {
-    return { ok: false, error: "Profile không tồn tại" };
-  }
-  trendStore.clearHotCount(profileId);
-  return { ok: true };
-});
-
-ipcMain.handle("trend:test-api-key", async (event, apiKey) => {
-  return await trendApi.testApiKey(apiKey);
-});
-
-ipcMain.handle("trend:run-scan", async (event, profileId) => {
-  const gpmHost = getTrendGpmHost();
-  return await runScan(profileId, {
-    gpmHost,
-    log: (msg) => {
-      console.log(`[Trend] ${msg}`);
-      event.sender.send("trend:progress", { message: msg });
-    },
-    onProgress: (p) => event.sender.send("trend:progress", p),
-  });
-});
-
-ipcMain.handle("trend:get-dashboard", (event, { profileId, filters }) => {
-  return getDashboardData(profileId, filters);
-});
-
-ipcMain.handle("trend:search", async (event, { profileId, keyword, options }) => {
-  return await searchByKeyword(profileId, keyword, options);
-});
-
-ipcMain.handle("trend:related", async (event, { profileId, videoUrl, options }) => {
-  // Tìm video liên quan từ 1 video gốc (đối thủ)
-  const trendApi = await import("./sheet/trend-api.js");
-  const videoId = trendApi.extractVideoId(videoUrl);
-  if (!videoId) throw new Error("Link YouTube không hợp lệ. Hỗ trợ: youtube.com/watch?v=..., youtu.be/..., youtube.com/shorts/...");
-  const profile = trendStore.getProfile(profileId);
-  if (!profile || !profile.apiKey) throw new Error("Profile không có API key");
-  return await trendApi.getRelatedVideos(profile.apiKey, videoId, options);
-});
-
-// Gom video từ cột gợi ý bên phải trong lúc train/quét (đếm số lần thấy), rồi lưu một lượt khi xong
-function newSuggestedCollector() {
-  const m = new Map();
-  return {
-    add: (list) => { for (const v of list || []) if (v && v.videoId) m.set(v.videoId, { videoId: v.videoId, seenCount: ((m.get(v.videoId) || {}).seenCount || 0) + 1 }); },
-    list: () => [...m.values()],
-  };
-}
-
-// Train kênh trắng: xem video theo từ khóa để YouTube gợi ý
-ipcMain.handle("trend:train", async (event, { profileId, gpmProfileId, keywords, videosPerKeyword }) => {
-  const { trainProfile } = await import("./sheet/trend-train.js");
-  const { saveRecommendedVideos } = await import("./sheet/trend-research.js");
-  const send = (data) => mainWindow?.webContents?.send("trend:train-progress", data);
-  const col = newSuggestedCollector();
-  const r = await trainProfile({ gpmProfileId, gpmHost: getTrendGpmHost(), keywords, videosPerKeyword, onProgress: send, onSuggested: col.add });
-  const sug = col.list();
-  if (profileId && sug.length) {
-    try {
-      send({ step: "save", message: "Đang lưu " + sug.length + " video từ cột gợi ý..." });
-      const saved = await saveRecommendedVideos(profileId, sug, { source: "suggested" });
-      return { ...r, suggestedFound: sug.length, suggestedSaved: saved.saved };
-    } catch (e) { return { ...r, suggestedFound: sug.length, suggestedSaved: 0, saveError: e.message }; }
-  }
-  return { ...r, suggestedFound: sug.length, suggestedSaved: 0 };
-});
-
-// Quét sâu trang chủ của kênh trắng, lưu video kèm số liệu
-ipcMain.handle("trend:homepage", async (event, { profileId, rounds } = {}) => {
-  const profile = trendStore.getProfile(profileId);
-  if (!profile) throw new Error("Profile không tồn tại");
-  if (!profile.gpmProfileId) throw new Error("Profile chưa chọn GPM profile");
-  const { getHomepageVideos } = await import("./sheet/trend-train.js");
-  const { saveRecommendedVideos } = await import("./sheet/trend-research.js");
-  const send = (data) => mainWindow?.webContents?.send("trend:train-progress", data);
-  const col = newSuggestedCollector();
-  const r = await getHomepageVideos({ gpmProfileId: profile.gpmProfileId, gpmHost: getTrendGpmHost(), rounds: Math.min(Math.max(parseInt(rounds, 10) || 4, 1), 10), onProgress: send, onSuggested: col.add });
-  if (!r.ok) return r;
-  send({ step: "save", message: "Đang lấy view/sub và mức thường ngày của kênh cho " + r.videos.length + " video..." });
-  const home = await saveRecommendedVideos(profileId, r.videos, { source: "homepage" });
-  let sugSaved = 0;
-  const sug = col.list();
-  if (sug.length) { try { sugSaved = (await saveRecommendedVideos(profileId, sug, { source: "suggested" })).saved; } catch { /* trang chủ đã lưu rồi, phần gợi ý lỗi thì bỏ */ } }
-  trendStore.updateProfile(profileId, { lastScanAt: new Date().toISOString() });
-  return { ok: true, found: r.videos.length, saved: home.saved, withBaseline: home.withBaseline, suggestedSaved: sugSaved };
-});
-
-// Rule bắt trend sớm của profile (chuẩn hóa ở main, giao diện không tự ghi thẳng vào kho)
-ipcMain.handle("trend:set-rules", async (event, { profileId, rules } = {}) => {
-  const { saveRules } = await import("./sheet/trend-research.js");
-  return saveRules(profileId, rules);
-});
-
-// Làm mới số liệu video đã lưu (view/sub/mức thường ngày) để có tốc độ tăng view và sửa số liệu thiếu
-ipcMain.handle("trend:refresh", async (event, { profileId, maxAgeDays } = {}) => {
-  const { refreshStoredVideos } = await import("./sheet/trend-research.js");
-  const days = Math.min(Math.max(parseInt(maxAgeDays, 10) || 30, 1), 365);
-  return await refreshStoredVideos(profileId, { maxAgeDays: days, log: (m) => console.log("[trend:refresh]", m) });
-});
-
-// Mở 1 video bằng đúng GPM profile của kênh trắng
-ipcMain.handle("trend:open-video", async (event, { profileId, videoId } = {}) => {
-  const profile = trendStore.getProfile(profileId);
-  if (!profile) throw new Error("Profile không tồn tại");
-  const { openVideoInProfile } = await import("./sheet/trend-train.js");
-  return await openVideoInProfile({ gpmProfileId: profile.gpmProfileId, gpmHost: getTrendGpmHost(), videoId });
-});
-
 // ============================================================================
-// ==================== Video đối thủ (competitor) IPC ========================
+// CÁC NHÓM TÍNH NĂNG NẠP TRỄ (thư mục ipc/)
+// Veo3, Tự động hoá YouTube, Trend, Video đối thủ, Nuôi kênh: mã của mỗi nhóm nằm ở ipc/<nhóm>.js và
+// chỉ được import ở lần đầu giao diện gọi tới một kênh IPC của nhóm đó (xem ipc/lazy-groups.js).
+// buildIpcContext() là những thứ dùng chung mà các nhóm mượn của file này. mainWindow/sheetRunner
+// có thể bị gán lại nên cấp qua getter, nhóm luôn đọc được giá trị hiện tại.
 // ============================================================================
-
-/** Gửi sự kiện competitor:progress tới tất cả cửa sổ đang mở. */
-function sendCompetitorProgress(payload) {
-  try {
-    for (const w of BrowserWindow.getAllWindows()) {
-      if (!w.isDestroyed()) w.webContents.send("competitor:progress", payload);
-    }
-  } catch (err) {
-    console.error("[competitor:progress] gửi sự kiện lỗi:", err && err.message);
-  }
-}
-
-/** Ép về số nguyên hợp lệ; sai kiểu thì trả về fallback. */
-function competitorInt(v, fallback, { min = -Infinity, max = Infinity } = {}) {
-  const n = parseInt(v, 10);
-  if (!Number.isFinite(n)) return fallback;
-  if (n < min) return min;
-  if (n > max) return max;
-  return n;
-}
-
-/** Chuẩn hoá settings từ renderer: clamp các trường về khoảng hợp lệ (spec §5.1). */
-function clampCompetitorSettings(raw) {
-  const s = raw && typeof raw === "object" ? raw : {};
-  const dl = s.download && typeof s.download === "object" ? s.download : {};
-  return {
-    ...(typeof s.apiKey === "string" ? { apiKey: s.apiKey } : {}),
-    recentDays: competitorInt(s.recentDays, 30, { min: 1, max: 365 }),
-    maxVideos: competitorInt(s.maxVideos, 20, { min: 1, max: 100 }),
-    minViews: Math.max(0, competitorInt(s.minViews, 1000, { min: 0 })),
-    minOutlier: Number.isFinite(Number(s.minOutlier)) ? Math.max(0, Number(s.minOutlier)) : 1.5,
-    minEngagementRate: (() => {
-      const n = Number(s.minEngagementRate);
-      if (!Number.isFinite(n)) return 0.01;
-      return Math.min(1, Math.max(0, n));
-    })(),
-    download: {
-      folder: typeof dl.folder === "string" ? dl.folder : "",
-      video: dl.video !== false,
-      thumbnail: dl.thumbnail !== false,
-      description: dl.description !== false,
-      transcript: dl.transcript !== false,
-      audio: dl.audio !== false,
-      concurrency: competitorInt(dl.concurrency, 1, { min: 1, max: 2 }),
-    },
-  };
-}
-
-/** Dựng paths cho downloadCompetitorVideo (giống luồng tải kênh trong sheet-runner). */
-function buildCompetitorPaths() {
-  const { extractorArgs } = loadYtdlpSettings(getConfigDir());
-  const dl = loadDownloadConfig(getProjectsDir(), getCurrentProjectName());
-  const ckSrc = resolveSheetCookieSource(loadSheetSettings(), dl);
-  const cookiePool = getCookiePool(ckSrc);
-  const pot = potOptions();
-  const jsRuntime = getNodeExecutable(getAppPath());
-  const { ffmpegPath } = resolveFfmpegPaths();
-  return {
-    ytdlpPath: YTDLP_PATH,
-    ffmpegPath,
-    cookiesFile: ckSrc.file || null,
-    cookiePool,
-    extractorArgs,
-    pluginDirs: pot.pluginDirs,
-    potBaseUrl: pot.potBaseUrl,
-    potScriptPath: pot.potScriptPath,
-    jsRuntime,
-    proxyUrl: null,
-  };
-}
-
-/** spawnFn cho downloadCompetitorVideo: chạy ffmpeg và trả về Promise. */
-function competitorSpawnFn(cmd, args) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: "ignore" });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`ffmpeg thoát với mã ${code}`));
-    });
-  });
-}
-
-// competitor:get-state — trả settings (ẩn apiKey) + danh sách kênh + video đã chấm điểm (cắt maxVideos)
-ipcMain.handle("competitor:get-state", async () => {
-  try {
-    const settings = competitorStore.loadSettings();
-    const pub = competitorStore.publicSettings(settings);
-    const channels = competitorStore.loadChannels();
-    const ranked = rankCompetitorVideos(competitorStore.loadVideos(), settings);
-    const videos = ranked.slice(0, pub.maxVideos);
-    let quota = null;
-    if (settings.apiKey) {
-      try {
-        const st = ytQuota.status(settings.apiKey);
-        quota = { hasKey: true, ...st, level: quotaLevel(st) };
-      } catch { /* bỏ qua */ }
-    }
-    return { ok: true, settings: pub, channels, videos, quota };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
+const buildIpcContext = () => ({
+  YTDLP_PATH, channelKeys, fileLog, getAppPath, getConfigDir, getCookiePool, getCurrentProjectName, getProjectsDir,
+  getTrendGpmHost, gpmHostOf, loadSheetSettings, monitorAgent, potOptions, potServerReady, taskTracker, thumbPool,
+  webChannels, webConfigured, webStore, ytQuota,
+  get mainWindow() { return mainWindow; },
+  get sheetRunner() { return sheetRunner; },
 });
-
-// competitor:save-settings — merge patch, apiKey rỗng thì giữ key cũ, clamp về khoảng hợp lệ
-ipcMain.handle("competitor:save-settings", async (_event, { settings } = {}) => {
-  try {
-    const clamped = clampCompetitorSettings(settings);
-    const current = competitorStore.loadSettings();
-    // apiKey rỗng (người dùng xoá) thì GIỮ key cũ — không lưu rỗng.
-    if (typeof clamped.apiKey === "string" && clamped.apiKey.trim() === "") {
-      delete clamped.apiKey;
-    }
-    const saved = competitorStore.saveSettings(clamped);
-    return { ok: true, settings: competitorStore.publicSettings(saved) };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// competitor:add-channel — parse input (UC... / @handle / URL), resolve qua YouTube API, lưu vào store
-ipcMain.handle("competitor:add-channel", async (_event, { input } = {}) => {
-  try {
-    const settings = competitorStore.loadSettings();
-    if (!settings.apiKey) return { ok: false, error: "Chưa cấu hình YouTube API key. Mở Cài đặt và nhập key trước." };
-    const parsed = parseChannelInput(input);
-    if (!parsed) return { ok: false, error: "Không nhận ra kênh. Dán link dạng youtube.com/@tên-kênh, mã UC..., hoặc link một video của kênh." };
-    if (parsed.type === "unsupported") return { ok: false, error: parsed.reason };
-    const info = await trendApi.resolveChannel(settings.apiKey, parsed);
-    const res = competitorStore.addChannel({ ...info, input: String(input || "").trim() });
-    if (!res.added) return { ok: false, error: res.reason || "Không thêm được kênh" };
-    return { ok: true, channel: res.list.find((c) => c.channelId === info.channelId), channels: res.list };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// competitor:remove-channel
-ipcMain.handle("competitor:remove-channel", async (_event, { channelId } = {}) => {
-  try {
-    const list = competitorStore.removeChannel(channelId);
-    return { ok: true, channels: list };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// competitor:scan — quét toàn bộ kênh đối thủ, upsertVideos kết quả
-ipcMain.handle("competitor:scan", async () => {
-  try {
-    const settings = competitorStore.loadSettings();
-    if (!settings.apiKey) return { ok: false, error: "Chưa cấu hình YouTube API key. Mở Cài đặt và nhập key trước." };
-    const channels = competitorStore.loadChannels();
-    if (channels.length === 0) return { ok: false, error: "Chưa có kênh đối thủ nào. Hãy thêm kênh trước." };
-    // Kiểm tra quota ước tính
-    const estimated = estimateScanUnits(channels.length);
-    const quotaStatus = ytQuota.status(settings.apiKey);
-    if (quotaStatus && Number.isFinite(quotaStatus.remaining) && quotaStatus.remaining < estimated) {
-      return { ok: false, error: `Hạn mức API còn khoảng ${quotaStatus.remaining} đơn vị, cần ~${estimated} để quét ${channels.length} kênh. Hãy đợi qua ngày hôm sau hoặc đổi key khác.` };
-    }
-    sendCompetitorProgress({ type: "scan-start", total: channels.length });
-    const result = await scanCompetitorChannels({
-      apiKey: settings.apiKey,
-      channels,
-      settings,
-      deps: { getChannelRecentUploads: trendApi.getChannelRecentUploads },
-      onProgress: (p) => sendCompetitorProgress({ type: "scan", ...p }),
-    });
-    if (result.videos && result.videos.length) {
-      competitorStore.upsertVideos(result.videos);
-    }
-    sendCompetitorProgress({ type: "scan-done", found: result.found, scanned: result.scanned, stoppedByQuota: result.stoppedByQuota });
-    return { ok: true, ...result };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// competitor:scan-channel — quét một kênh cụ thể
-ipcMain.handle("competitor:scan-channel", async (_event, { channelId } = {}) => {
-  try {
-    const settings = competitorStore.loadSettings();
-    if (!settings.apiKey) return { ok: false, error: "Chưa cấu hình YouTube API key." };
-    const channels = competitorStore.loadChannels();
-    const target = channels.find((c) => c && String(c.channelId) === String(channelId));
-    if (!target) return { ok: false, error: "Không tìm thấy kênh này trong danh sách." };
-    sendCompetitorProgress({ type: "scan-start", total: 1 });
-    const result = await scanCompetitorChannels({
-      apiKey: settings.apiKey,
-      channels: [target],
-      settings,
-      deps: { getChannelRecentUploads: trendApi.getChannelRecentUploads },
-      onProgress: (p) => sendCompetitorProgress({ type: "scan", ...p }),
-    });
-    if (result.videos && result.videos.length) {
-      competitorStore.upsertVideos(result.videos);
-    }
-    sendCompetitorProgress({ type: "scan-done", found: result.found, scanned: result.scanned, stoppedByQuota: result.stoppedByQuota });
-    return { ok: true, ...result };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// competitor:download — tải video theo IDs, cập nhật downloadedAt/downloadDir/files, phát progress
-ipcMain.handle("competitor:download", async (_event, { videoIds, options } = {}) => {
-  try {
-    const settings = competitorStore.loadSettings();
-    const ids = Array.isArray(videoIds) ? videoIds.map(String) : [];
-    if (ids.length === 0) return { ok: false, error: "Chưa chọn video nào để tải." };
-    const allVideos = competitorStore.loadVideos();
-    const targets = ids.map((id) => allVideos.find((v) => v && String(v.videoId) === id)).filter(Boolean);
-    if (targets.length === 0) return { ok: false, error: "Không tìm thấy video nào trong danh sách đã quét." };
-    if (!settings.download || !settings.download.folder) {
-      return { ok: false, error: "Chưa chọn thư mục lưu. Mở Cài đặt và chọn thư mục trước." };
-    }
-    if (!fs.existsSync(settings.download.folder)) {
-      fs.mkdirSync(settings.download.folder, { recursive: true });
-    }
-    const paths = buildCompetitorPaths();
-    const ytdlFactory = () => createYoutubeDl(paths.ytdlpPath);
-    const deps = { ytdlFactory, spawnFn: competitorSpawnFn };
-    const concurrency = Math.min(2, Math.max(1, Number(settings.download.concurrency) || 1));
-    const results = [];
-    // Giới hạn concurrency: dùng p-limit (đã import ở đầu file).
-    const limit = pLimit(concurrency);
-    const total = targets.length;
-    await Promise.all(targets.map((video, idx) => limit(async () => {
-      const startedAt = Date.now();
-      sendCompetitorProgress({ type: "download-start", videoId: video.videoId, title: video.title, index: idx, total });
-      let res;
-      try {
-        res = await downloadCompetitorVideo({ video, settings, paths, deps });
-      } catch (err) {
-        res = { videoId: video.videoId, ok: false, files: [], errors: [(err && err.message) || String(err)] };
-      }
-      // Cập nhật downloadedAt/downloadDir/files vào store cho video này
-      const update = { videoId: video.videoId };
-      if (res.ok && !res.skipped) {
-        update.downloadedAt = new Date().toISOString();
-        update.downloadDir = settings.download.folder;
-        update.files = Array.isArray(res.files) ? res.files : [];
-      }
-      try { competitorStore.upsertVideos([update]); } catch (e) { console.error("[competitor:download] upsert lỗi:", e && e.message); }
-      results.push(res);
-      sendCompetitorProgress({
-        type: "download-done",
-        videoId: video.videoId,
-        index: idx,
-        total,
-        ok: res.ok,
-        skipped: !!res.skipped,
-        files: res.files || [],
-        errors: res.errors || [],
-        durationMs: Date.now() - startedAt,
-      });
-    })));
-    const downloadedCount = results.filter((r) => r.ok && !r.skipped).length;
-    const skippedCount = results.filter((r) => r.skipped).length;
-    const failedCount = results.filter((r) => !r.ok).length;
-    return { ok: true, downloaded: downloadedCount, skipped: skippedCount, failed: failedCount, results };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// competitor:choose-folder — mở dialog chọn thư mục lưu video
-ipcMain.handle("competitor:choose-folder", async () => {
-  try {
-    const result = await dialog.showOpenDialog(mainWindow, {
-      properties: ["openDirectory", "createDirectory"],
-    });
-    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
-      return { ok: false, canceled: true };
-    }
-    return { ok: true, folder: result.filePaths[0] };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// competitor:open-video — mở video trên YouTube bằng trình duyệt mặc định
-ipcMain.handle("competitor:open-video", async (_event, { videoId } = {}) => {
-  try {
-    if (!/^[a-zA-Z0-9_-]{11}$/.test(String(videoId || ""))) {
-      return { ok: false, error: "Mã video không hợp lệ" };
-    }
-    await shell.openExternal("https://www.youtube.com/watch?v=" + videoId);
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// competitor:test-api-key — kiểm tra API key có hoạt động không (qua trendApi.testApiKey)
-ipcMain.handle("competitor:test-api-key", async (_event, { apiKey } = {}) => {
-  try {
-    if (typeof apiKey !== "string" || !apiKey.trim()) {
-      return { ok: false, error: "Chưa nhập API key" };
-    }
-    return await trendApi.testApiKey(apiKey);
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// competitor:send-to-nurture — gửi video đã chọn từ tab "Video đối thủ" sang tab "Nuôi kênh".
-// Mỗi video được gắn vào profile nuôi kênh tương ứng GPM profile, kèm link kênh gốc để
-// nurture có thể quét thêm video cùng kênh. Không lưu link video vào source.channels
-// (channels chỉ chứa URL kênh chuẩn https://www.youtube.com/channel/<id>).
-ipcMain.handle("competitor:send-to-nurture", async (_event, { videoIds, gpmProfileIds } = {}) => {
-  try {
-    // Validate videoIds: mảng các YouTube ID 11 ký tự.
-    const ids = Array.isArray(videoIds)
-      ? videoIds.map((v) => String(v || "").trim()).filter((v) => v.length === 11)
-      : [];
-    if (!ids.length) {
-      return { ok: false, error: "Chọn ít nhất một video hợp lệ (mã video 11 ký tự)" };
-    }
-    // Validate gpmProfileIds: không rỗng.
-    const profileIds = Array.isArray(gpmProfileIds)
-      ? gpmProfileIds.map((v) => String(v || "").trim()).filter(Boolean)
-      : [];
-    if (!profileIds.length) {
-      return { ok: false, error: "Chọn ít nhất một kênh nuôi (GPM profile)" };
-    }
-
-    // Load videos từ competitor store để lấy channelId của mỗi video.
-    const allVideos = competitorStore.loadVideos();
-    const byId = new Map();
-    for (const v of allVideos) {
-      if (v && v.videoId) byId.set(String(v.videoId), v);
-    }
-
-    // Lấy tên GPM profile (best-effort): nếu không gọi được thì lùi về id.
-    let nameById = new Map();
-    try {
-      const gpmHost = getTrendGpmHost();
-      if (gpmHost) {
-        const list = await listGpmProfilesFull(gpmHost);
-        for (const p of list) {
-          if (p && p.id) nameById.set(String(p.id), String(p.name || "").trim());
-        }
-      }
-    } catch (err) {
-      console.error("[competitor:send-to-nurture] không lấy được tên GPM profile, dùng id:", err && err.message);
-    }
-
-    let addedCount = 0;
-
-    for (const gpmProfileId of profileIds) {
-      // Lấy bản ghi hiện có (nếu có) để giữ nguyên keywords/channels/videos cũ.
-      const existingList = nurtureStore.loadProfiles();
-      const existing = existingList.find((p) => String(p.gpmProfileId || "").trim() === gpmProfileId);
-      const prevSource = existing && existing.source && typeof existing.source === "object" ? existing.source : {};
-      const prevChannels = Array.isArray(prevSource.channels) ? prevSource.channels.slice() : [];
-      const prevKeywords = Array.isArray(prevSource.keywords) ? prevSource.keywords.slice() : [];
-      const prevVideos = Array.isArray(prevSource.videos) ? prevSource.videos.slice() : [];
-
-      const newChannels = [];
-      const newVideos = [];
-      const channelSeen = new Set(prevChannels.map((c) => String(c || "").trim()).filter(Boolean));
-      const videoSeen = new Set(prevVideos.map((v) => String(v || "").trim()).filter(Boolean));
-
-      for (const vid of ids) {
-        const v = byId.get(vid);
-        const channelId = v && typeof v.channelId === "string" ? v.channelId.trim() : "";
-        if (channelId) {
-          const url = `https://www.youtube.com/channel/${channelId}`;
-          if (!channelSeen.has(url)) {
-            channelSeen.add(url);
-            newChannels.push(url);
-          }
-        }
-        if (!videoSeen.has(vid)) {
-          videoSeen.add(vid);
-          newVideos.push(vid);
-          addedCount += 1;
-        }
-      }
-
-      const channels = [...prevChannels, ...newChannels];
-      const videos = [...prevVideos, ...newVideos];
-      const keywords = prevKeywords;
-
-      // Xác định type: "mixed" khi có nhiều hơn một nhóm (channels/keywords/videos cùng tồn tại).
-      const hasChannels = channels.length > 0;
-      const hasKeywords = keywords.length > 0;
-      const hasVideos = videos.length > 0;
-      const kinds = [hasChannels, hasKeywords, hasVideos].filter(Boolean).length;
-      const type = kinds > 1 ? "mixed" : prevSource.type || (hasChannels ? "channels" : hasKeywords ? "keywords" : hasVideos ? "videos" : "mixed");
-
-      const name = nameById.get(gpmProfileId) || existing?.name || gpmProfileId;
-
-      nurtureStore.upsertProfile({
-        gpmProfileId,
-        name,
-        source: { type, channels, keywords, videos },
-      });
-    }
-
-    return { ok: true, added: addedCount, profiles: profileIds.length };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// ============================================================================
-// ==================== Nuôi kênh (nurture) IPC ===============================
-// ============================================================================
-
-/** Gửi sự kiện nurture:progress tới tất cả cửa sổ đang mở. */
-function sendNurtureProgress(payload) {
-  try {
-    for (const w of BrowserWindow.getAllWindows()) {
-      if (!w.isDestroyed()) w.webContents.send("nurture:progress", payload);
-    }
-  } catch (err) {
-    console.error("[nurture:progress] gửi sự kiện lỗi:", err && err.message);
-  }
-}
-
-// Trạng thái chạy nuôi kênh: chỉ cho phép một lần chạy tại một thời điểm.
-let nurtureRunning = false;
-let nurtureAbortController = null;
-
-// nurture:get-state — trả về settings, profiles và runs
-ipcMain.handle("nurture:get-state", async () => {
-  try {
-    const settings = nurtureStore.loadSettings();
-    const profiles = nurtureStore.loadProfiles();
-    const runs = nurtureStore.loadRuns();
-    return { ok: true, settings, profiles, runs, running: nurtureRunning };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// nurture:save-settings — chuẩn hóa và lưu settings
-ipcMain.handle("nurture:save-settings", async (_event, { settings } = {}) => {
-  try {
-    const saved = nurtureStore.saveSettings(settings);
-    return { ok: true, settings: saved };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// nurture:save-profile — thêm hoặc cập nhật một profile
-ipcMain.handle("nurture:save-profile", async (_event, { profile } = {}) => {
-  try {
-    const { profile: saved, profiles } = nurtureStore.upsertProfile(profile);
-    return { ok: true, profile: saved, profiles };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// nurture:remove-profile — xóa một profile
-ipcMain.handle("nurture:remove-profile", async (_event, { id } = {}) => {
-  try {
-    const profiles = nurtureStore.removeProfile(id);
-    return { ok: true, profiles };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// nurture:run — chạy nuôi kênh cho danh sách profile ID
-ipcMain.handle("nurture:run", async (_event, { profileIds } = {}) => {
-  try {
-    if (nurtureRunning) {
-      return { ok: false, error: "Đang có một phiên nuôi kênh chạy. Vui lòng đợi hoặc dừng trước khi chạy lại." };
-    }
-
-    const allProfiles = nurtureStore.loadProfiles();
-    const ids = Array.isArray(profileIds) ? profileIds.map(String) : [];
-    const profiles = allProfiles.filter((p) => ids.includes(String(p.id)) || ids.includes(String(p.gpmProfileId)));
-
-    if (profiles.length === 0) {
-      return { ok: false, error: "Không có profile nào hợp lệ để chạy." };
-    }
-
-    const settings = nurtureStore.loadSettings();
-    const gpmHost = settings.gpmHost || "127.0.0.1:19995";
-
-    nurtureRunning = true;
-    nurtureAbortController = new AbortController();
-    const signal = nurtureAbortController.signal;
-
-    const deps = {
-      connectProfile,
-      closeProfile,
-      withProfileLock: withGpmProfileLock,
-      collectCandidates,
-      watchVideo,
-      planInteractions,
-      likeVideo,
-      dislikeVideo,
-      trySuggestionComment,
-      totalsForDay: nurtureStore.totalsForDay,
-      loadRuns: () => nurtureStore.loadRuns(),
-    };
-
-    let results;
-    let stopped = false;
-    try {
-      const out = await runNurture({
-        profiles,
-        settings,
-        gpmHost,
-        deps,
-        onProgress: sendNurtureProgress,
-        signal,
-      });
-      results = out.results;
-      stopped = out.stopped;
-    } catch (runErr) {
-      results = profiles.map((p) => ({
-        profileId: String(p.id || ""),
-        gpmProfileId: String(p.gpmProfileId || ""),
-        ok: false,
-        watched: 0, liked: 0, disliked: 0, commented: 0,
-        errors: [String((runErr && runErr.message) || runErr)],
-        stopped,
-      }));
-    }
-
-    // Lưu kết quả từng profile vào runs.json và cập nhật lastRunAt/lastResult.
-    const nowIso = new Date().toISOString();
-    for (const r of results) {
-      try {
-        nurtureStore.appendRun({
-          profileId: r.profileId,
-          gpmProfileId: r.gpmProfileId,
-          watched: r.watched,
-          liked: r.liked,
-          disliked: r.disliked,
-          commented: r.commented,
-          errors: r.errors || [],
-          stopped: r.stopped || stopped,
-        });
-      } catch (e) {
-        console.error("[nurture:run] appendRun lỗi:", e && e.message);
-      }
-      try {
-        nurtureStore.upsertProfile({
-          id: r.profileId,
-          gpmProfileId: r.gpmProfileId,
-          lastRunAt: nowIso,
-          lastResult: {
-            ok: !!r.ok,
-            stopped: !!(r.stopped || stopped),
-            watched: r.watched,
-            liked: r.liked,
-            disliked: r.disliked,
-            commented: r.commented,
-            errors: r.errors || [],
-          },
-        });
-      } catch (e) {
-        console.error("[nurture:run] upsertProfile lỗi:", e && e.message);
-      }
-    }
-
-    nurtureRunning = false;
-    nurtureAbortController = null;
-
-    return { ok: true, results, stopped };
-  } catch (err) {
-    nurtureRunning = false;
-    nurtureAbortController = null;
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// nurture:stop — hủy phiên nuôi kênh đang chạy
-ipcMain.handle("nurture:stop", async () => {
-  try {
-    if (!nurtureRunning || !nurtureAbortController) {
-      return { ok: true, message: "Không có phiên nuôi kênh nào đang chạy." };
-    }
-    nurtureAbortController.abort();
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : String(err) };
-  }
-});
-
-// Copy link video vào clipboard (chỉ nhận mã video hợp lệ, tự dựng link, không nhận chuỗi tùy ý)
-ipcMain.handle("trend:copy-link", (event, { videoId } = {}) => {
-  if (!/^[a-zA-Z0-9_-]{11}$/.test(String(videoId || ""))) throw new Error("Mã video không hợp lệ");
-  clipboard.writeText("https://www.youtube.com/watch?v=" + videoId);
-  return { ok: true };
-});
-
-ipcMain.handle("trend:export", async (event, { profileId, filters }) => {
-  // Validate profileId
-  if (typeof profileId !== "string" || !profileId) {
-    return { ok: false, error: "Profile ID không hợp lệ" };
-  }
-  // Check profile exists
-  const profile = trendStore.getProfile(profileId);
-  if (!profile) {
-    return { ok: false, error: "Profile không tồn tại" };
-  }
-  // Sanitize filters
-  const safeFilters = sanitizeExportFilters(filters);
-
-  const result = await dialog.showSaveDialog(mainWindow, {
-    defaultPath: `trend-videos-${new Date().toISOString().slice(0, 10)}.xlsx`,
-    filters: [{ name: "Excel", extensions: ["xlsx"] }],
-  });
-  if (result.canceled) return { ok: false, canceled: true };
-
-  try {
-    const filePath = await exportToExcel(profileId, safeFilters, result.filePath);
-    return { ok: true, path: filePath };
-  } catch (err) {
-    return { ok: false, error: err.message || "Lỗi xuất file Excel" };
-  }
-});
-
-// ================= Trend AI Analysis =================
-// Khóa AI cho trend analysis lưu với tên đặc biệt __trend-ai__ trong channelKeys store.
-// Dùng chung cơ chế với khóa AI theo kênh, nhưng không bị prune khi danh sách kênh thay đổi
-// (vì channelKeys.prune hiện KHÔNG được gọi ở đâu trong codebase).
-
-const TREND_AI_KEY_NAME = "__trend-ai__";
-
-ipcMain.handle("trend:ai-key-get", () => {
-  // Trả về { ok, hasKey, keyHint } - KHÔNG trả về khóa thật
-  return { ok: true, ...channelKeys.view(TREND_AI_KEY_NAME) };
-});
-
-ipcMain.handle("trend:ai-key-set", (_event, { key } = {}) => {
-  return channelKeys.set(TREND_AI_KEY_NAME, key);
-});
-
-ipcMain.handle("trend:ai-key-clear", () => {
-  return channelKeys.clear(TREND_AI_KEY_NAME);
-});
-
-async function runTrendAnalysis({ profileId, videoIds, options } = {}) {
-  // Validate profileId
-  if (typeof profileId !== "string" || !profileId) {
-    return { ok: false, error: "Profile ID không hợp lệ" };
-  }
-
-  // Check profile exists
-  const profile = trendStore.getProfile(profileId);
-  if (!profile) {
-    return { ok: false, error: "Profile không tồn tại" };
-  }
-
-  // Get AI key (from dedicated trend AI slot)
-  const apiKey = channelKeys.get(TREND_AI_KEY_NAME);
-  if (!apiKey) {
-    return { ok: false, error: "Chưa cấu hình Gemini API key cho phân tích AI" };
-  }
-
-  // Có video do YouTube đề xuất: phân tích từ BẢN TỔNG HỢP (so sánh nhóm nổi bật với phần còn lại), không phải 10 tiêu đề thô
-  try {
-    const { buildDigest } = await import("./sheet/trend-digest.js");
-    const { buildDigestPrompt } = await import("./sheet/trend-ai-analysis.js");
-    const { countryTimezone } = await import("./sheet/trend-digest.js");
-    const { fetchThumbImages } = await import("./sheet/trend-ai-analysis.js");
-    const wantImages = !options || options.thumbnails !== false;
-    const onlyRule = (options && typeof options.ruleId === "string") ? (profile.rules || []).filter((r) => r.id === options.ruleId) : (profile.rules || []);
-    const digest = buildDigest(trendStore.loadVideos(profileId), { rules: onlyRule, tz: countryTimezone(profile.country) });
-    if (digest && digest.tooFew) {
-      return { ok: false, error: "Chưa đủ dữ liệu để phân tích: mới có " + digest.poolSize + " video được YouTube đề xuất, chưa chọn nổi 3 video nổi bật. Hãy quét thêm (Quét sâu trang chủ) rồi thử lại." };
-    }
-    // Thumbnail: tải mẫu (nổi bật + đối chứng) để AI nhìn. Lỗi tải ảnh thì phân tích tiếp không có ảnh, không dừng cả lượt.
-    let images = [], imageMeta = [];
-    if (digest && !digest.tooFew && wantImages && digest.thumbSamples) {
-      const items = [
-        ...digest.thumbSamples.winners.map((v, i) => ({ label: "W" + (i + 1), group: "nổi bật", ...v })),
-        ...digest.thumbSamples.rest.map((v, i) => ({ label: "R" + (i + 1), group: "đối chứng", ...v })),
-      ];
-      const got = await fetchThumbImages(items.map((it) => ({ label: it.label, url: it.thumbnail })));
-      const ok = new Set(got.map((g) => g.label));
-      images = got;
-      imageMeta = items.filter((it) => ok.has(it.label));
-    }
-    const prompt = digest ? buildDigestPrompt(digest, { images: imageMeta }) : "";
-    if (prompt) {
-      const result = await analyzeVideos([], { apiKey, prompt, images });
-      return result.ok ? { ...result, basis: { pool: digest.poolSize, winners: digest.winnersCount, definition: digest.definition, usedFallback: digest.usedFallback, images: images.length, timezone: digest.posting ? digest.posting.tz : null } } : result;
-    }
-  } catch (err) {
-    console.error("[trend:analyze] tổng hợp lỗi, dùng cách cũ:", err?.message);
-  }
-
-  // Load videos from store (NOT from renderer to prevent prompt injection)
-  // Use sanitized filters similar to export, limit to 10 videos
-  const safeFilters = sanitizeExportFilters({});
-  safeFilters.limit = 10;
-
-  let videos = trendStore.queryVideos(profileId, safeFilters);
-
-  // If videoIds provided, filter to only those IDs (but still from store data)
-  if (Array.isArray(videoIds) && videoIds.length > 0) {
-    const idSet = new Set(videoIds.map(String));
-    videos = videos.filter((v) => idSet.has(String(v.videoId)));
-  }
-
-  if (!videos || videos.length === 0) {
-    return { ok: false, error: "Không có video để phân tích. Vui lòng quét dữ liệu trước." };
-  }
-
-  try {
-    const result = await analyzeVideos(videos, { apiKey });
-    return result; // { ok: true, insights } or { ok: false, code, error }
-  } catch (err) {
-    // Should not happen since analyzeVideos never throws, but just in case
-    return { ok: false, error: err?.message || "Lỗi không xác định khi phân tích" };
-  }
-}
-
-// Mỗi profile chỉ chạy một lần phân tích tại một thời điểm (tránh bấm 2 lần tốn hạn mức Gemini)
-const analyzingProfiles = new Set();
-
-ipcMain.handle("trend:analyze", async (event, args = {}) => {
-  const profileId = args && args.profileId;
-  if (typeof profileId !== "string" || !profileId) return { ok: false, error: "Profile ID không hợp lệ" };
-  if (analyzingProfiles.has(profileId)) return { ok: false, error: "Profile này đang được phân tích, đợi xong rồi thử lại." };
-  analyzingProfiles.add(profileId);
-  try {
-    const result = await runTrendAnalysis(args);
-    if (result && result.ok && result.insights) {
-      const profile = trendStore.getProfile(profileId);
-      const rid = args.options && args.options.ruleId;
-      const rule = rid && profile ? (profile.rules || []).find((r) => r.id === rid) : null;
-      try { return { ...result, saved: trendStore.addAnalysis(profileId, { scopeLabel: rule ? "Rule: " + rule.name : "Tất cả rule đang bật", basis: result.basis || null, insights: result.insights }) }; }
-      catch (e) { console.error("[trend:analyze] không lưu được kết quả:", e?.message); }
-    }
-    return result;
-  } finally { analyzingProfiles.delete(profileId); }
-});
-
-ipcMain.handle("trend:analyses-list", (event, { profileId } = {}) => trendStore.loadAnalyses(profileId));
-ipcMain.handle("trend:analyses-delete", (event, { profileId, id } = {}) => trendStore.deleteAnalysis(profileId, id));
+registerLazyIpcGroups({ ipcMain, makeCtx: buildIpcContext });
 
 // IPC Handlers
 ipcMain.handle("select-folder", async () => {
@@ -4215,6 +2913,8 @@ ipcMain.handle(
   "run-script",
   async (event, scriptPath, args = [], options = {}) => {
     try {
+      // Tab "Tải video": download.js nhận địa chỉ server PO token qua POT_BASE_URL bên dưới.
+      if (path.basename(String(scriptPath || "")) === "download.js") await potServerReady();
       return await new Promise((resolve, reject) => {
         // Không cần fileMapping nữa - scripts sẽ đọc paths trực tiếp từ config files
         // Config files sẽ được ghi vào userData directory (có thể ghi được trong production)

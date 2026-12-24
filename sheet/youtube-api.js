@@ -1,6 +1,10 @@
 // Nơi duy nhất chạm YouTube Data API v3. Client được truyền vào làm tham số
 // (không tạo bên trong) để test bơm object giả, không cần mạng.
-import { google } from "googleapis";
+import { createRequire } from "module";
+// Thư viện nặng: chỉ nạp khi thật sự dùng tới (xem tests/lazy-heavy-libs.test.js), để mở app không gánh sẵn.
+const lazyRequire = createRequire(import.meta.url);
+let googleLib = null;
+const google = () => (googleLib ||= lazyRequire("googleapis").google);
 
 // KHÔNG có key mặc định trong code: key cũ đã lộ trong lịch sử git và bị Google chặn (403 PERMISSION_DENIED).
 // App lấy view/sub và URL nguồn qua server bằng key dùng chung trên web; riêng script get-url.js (tab "Lấy URL") dùng key do người dùng nhập.
@@ -63,7 +67,7 @@ export function parseDuration(duration) {
 }
 
 export function createYoutubeClient(apiKey) {
-  return google.youtube({ version: "v3", auth: apiKey });
+  return google().youtube({ version: "v3", auth: apiKey });
 }
 
 const MAX_IDS_PER_CALL = 50; // giới hạn của channels.list khi truyền `id`

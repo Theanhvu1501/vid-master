@@ -9,7 +9,11 @@
 
 import fs from "fs";
 import path from "path";
-import XLSX from "xlsx";
+import { createRequire } from "module";
+// Thư viện nặng: chỉ nạp khi thật sự dùng tới (xem tests/lazy-heavy-libs.test.js), để mở app không gánh sẵn.
+const lazyRequire = createRequire(import.meta.url);
+let xlsxLib = null;
+const xlsx = () => (xlsxLib ||= lazyRequire("xlsx"));
 import { COLUMN_LABELS, COLUMN_GROUPS } from "./channel-sheet.js";
 import { writeFullSheetSample } from "./full-template.js";
 
@@ -162,7 +166,7 @@ function sheetSample() {
     let j = i;
     while (j + 1 < cols.length && groupLabel(cols[j + 1]) === label) j++;
     band[i] = label;
-    if (j > i) merges.push(XLSX.utils.encode_range({ s: { r: 0, c: i }, e: { r: 0, c: j } }));
+    if (j > i) merges.push(xlsx().utils.encode_range({ s: { r: 0, c: i }, e: { r: 0, c: j } }));
     i = j + 1;
   }
 
@@ -240,15 +244,15 @@ export function writeSample(kind, filePath, { fullSheetSource } = {}) {
     fs.writeFileSync(out, sheets[0].text, "utf8");
     return out;
   }
-  const wb = XLSX.utils.book_new();
+  const wb = xlsx().utils.book_new();
   for (const s of sheets) {
-    const ws = XLSX.utils.aoa_to_sheet(s.rows);
+    const ws = xlsx().utils.aoa_to_sheet(s.rows);
     ws["!cols"] = s.cols.map((wch) => ({ wch }));
-    if (s.merges?.length) ws["!merges"] = s.merges.map((m) => XLSX.utils.decode_range(m));
-    XLSX.utils.book_append_sheet(wb, ws, s.name);
+    if (s.merges?.length) ws["!merges"] = s.merges.map((m) => xlsx().utils.decode_range(m));
+    xlsx().utils.book_append_sheet(wb, ws, s.name);
   }
   const out = /\.xlsx$/i.test(filePath) ? filePath : `${filePath}.xlsx`;
-  XLSX.writeFile(wb, out);
+  xlsx().writeFile(wb, out);
   return out;
 }
 

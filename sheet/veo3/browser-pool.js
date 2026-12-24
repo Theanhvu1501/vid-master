@@ -2,14 +2,33 @@
  * Veo3 Browser Pool
  *
  * Launches one Chrome process per account (own user-data-dir / profile),
- * connects via CDP with puppeteer-core. Replaces phoma's browser.service.js
+ * connects via CDP with playwright-core (cùng thư viện với phần GPM). Replaces phoma's browser.service.js
  * worker-lease system with a lighter per-account manager tailored to voxable.
  */
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
-import puppeteer from 'puppeteer-core';
+import { createRequire } from "module";
+// Thư viện nặng: chỉ nạp khi thật sự dùng tới (xem tests/lazy-heavy-libs.test.js), để mở app không gánh sẵn.
+const lazyRequire = createRequire(import.meta.url);
+let chromiumLib = null;
+const chromium = () => (chromiumLib ||= lazyRequire("playwright-core").chromium);
+
+/**
+ * Kết nối còn sống thật không: isConnected() chỉ biết socket đã đóng hay chưa, nên hỏi thêm Chrome một
+ * câu qua CDP (Chrome treo/đã bị tắt tay thì câu hỏi này ném lỗi và ta dựng lại).
+ */
+export async function isBrowserAlive(browser) {
+  if (!browser || browser.isConnected?.() === false) return false;
+  try {
+    const session = await browser.newBrowserCDPSession();
+    try { await session.send('Browser.getVersion'); } finally { await session.detach().catch(() => undefined); }
+    return true;
+  } catch {
+    return false;
+  }
+}
 import { createLogger } from './logger.js';
 import { LABS_FLOW_URL } from './constants.js';
 
@@ -129,7 +148,7 @@ function launchChromeProcess(chromePath, { port, userDataDir, startUrl, backgrou
 }
 
 /**
- * Per-account browser session. One Chrome process + puppeteer connection,
+ * Per-account browser session. One Chrome process + Playwright CDP connection,
  * keyed by a unique CDP port derived from the account slot.
  */
 export class Veo3BrowserPool {
@@ -160,18 +179,14 @@ export class Veo3BrowserPool {
 
   /**
    * Launch (if needed) and connect to the browser for an account.
-   * Returns a puppeteer Browser instance.
+   * Returns a Playwright Browser (nối qua CDP; tab của profile nằm ở browser.contexts()[0]).
    */
   async ensureBrowser(accountId, { profileDir } = {}) {
     const existing = this.sessions.get(accountId);
-    if (existing?.browser && existing.browser.connected !== false) {
-      try {
-        await existing.browser.version();
-        return existing.browser;
-      } catch {
-        // stale connection, fall through to relaunch
-        await this.closeAccount(accountId);
-      }
+    if (existing?.browser) {
+      if (await isBrowserAlive(existing.browser)) return existing.browser;
+      // stale connection, fall through to relaunch
+      await this.closeAccount(accountId);
     }
 
     const port = this._portFor(accountId);
@@ -202,10 +217,8 @@ export class Veo3BrowserPool {
     let browser = null;
     for (let attempt = 1; attempt <= 5; attempt++) {
       try {
-        browser = await puppeteer.connect({
-          browserURL: `http://127.0.0.1:${port}`,
-          defaultViewport: null,
-        });
+        // connectOverCDP không ép viewport (giống defaultViewport: null trước đây).
+        browser = await chromium().connectOverCDP(`http://127.0.0.1:${port}`);
         break;
       } catch (e) {
         if (attempt === 5) throw e;
@@ -242,7 +255,8 @@ export class Veo3BrowserPool {
     const s = this.sessions.get(accountId);
     if (!s) return;
     try {
-      if (s.browser) await s.browser.disconnect();
+      // Với kết nối CDP, close() chỉ NGẮT KẾT NỐI; Chrome bị tắt ở bước kill bên dưới.
+      if (s.browser) await s.browser.close();
     } catch {
       /* ignore */
     }

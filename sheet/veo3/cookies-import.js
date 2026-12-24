@@ -2,6 +2,8 @@
 // Hỗ trợ: JSON mảng (EditThisCookie / Cookie-Editor), JSON { cookies: [...] }, Netscape cookies.txt.
 // Cookie là bí mật: hàm ở đây KHÔNG BAO GIỜ ghi giá trị cookie vào log hay thông báo lỗi; chỉ trả về số lượng và tên miền.
 
+import { openTab, cdpSessionFor } from "./page.js";
+
 const GOOGLE_HOST = /(^|\.)(google\.com|youtube\.com|googleusercontent\.com|gstatic\.com)$/i;
 const SAME_SITE = { no_restriction: "None", none: "None", lax: "Lax", strict: "Strict", unspecified: undefined };
 
@@ -67,7 +69,7 @@ export function summarize(cookies) {
 /**
  * Nạp cookie vào Chrome của account rồi mở Flow để biết đã đăng nhập chưa.
  * @param {object} o
- * @param {object} o.browser  puppeteer Browser của account
+ * @param {object} o.browser  Playwright Browser của account (nối qua CDP)
  * @param {string} o.text     văn bản cookie người dùng dán
  * @param {string} [o.flowUrl]
  * @returns {Promise<{ok:boolean, count:number, loggedIn:boolean, summary:object, error?:string}>}
@@ -78,9 +80,9 @@ export async function importCookiesIntoBrowser({ browser, text, flowUrl = "https
   const summary = summarize(cookies);
   if (!cookies.length) return { ok: false, count: 0, loggedIn: false, summary, error: "Không có cookie nào của Google/YouTube trong nội dung đã dán." };
   if (!summary.hasSession) return { ok: false, count: cookies.length, loggedIn: false, summary, error: "Thiếu cookie phiên đăng nhập Google (SID/__Secure-1PSID...). Hãy xuất cookie khi đã đăng nhập." };
-  const page = await browser.newPage();
+  const page = await openTab(browser);
   try {
-    const cdp = await page.createCDPSession();
+    const cdp = await cdpSessionFor(page);
     const res = await cdp.send("Network.setCookies", { cookies });
     if (res && res.success === false) return { ok: false, count: cookies.length, loggedIn: false, summary, error: "Chrome từ chối nạp cookie." };
     await page.goto(flowUrl, { waitUntil: "domcontentloaded", timeout: 45_000 });

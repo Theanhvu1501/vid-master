@@ -2,7 +2,7 @@
  * YouTube Channel GA (Google Account) Transfer Module
  *
  * Chức năng: Chuyển kênh YouTube sang Google Account khác
- * Sử dụng Puppeteer để tự động hóa quy trình trên YouTube Studio
+ * Sử dụng Playwright để tự động hóa quy trình trên YouTube Studio
  *
  * Flow:
  * 1. Đăng nhập vào Google Account nguồn (đang sở hữu kênh)
@@ -11,7 +11,7 @@
  * 4. Xác nhận chuyển kênh
  */
 
-import puppeteer from 'puppeteer-core';
+import { chromium } from 'playwright-core';
 import path from 'path';
 import fs from 'fs';
 import { EventEmitter } from 'events';
@@ -98,10 +98,11 @@ export class ChangeGAModule extends EventEmitter {
   async init() {
     this.emit('status', 'Đang khởi tạo browser...');
 
-    this.browser = await puppeteer.launch({
+    // Playwright: Chrome có thư mục profile riêng thì mở bằng launchPersistentContext. Thứ trả về là một
+    // context (không phải browser) nhưng vẫn có newPage()/close() nên phần còn lại của file dùng như cũ.
+    this.browser = await chromium.launchPersistentContext(this.options.userDataDir, {
       headless: this.options.headless,
       executablePath: this.options.executablePath,
-      userDataDir: this.options.userDataDir,
       args: [
         '--no-sandbox',
         '--disable-setuid-sandbox',
@@ -109,21 +110,19 @@ export class ChangeGAModule extends EventEmitter {
         '--disable-infobars',
         '--window-size=1366,768',
       ],
-      defaultViewport: {
+      viewport: {
         width: 1366,
         height: 768
-      }
+      },
+      // Giả lập user agent thực
+      userAgent:
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     });
 
-    this.page = await this.browser.newPage();
-
-    // Giả lập user agent thực
-    await this.page.setUserAgent(
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-    );
+    this.page = this.browser.pages()[0] || (await this.browser.newPage());
 
     // Ẩn webdriver
-    await this.page.evaluateOnNewDocument(() => {
+    await this.page.addInitScript(() => {
       Object.defineProperty(navigator, 'webdriver', { get: () => false });
     });
 
@@ -139,7 +138,7 @@ export class ChangeGAModule extends EventEmitter {
   async login(email, password = null) {
     this.emit('status', 'Đang đăng nhập Google Account...');
 
-    await this.page.goto(URLS.GOOGLE_ACCOUNTS, { waitUntil: 'networkidle2' });
+    await this.page.goto(URLS.GOOGLE_ACCOUNTS, { waitUntil: 'networkidle' });
 
     // Nhập email
     await this.page.waitForSelector(SELECTORS.EMAIL_INPUT, { timeout: this.options.timeout });
@@ -158,7 +157,7 @@ export class ChangeGAModule extends EventEmitter {
     }
 
     // Chờ đăng nhập hoàn tất
-    await this.page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 120000 });
+    await this.page.waitForNavigation({ waitUntil: 'networkidle', timeout: 120000 });
 
     this.emit('status', 'Đăng nhập thành công');
     return true;
@@ -171,7 +170,7 @@ export class ChangeGAModule extends EventEmitter {
   async switchToChannel(channelId) {
     this.emit('status', `Đang chuyển sang kênh ${channelId}...`);
 
-    await this.page.goto(URLS.YOUTUBE_CHANNEL_SWITCHER, { waitUntil: 'networkidle2' });
+    await this.page.goto(URLS.YOUTUBE_CHANNEL_SWITCHER, { waitUntil: 'networkidle' });
 
     // Tìm và click vào kênh
     const channelSelector = `a[href*="${channelId}"], div[data-channel-id="${channelId}"]`;
@@ -179,7 +178,7 @@ export class ChangeGAModule extends EventEmitter {
     try {
       await this.page.waitForSelector(channelSelector, { timeout: 10000 });
       await this.page.click(channelSelector);
-      await this.page.waitForNavigation({ waitUntil: 'networkidle2' });
+      await this.page.waitForNavigation({ waitUntil: 'networkidle' });
       this.emit('status', 'Đã chuyển sang kênh thành công');
       return true;
     } catch (e) {
@@ -195,7 +194,7 @@ export class ChangeGAModule extends EventEmitter {
   async getBrandAccounts() {
     this.emit('status', 'Đang lấy danh sách Brand Accounts...');
 
-    await this.page.goto(URLS.BRAND_ACCOUNTS, { waitUntil: 'networkidle2' });
+    await this.page.goto(URLS.BRAND_ACCOUNTS, { waitUntil: 'networkidle' });
 
     // Chờ danh sách load
     await this.page.waitForSelector('.brand-account-container, .c-wiz', { timeout: this.options.timeout });
@@ -224,7 +223,7 @@ export class ChangeGAModule extends EventEmitter {
 
     // Bước 1: Vào YouTube Studio
     const studioUrl = URLS.YOUTUBE_STUDIO_SETTINGS.replace('{channelId}', channelId);
-    await this.page.goto(studioUrl, { waitUntil: 'networkidle2' });
+    await this.page.goto(studioUrl, { waitUntil: 'networkidle' });
 
     this.emit('progress', { step: 1, total: 5, message: 'Đã vào YouTube Studio' });
 
@@ -257,7 +256,7 @@ export class ChangeGAModule extends EventEmitter {
         this.emit('progress', { step: 3, total: 5, message: 'Đã click Move channel' });
       } else {
         // Fallback: Truy cập trực tiếp Brand Accounts
-        await this.page.goto(URLS.BRAND_ACCOUNTS, { waitUntil: 'networkidle2' });
+        await this.page.goto(URLS.BRAND_ACCOUNTS, { waitUntil: 'networkidle' });
       }
 
     } catch (error) {
@@ -265,7 +264,7 @@ export class ChangeGAModule extends EventEmitter {
       this.emit('status', 'Thử phương pháp thay thế qua Brand Accounts...');
 
       // Fallback: Dùng Brand Accounts page
-      await this.page.goto(URLS.BRAND_ACCOUNTS, { waitUntil: 'networkidle2' });
+      await this.page.goto(URLS.BRAND_ACCOUNTS, { waitUntil: 'networkidle' });
     }
 
     // Bước 3: Chọn account đích
@@ -322,7 +321,7 @@ export class ChangeGAModule extends EventEmitter {
    * Lấy thông tin kênh hiện tại
    */
   async getCurrentChannelInfo() {
-    await this.page.goto(URLS.YOUTUBE_STUDIO, { waitUntil: 'networkidle2' });
+    await this.page.goto(URLS.YOUTUBE_STUDIO, { waitUntil: 'networkidle' });
 
     const info = await this.page.evaluate(() => {
       return {

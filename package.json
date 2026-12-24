@@ -25,7 +25,6 @@
     "node-telegram-bot-api": "^0.66.0",
     "p-limit": "^6.2.0",
     "playwright-core": "^1.44.0",
-    "puppeteer-core": "^23.11.1",
     "sharp": "^0.33.5",
     "ws": "8.18.3",
     "xlsx": "^0.18.5",

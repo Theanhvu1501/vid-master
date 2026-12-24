@@ -1,5 +1,5 @@
 // Vẽ lại thumbnail bằng Google Flow (Veo3) NGAY TRONG profile GPM của kênh (không mở Chrome riêng).
-// Nối vào profile qua CDP bằng puppeteer-core, mở một tab riêng cho Flow rồi trả lại: KHÔNG đóng profile,
+// Nối vào profile qua CDP bằng playwright-core, mở một tab riêng cho Flow rồi trả lại: KHÔNG đóng profile,
 // KHÔNG đụng các tab Studio đang chạy. Người dùng tự đăng nhập Flow một lần trong profile; chưa đăng nhập thì ném lỗi rõ ràng.
 // Mọi phụ thuộc được bơm vào để test không cần GPM/Flow thật.
 
@@ -71,7 +71,8 @@ export async function makeThumbViaProfile({ gpmHost, profileId, title, reference
       throw new Error(lastError.split("\n")[0].slice(0, 200) || "Flow không tạo được ảnh");
     }
   } finally {
-    try { await browser.disconnect(); } catch { /* đã ngắt */ }
+    // Kết nối CDP: close() chỉ ngắt kết nối, KHÔNG đóng profile GPM.
+    try { await browser.close(); } catch { /* đã ngắt */ }
   }
   log(`đã vẽ thumbnail → ${outPath}`);
   return outPath;

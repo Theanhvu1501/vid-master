@@ -1,4 +1,8 @@
-import { chromium } from "playwright-core";
+import { createRequire } from "module";
+// Thư viện nặng: chỉ nạp khi thật sự dùng tới (xem tests/lazy-heavy-libs.test.js), để mở app không gánh sẵn.
+const lazyRequire = createRequire(import.meta.url);
+let chromiumLib = null;
+const chromium = () => (chromiumLib ||= lazyRequire("playwright-core").chromium);
 import { normalizeProxy } from "./proxy.js";
 
 // Map profileId -> { browser } để đóng phiên cũ trước khi mở lại (tránh khoá profile).
@@ -267,7 +271,7 @@ const PROFILE_RESET_WAIT_MS = 3000;
 const defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function connectOverCDPWithRetry(address, deps = {}, retries = 10, intervalMs = 1000) {
-  const connect = deps.connectOverCDP || ((a) => chromium.connectOverCDP(`http://${a}`));
+  const connect = deps.connectOverCDP || ((a) => chromium().connectOverCDP(`http://${a}`));
   const sleep = deps.sleep || defaultSleep;
   let lastErr;
   for (let i = 0; i < retries; i++) {

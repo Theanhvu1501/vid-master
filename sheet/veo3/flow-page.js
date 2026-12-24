@@ -5,7 +5,7 @@
 import { createLogger } from './logger.js';
 import { LABS_FLOW_URL } from './constants.js';
 import { createVeo3FlowProject } from './flow-batch.js';
-import { isLoginPage, readPageUserAgent } from './page.js';
+import { isLoginPage, openTab, readPageUserAgent } from './page.js';
 import { Veo3ApiError } from './api-errors.js';
 import { AsyncMutex, throwIfAborted } from './async-utils.js';
 import { stripDataUrlPrefix } from './image-artifacts.js';
@@ -21,7 +21,10 @@ export function isDetachedFrameError(err) {
     message.includes('page is closed') ||
     message.includes('Target closed') ||
     message.includes('Session closed') ||
-    message.includes('Protocol error')
+    message.includes('Protocol error') ||
+    // Cách Playwright gọi tên cùng các tình huống trên
+    message.includes('Frame was detached') ||
+    message.includes('has been closed')
   );
 }
 
@@ -48,7 +51,7 @@ export function isGoogleFlowUrl(url) {
 }
 
 export async function createVeo3ImageJobPage(browser) {
-  const page = await browser.newPage();
+  const page = await openTab(browser);
   try {
     await page.goto(LABS_FLOW_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
     if (isLoginPage(page.url())) {

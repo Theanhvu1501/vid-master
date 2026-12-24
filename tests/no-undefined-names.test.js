@@ -94,6 +94,7 @@ const NODE_OK = new Set(["require","module","exports","__dirname","__filename","
 
 const MODULES = [
   "electron-main.js",
+  "ipc/lazy-groups.js", "ipc/veo3.js", "ipc/automation.js", "ipc/trend.js", "ipc/competitor.js", "ipc/nurture.js",
   "sheet/youtube-automation.js", "sheet/create-channel.js", "sheet/channel-sheet.js", "sheet/excel-import.js",
   "sheet/add-channel.js", "sheet/proxy-tools.js", "sheet/distribute.js", "sheet/gpm-client.js",
   "sheet/sheets-service.js", "sheet/schedule-slots.js",

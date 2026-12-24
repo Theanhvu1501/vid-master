@@ -4,13 +4,17 @@
 // hoặc TÊN profile. Tên profile trong GPM có thể trùng nhau, nên ghép theo tên chỉ được phép khi tên đó
 // chỉ có ĐÚNG MỘT profile trong GPM — nếu không sẽ bỏ qua và báo, tuyệt đối không đoán.
 
-import XLSX from "xlsx";
+import { createRequire } from "module";
+// Thư viện nặng: chỉ nạp khi thật sự dùng tới (xem tests/lazy-heavy-libs.test.js), để mở app không gánh sẵn.
+const lazyRequire = createRequire(import.meta.url);
+let xlsxLib = null;
+const xlsx = () => (xlsxLib ||= lazyRequire("xlsx"));
 
 const str = (v) => String(v ?? "").trim();
 
 function readRows(file) {
-  const wb = XLSX.readFile(file);
-  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "" });
+  const wb = xlsx().readFile(file);
+  return xlsx().utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "" });
 }
 
 /** Đọc bảng thô của sheet đầu tiên (mảng các dòng, mỗi dòng là mảng ô dạng chuỗi) để gửi cho server nhận diện cột. */

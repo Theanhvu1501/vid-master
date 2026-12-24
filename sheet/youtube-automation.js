@@ -9,7 +9,11 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import pLimit from "p-limit";
-import XLSX from "xlsx";
+import { createRequire } from "module";
+// Thư viện nặng: chỉ nạp khi thật sự dùng tới (xem tests/lazy-heavy-libs.test.js), để mở app không gánh sẵn.
+const lazyRequire = createRequire(import.meta.url);
+let xlsxLib = null;
+const xlsx = () => (xlsxLib ||= lazyRequire("xlsx"));
 import { connectProfile, closeProfile } from "./gpm-client.js";
 import { withGpmProfileLock } from "./gpm-lock.js";
 import { splitPostTimes, toStudioTime, lastScheduledSlot } from "./schedule-slots.js";
@@ -79,16 +83,16 @@ export function appendRowsToExcel(file, rows) {
   if (!rows.length) return;
   let wb, sheetName;
   if (fs.existsSync(file)) {
-    wb = XLSX.readFile(file);
+    wb = xlsx().readFile(file);
     sheetName = wb.SheetNames[0];
   } else {
-    wb = XLSX.utils.book_new();
+    wb = xlsx().utils.book_new();
     sheetName = "Sheet1";
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([]), sheetName);
+    xlsx().utils.book_append_sheet(wb, xlsx().utils.aoa_to_sheet([]), sheetName);
   }
-  const existing = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: "" });
-  wb.Sheets[sheetName] = XLSX.utils.aoa_to_sheet([...existing, ...rows]);
-  XLSX.writeFile(wb, file);
+  const existing = xlsx().utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: "" });
+  wb.Sheets[sheetName] = xlsx().utils.aoa_to_sheet([...existing, ...rows]);
+  xlsx().writeFile(wb, file);
 }
 
 // ----- Ngày giờ lên lịch -----

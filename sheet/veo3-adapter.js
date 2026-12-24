@@ -2,7 +2,7 @@
  * Veo3 Adapter
  *
  * High-level API used by IPC handlers and the video pipeline. Wraps the Veo3
- * module (puppeteer + Google Flow API) with account management, a browser pool,
+ * module (Playwright + Google Flow API) with account management, a browser pool,
  * and a `generateImages` function compatible with the old FlowAgentPool.
  */
 import fs from 'fs';
@@ -73,7 +73,7 @@ export async function openLoginWindow(accountId) {
   return { ok: true };
 }
 
-/** Mở (nếu cần) Chrome của account và trả về puppeteer Browser — dùng cho nhập cookie. */
+/** Mở (nếu cần) Chrome của account và trả về Playwright Browser — dùng cho nhập cookie. */
 export async function ensureBrowserFor(accountId, { headless = true } = {}) {
   const account = getAccount(accountId);
   if (!account) throw new Error('Account không tồn tại');

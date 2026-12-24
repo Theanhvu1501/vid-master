@@ -1,4 +1,8 @@
-import { google } from "googleapis";
+import { createRequire } from "module";
+// Thư viện nặng: chỉ nạp khi thật sự dùng tới (xem tests/lazy-heavy-libs.test.js), để mở app không gánh sẵn.
+const lazyRequire = createRequire(import.meta.url);
+let googleLib = null;
+const google = () => (googleLib ||= lazyRequire("googleapis").google);
 import fs from "fs";
 
 const SCOPES = ["https://www.googleapis.com/auth/spreadsheets"];
@@ -351,8 +355,8 @@ export function createSheetsClient(credentialsPath) {
   if (!fs.existsSync(credentialsPath))
     throw new Error(`Không tìm thấy file credentials: ${credentialsPath}`);
   const key = JSON.parse(fs.readFileSync(credentialsPath, "utf-8"));
-  const auth = new google.auth.GoogleAuth({ credentials: key, scopes: SCOPES });
-  return google.sheets({ version: "v4", auth });
+  const auth = new google().auth.GoogleAuth({ credentials: key, scopes: SCOPES });
+  return google().sheets({ version: "v4", auth });
 }
 
 export async function listSheetTabs(sheets, spreadsheetId) {

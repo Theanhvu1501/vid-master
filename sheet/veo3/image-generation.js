@@ -34,7 +34,7 @@ const log = createLogger('Veo 3');
 /**
  * Generate images via Google Flow API.
  *
- * @param {import('puppeteer-core').Browser} browser - connected browser
+ * @param {import('playwright-core').Browser} browser - connected browser (CDP)
  * @param {object} params - { prompt, model, aspectRatio, outputCount, referenceImages, imageTags }
  * @param {(data:object)=>void} send - progress callback
  * @param {object} options - { signal, write, flowImageProjectContext }

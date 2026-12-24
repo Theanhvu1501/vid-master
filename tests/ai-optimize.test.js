@@ -110,7 +110,7 @@ test("ai-keys: khóa rác hoặc không mã hóa được thì KHÔNG lưu", () 
 // ---- vẽ thumbnail trong profile GPM
 test("makeThumbViaProfile: nối vào profile qua CDP, gửi ảnh cũ làm tham chiếu, rồi NGẮT KẾT NỐI (không đóng profile)", async () => {
   const ev = []; let gen = null;
-  const browser = { disconnect: async () => ev.push("disconnect") };
+  const browser = { close: async () => ev.push("disconnect") }; // kết nối CDP: close() = ngắt kết nối
   const out = await makeThumbViaProfile({ gpmHost: "h", profileId: "p1", title: "Mới", referencePath: "/o/v.jpg", outPath: "/o/n.jpg", deps: {
     startProfile: async () => "127.0.0.1:9", connect: async (a) => { ev.push("connect " + a); return browser; },
     generate: async (b, params, send, opts) => { gen = params; await opts.write(Buffer.from("IMG")); return { ok: true }; },
@@ -122,7 +122,7 @@ test("makeThumbViaProfile: nối vào profile qua CDP, gửi ảnh cũ làm tham
 test("makeThumbViaProfile: chưa đăng nhập Flow thì báo lỗi rõ và vẫn ngắt kết nối; thiếu profile thì báo ngay", async () => {
   const ev = [];
   await assert.rejects(makeThumbViaProfile({ gpmHost: "h", profileId: "p1", title: "x", referencePath: "/a.png", outPath: "/b.jpg", deps: {
-    startProfile: async () => "a", connect: async () => ({ disconnect: async () => ev.push("d") }),
+    startProfile: async () => "a", connect: async () => ({ close: async () => ev.push("d") }),
     generate: async (b, p, send) => { send({ step: "need_login", message: "Bạn chưa đăng nhập" }); return { ok: false }; }, writeFile() {},
   } }), /đăng nhập/);
   assert.deepEqual(ev, ["d"]);

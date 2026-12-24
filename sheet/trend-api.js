@@ -3,7 +3,11 @@
  * Lấy thông tin chi tiết video và channel.
  */
 
-import { google } from "googleapis";
+import { createRequire } from "module";
+// Thư viện nặng: chỉ nạp khi thật sự dùng tới (xem tests/lazy-heavy-libs.test.js), để mở app không gánh sẵn.
+const lazyRequire = createRequire(import.meta.url);
+let googleLib = null;
+const google = () => (googleLib ||= lazyRequire("googleapis").google);
 import { baselineFromUploads } from "./trend-metrics.js";
 import { isQuotaError } from "./yt-quota.js";
 import { parseDuration } from "./trend-digest.js";
@@ -75,7 +79,7 @@ function tracked(apiKey, method, fn) {
 }
 
 function createClient(apiKey) {
-  const yt = google.youtube({ version: "v3", auth: apiKey });
+  const yt = google().youtube({ version: "v3", auth: apiKey });
   return {
     videos: { list: tracked(apiKey, "videos.list", (p) => yt.videos.list(p)) },
     channels: { list: tracked(apiKey, "channels.list", (p) => yt.channels.list(p)) },

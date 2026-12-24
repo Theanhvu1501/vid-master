@@ -5,7 +5,7 @@ import { preloadVeo3Recaptcha } from './recaptcha-preload.js';
 const log = createLogger('Veo 3');
 const pageMintLocks = new WeakMap();
 // Runs inside the Flow page via page.evaluate, so it must stay self-contained:
-// puppeteer serializes only this function and its nested helpers, never module
+// Playwright serializes only this function and its nested helpers, never module
 // imports. The mint tries, in order:
 //   1. pristine — grecaptcha.enterprise.execute captured by
 //      hijack_bypass.js before Flow's x2a trap replaced it;
@@ -159,7 +159,7 @@ async function getVeo3RecaptchaTokenInner(page, action) {
             return Boolean(enterprise && typeof enterprise.ready === 'function' &&
                 typeof enterprise.render === 'function' &&
                 typeof enterprise.execute === 'function');
-        }, { timeout: 15000 });
+        }, undefined, { timeout: 15000 }); // Playwright: tuỳ chọn là đối số THỨ BA
     }
     catch {
         throw new Error('reCAPTCHA Enterprise widget not available on Flow page');

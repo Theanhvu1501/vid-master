@@ -32,8 +32,10 @@ test("summarize: không lộ giá trị, biết có cookie phiên hay không", (
 
 function fakeBrowser({ url = "https://flow.google.com/", cdpSuccess = true } = {}) {
   const log = [];
-  const page = { createCDPSession: async () => ({ send: async (m, p) => { log.push([m, p.cookies.length]); return { success: cdpSuccess }; } }), goto: async () => {}, url: () => url, close: async () => log.push("close") };
-  return { log, browser: { newPage: async () => page } };
+  const page = { context: () => ({ newCDPSession: async () => ({ send: async (m, p) => { log.push([m, p.cookies.length]); return { success: cdpSuccess }; } }) }), goto: async () => {}, url: () => url, close: async () => log.push("close") };
+  // Playwright: tab phải mở từ context MẶC ĐỊNH của profile. browser.newPage() tạo context ẩn danh không có cookie
+  // đăng nhập, nên ở đây nó ném lỗi để test đỏ ngay nếu ai dùng nhầm.
+  return { log, browser: { contexts: () => [{ newPage: async () => page }], newPage: async () => { throw new Error("browser.newPage() tạo context ẩn danh — phải dùng context mặc định"); } } };
 }
 test("importCookiesIntoBrowser: nạp cookie, mở Flow, báo đã đăng nhập; luôn đóng tab tạm", async () => {
   const f = fakeBrowser();
