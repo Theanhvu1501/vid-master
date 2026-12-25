@@ -1771,3 +1771,45 @@ test("tải: kênh không có proxy thì không ghi dòng proxy; kênh lấy t�
   await createSheetRunner(deps).runNow();
   assert.ok(!logs.some((e) => e.type === "log" && /proxy tải:/.test(e.message)));
 });
+
+// ---- số video dựng cùng lúc: số riêng của kênh > số chung > 2 ----
+async function peakRendersPerChannel(config, channels) {
+  let active = 0; const peak = {}; const logs = []; let current = "";
+  const { deps } = makeDeps({
+    config: { spreadsheetId: "SID", channelsRoot: "/root", statePath: "/root/state.json", ...config },
+    sheetsApi: {
+      readConfigSheet: async () => channels.map((name) => ({ sheetName: name, enabled: true, videosPerDay: 4, renderMode: "topTransparent", cfg: {}, proxy: "" })),
+      readChannelUrls: async (name) => { current = name; return [2, 3, 4, 5].map((r) => ({ rowIndex: r, url: `${name}-u${r}`, status: "" })); },
+      setUrlStatus: async () => {},
+    },
+    stateStore: { load: () => ({}), save: () => {} },
+    pLimitFn: (n) => pLimit(n),
+    downloader: async (url) => ({ filePath: `/ov/${url}.mp4`, title: url }),
+    renderer: async ({ outputPath }) => {
+      const ch = current; // các kênh chạy lần lượt nên kênh đang đọc URL chính là kênh đang dựng
+      active++; peak[ch] = Math.max(peak[ch] || 0, active);
+      await new Promise((r) => setTimeout(r, 25));
+      active--;
+      return { outputPath };
+    },
+    emit: (e) => { if (e.type === "log") logs.push(e.message); },
+  });
+  await createSheetRunner(deps).runNow();
+  return { peak, logs };
+}
+
+test("số video dựng cùng lúc: kênh có số riêng dùng số riêng, kênh khác theo số chung", async () => {
+  const { peak, logs } = await peakRendersPerChannel(
+    { renderConcurrency: 3, renderConcurrencyFor: (name) => (name === "Kênh A" ? 1 : null) },
+    ["Kênh A", "Kênh B"],
+  );
+  assert.equal(peak["Kênh A"], 1, "kênh A đặt riêng 1 -> không bao giờ dựng 2 video cùng lúc");
+  assert.equal(peak["Kênh B"], 3, "kênh B không đặt riêng -> theo số chung 3");
+  assert.ok(logs.some((m) => /Kênh A.*tối đa 1 video/.test(m)), JSON.stringify(logs));
+  assert.ok(logs.some((m) => /Kênh B.*tối đa 3 video/.test(m)), JSON.stringify(logs));
+});
+
+test("số video dựng cùng lúc: không cấu hình gì thì vẫn là 2 như trước", async () => {
+  const { peak } = await peakRendersPerChannel({}, ["Kênh A"]);
+  assert.equal(peak["Kênh A"], 2);
+});

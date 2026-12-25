@@ -6299,6 +6299,7 @@ async function runConcat() {
     $("sw-poll").value = s.pollSec || 300;
     $("sw-auto-open").checked = !!s.autoRunOnOpen;
     $("sw-video-speed").value = (typeof s.videoSpeed === "number" && s.videoSpeed > 0) ? s.videoSpeed : 0.95;
+    $("sw-render-concurrency").value = renderConcurrencyValue(s.renderConcurrency);
     $("sw-use-gpu").checked = !!s.useGPU;
     $("sw-cleanup").checked = !!s.cleanupEnabled;
     $("sw-cleanup-days").value = s.cleanupKeepDays ?? 1;
@@ -6349,12 +6350,19 @@ async function runConcat() {
     return Number.isFinite(n) && n >= 0 ? n : 1;
   }
 
+  // Ô trống/sai -> 2 (mặc định cũ), không bao giờ ghi 0 hay NaN xuống file cài đặt.
+  function renderConcurrencyValue(v) {
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) && n >= 1 ? Math.min(8, n) : 2;
+  }
+
   function currentSettings() {
     return {
       channelsRoot: $("sw-root").value.trim(),
       pollSec: parseInt($("sw-poll").value, 10) || 300,
       autoRunOnOpen: $("sw-auto-open").checked,
       videoSpeed: parseFloat($("sw-video-speed").value) > 0 ? parseFloat($("sw-video-speed").value) : 0.95,
+      renderConcurrency: renderConcurrencyValue($("sw-render-concurrency").value),
       useGPU: $("sw-use-gpu").checked,
       cleanupEnabled: $("sw-cleanup").checked,
       cleanupKeepDays: cleanupKeepDaysValue(),
@@ -6379,7 +6387,7 @@ async function runConcat() {
   let saveTimer = null;
   async function saveNow() { await api.saveSettings(currentSettings()); }
   function saveDebounced() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 400); }
-  ["sw-poll", "sw-video-speed", "sw-gpm-idle-close", "sw-cleanup-days"].forEach((id) =>
+  ["sw-poll", "sw-video-speed", "sw-render-concurrency", "sw-gpm-idle-close", "sw-cleanup-days"].forEach((id) =>
     $(id)?.addEventListener("input", saveDebounced));
   ["sw-auto-open", "sw-use-gpu", "sw-gpm-enabled", "sw-gpm-tg-photo"].forEach((id) =>
     $(id)?.addEventListener("change", saveNow));

@@ -94,6 +94,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     dlProxyGet: (name, info = {}) => ipcRenderer.invoke("dlproxy:get", { name, gpmProfileId: info.gpmProfileId, webProxy: info.webProxy, videoSource: info.videoSource }),
     dlProxySet: (name, proxy) => ipcRenderer.invoke("dlproxy:set", { name, proxy }),
     dlProxyClear: (name) => ipcRenderer.invoke("dlproxy:clear", { name }),
+    // Số video dựng cùng lúc riêng của kênh (lưu trên máy này; trống = theo số chung trong cài đặt)
+    renderLimitGet: (name) => ipcRenderer.invoke("renderlimit:get", { name }),
+    renderLimitSet: (name, value) => ipcRenderer.invoke("renderlimit:set", { name, value }),
+    renderLimitClear: (name) => ipcRenderer.invoke("renderlimit:clear", { name }),
     channelsImportPick: () => ipcRenderer.invoke("channels:import-pick"),
     channelsImport: (rows, opts = {}) => ipcRenderer.invoke("channels:import", { rows, apply: !!opts.apply, removeMissing: !!opts.removeMissing }),
     batchesList: () => ipcRenderer.invoke("batches:list"),

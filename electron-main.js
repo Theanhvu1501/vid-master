@@ -24,6 +24,7 @@ import { createMonitorAgent, createProxyHealth, buildSnapshot, proxyIdentity, to
 import { renderToBatchPatch, batchToRenderShared, mergeRenderSettings, batchBodyWithRender, batchRenderSchema } from "./sheet/render-share.js";
 import { createTaskTracker, isTrackedTask, lastMeaningfulLine, batchTaskLabel, taskLabel } from "./sheet/task-monitor.js";
 import { createDownloadProxyStore, initialProxyForForm } from "./sheet/download-proxy.js";
+import { createRenderLimitStore, parseRenderConcurrency, resolveRenderConcurrency, MAX_RENDER_CONCURRENCY } from "./sheet/render-concurrency.js";
 import { createUploadQueue } from "./sheet/upload-queue.js";
 import * as veo3Adapter from "./sheet/veo3-adapter.js";
 import { createNoticeService } from "./sheet/notice-window.js";
@@ -1446,6 +1447,10 @@ ipcMain.handle("download-ytdlp", async () => {
 // Khóa AI do người dùng tự nhập cho TỪNG kênh, lưu tại máy và mã hóa (safeStorage); không lên server, không trả lại giao diện.
 const aiKeyDisk = createDiskStore({ dir: getConfigDir(), fs, path });
 // Proxy TẢI riêng của từng kênh (có user/mật khẩu): lưu mã hóa tại máy, theo tên kênh. Web chỉ nhận địa chỉ scheme://host:port.
+// Số video dựng cùng lúc đặt riêng cho từng kênh, lưu trên máy này (xem sheet/render-concurrency.js).
+let renderLimitStore = null;
+const renderLimits = () => (renderLimitStore ||= createRenderLimitStore({ file: path.join(getConfigDir(), "channel-render-limits.json") }));
+
 const downloadProxies = createDownloadProxyStore({
   io: { read: (n) => aiKeyDisk.read(n), write: (n, d) => aiKeyDisk.write(n, d) },
   crypto: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t).toString("base64"), decrypt: (t) => safeStorage.decryptString(Buffer.from(t, "base64")) },
@@ -1881,7 +1886,9 @@ function buildSheetRunner(win) {
       if (!r.ok) throw new Error(r.error);
     },
     config: {
-      channelsRoot: s.channelsRoot, statePath, renderConcurrency: 2,
+      channelsRoot: s.channelsRoot, statePath,
+      renderConcurrency: resolveRenderConcurrency(null, s.renderConcurrency),
+      renderConcurrencyFor: (name) => renderLimits().get(name),
       presetsDir: getPresetsDir(app), // thiếu dòng này thì mọi kênh renderMode:"composer" bị sheet-runner.js bỏ qua preset (config.presetsDir undefined)
       useGPU: !!s.useGPU,
       gpuVideoCodec: s.gpuVideoCodec || "h264_nvenc",
@@ -2133,6 +2140,7 @@ function sheetSettingsKey(s) {
     s?.gpmTelegramTopicId ?? "", !!s?.gpmTelegramPhoto,
     !!s?.useGPU, s?.gpuVideoCodec ?? "", s?.videoSpeed ?? 0.95,
     !!s?.cleanupEnabled, s?.cleanupKeepDays ?? 1,
+    resolveRenderConcurrency(null, s?.renderConcurrency),
   ]);
 }
 
@@ -2448,6 +2456,16 @@ ipcMain.handle("dlproxy:get", async (e, { name, gpmProfileId, webProxy, videoSou
 });
 ipcMain.handle("dlproxy:set", (e, { name, proxy } = {}) => downloadProxies.set(name, proxy));
 ipcMain.handle("dlproxy:clear", (e, { name } = {}) => downloadProxies.clear(name));
+// Số video dựng cùng lúc riêng của kênh. value = null là kênh chưa đặt, đang theo số chung (globalValue).
+ipcMain.handle("renderlimit:get", (e, { name } = {}) => ({
+  ok: true, value: renderLimits().get(name), max: MAX_RENDER_CONCURRENCY,
+  globalValue: resolveRenderConcurrency(null, loadSheetSettings().renderConcurrency),
+}));
+ipcMain.handle("renderlimit:set", (e, { name, value } = {}) => {
+  if (String(value ?? "").trim() !== "" && parseRenderConcurrency(value) === null) return { ok: false, error: "Số video dựng cùng lúc phải là số từ 1 trở lên." };
+  return renderLimits().set(name, value);
+});
+ipcMain.handle("renderlimit:clear", (e, { name } = {}) => renderLimits().clear(name));
 // Đổi tên kênh: dữ liệu cục bộ khoá theo TÊN phải chuyển theo tên mới, nếu không proxy/khóa AI/quota
 // sẽ "biến mất" và lần tải sau có thể chạy bằng IP thật. Server đã đổi tên xong mới gọi hàm này.
 function migrateChannelLocalData(oldName, newName) {
@@ -2458,6 +2476,7 @@ function migrateChannelLocalData(oldName, newName) {
   catch (e) { warnings.push("proxy tải: " + String(e?.message || e)); }
   try { const r = channelKeys.rename(from, to); if (!r.ok) warnings.push("khóa AI: " + r.error); }
   catch (e) { warnings.push("khóa AI: " + String(e?.message || e)); }
+  { const r = renderLimits().rename(from, to); if (!r.ok) warnings.push("số video dựng cùng lúc: " + r.error); } // không ném
   // Số liệu YouTube đã lưu của kênh (đọc từ .channel-stats.json trên máy).
   try {
     const rows = loadStatsCache(), next = [];

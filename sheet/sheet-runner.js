@@ -1,5 +1,6 @@
 import path from "path";
 import { todayStr, computeRemaining, recordRendered, remainingFrom } from "./runner-state.js";
+import { resolveRenderConcurrency } from "./render-concurrency.js";
 import { decideAction, skipText, ST, MAX_ATTEMPTS, isUploadedError, canResumeDraft, parseUploadedError } from "./resume-plan.js";
 
 const STEP_TEXT = { b1: "nạp file video", b2: "đợi upload xong", b3: "thay thumbnail", b4: "lên lịch", b5: "bấm Xong" };
@@ -432,7 +433,11 @@ export function createSheetRunner(deps) {
         composerPreset = preset;
       }
 
-      const limit = pLimitFn(config.renderConcurrency || 2);
+      // Số video dựng cùng lúc: số riêng của kênh (đặt trong form cấu hình kênh) > số chung (cài đặt) > 2.
+      // Các kênh chạy lần lượt, nên đây cũng là số ffmpeg chạy cùng lúc của cả app trong lúc dựng kênh này.
+      const renderSlots = resolveRenderConcurrency(config.renderConcurrencyFor?.(ch.sheetName), config.renderConcurrency);
+      if (renderWork.length > 1) emit({ type: "log", message: `[${ch.sheetName}] Dựng tối đa ${renderSlots} video cùng lúc` });
+      const limit = pLimitFn(renderSlots);
       const downloadLimit = pLimitFn(1);
       let firstDownload = true;
 

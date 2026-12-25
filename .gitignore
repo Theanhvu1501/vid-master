@@ -39,3 +39,4 @@ presets/
 
 # Dữ liệu menu Nuôi kênh: settings, profiles, lịch sử chạy - không bao giờ commit
 .channel-nurture/
+channel-render-limits.json

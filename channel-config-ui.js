@@ -182,6 +182,28 @@
     let nameInput = el("input", { id: "ccu-name", type: "text", autocomplete: "off", maxlength: "60", placeholder: "vd: LOFI_01 (cũng là tên thư mục trên máy)", value: c.name || "" });
     cInfo.body.append(el("div", { class: "ccu-group" }, el("label", { for: "ccu-name" }, "Tên kênh *", tip(creating ? "Không chứa \\ / : * ? \" < > |" : "Cũng là tên thư mục kênh trên máy. Đổi tên sẽ đổi thư mục và giữ nguyên video, proxy, khóa AI của kênh.")), nameInput));
     cInfo.body.append(row("enabled", "uploadEnabled"), group(core("sourceHandle"), false), row("postTimes", "videosPerDay"));
+    // Số video dựng cùng lúc của RIÊNG kênh này. Lưu trên máy này (không lên web, không có data-k) vì nó phụ thuộc máy
+    // mạnh hay yếu. Trống = theo số chung trong cài đặt sheet-watch.
+    const renderLimitInput = el("input", { id: "ccu-renderLimit", type: "number", min: "1", max: "8", step: "1", placeholder: "theo cài đặt chung" });
+    let renderLimitLoaded = ""; // giá trị ô lúc mở form: không đổi thì không ghi gì
+    cInfo.body.append(el("div", { class: "ccu-group" },
+      el("label", { for: "ccu-renderLimit" }, "Số video dựng cùng lúc", tip("Kênh này render tối đa bao nhiêu video cùng lúc. Để trống = dùng số chung trong cài đặt. Giảm xuống 1 nếu máy bị 100% CPU lúc dựng. Lưu riêng trên máy này.")),
+      renderLimitInput));
+    if (api().renderLimitGet) {
+      (creating ? Promise.resolve(null) : api().renderLimitGet(c.name)).then((r) => {
+        if (r && r.ok && r.value && renderLimitInput.value === "") { renderLimitLoaded = String(r.value); renderLimitInput.value = renderLimitLoaded; }
+      }).catch(() => {});
+      api().renderLimitGet("").then((r) => { if (r && r.ok && r.globalValue) renderLimitInput.placeholder = `theo cài đặt chung (${r.globalValue})`; if (r && r.max) renderLimitInput.max = String(r.max); }).catch(() => {});
+    }
+    // Gọi sau khi máy chủ đã lưu kênh xong (name = tên cuối cùng, kể cả sau khi đổi tên). Trả chuỗi lỗi hoặc "".
+    const saveRenderLimit = async (name) => {
+      const v = String(renderLimitInput.value || "").trim();
+      if (v === renderLimitLoaded || !api().renderLimitSet) return "";
+      const w = await api().renderLimitSet(name, v).catch((er) => ({ ok: false, error: er.message }));
+      if (!w || !w.ok) return (w && w.error) || "lỗi";
+      renderLimitLoaded = w.value ? String(w.value) : ""; renderLimitInput.value = renderLimitLoaded;
+      return "";
+    };
     const cSrc = fold("📥", "Nguồn video & link kênh", () => (raw.videoSource === "local" ? 1 : 0) + filled(["channelUrl"]) + (raw.monetized === "1" ? 1 : 0));
     cSrc.body.append(row("videoSource", "monetized"), group(core("channelUrl"), false));
     const cGpm = cInfo; // GPM Profile nằm trong "Cần điền"; proxy tải tách sang mục gập riêng bên dưới
@@ -568,6 +590,10 @@
       delete out.name; if (mode() !== "composer") delete out.presetName;
       const newName = (nameInput.value || "").trim().replace(/\s+/g, " ");
       if (!newName) { msg.className = "ccu-msg err"; msg.textContent = "Tên kênh không được để trống."; nameInput.focus(); return; }
+      {
+        const lim = String(renderLimitInput.value || "").trim();
+        if (lim !== "" && !(/^\d+$/.test(lim) && Number(lim) >= 1)) { msg.className = "ccu-msg err"; msg.textContent = "Số video dựng cùng lúc phải là số từ 1 trở lên (hoặc để trống)."; renderLimitInput.focus(); return; }
+      }
       if (!creating && newName !== c.name) {
         const ok = await window.appConfirm({
           title: "Đổi tên kênh?",
@@ -610,6 +636,11 @@
         // Chỉ xóa khi tên này CHƯA có kênh nào (trùng tên = kênh khác đang dùng proxy này, không được đụng vào).
         const fresh = await load().catch(() => null);
         if (!(fresh && fresh.ok && st.byName.has(out.name))) await api().dlProxyClear(out.name).catch(() => {});
+      }
+      // Kênh đã lưu trên máy chủ: giờ mới ghi số dựng cùng lúc theo TÊN CUỐI CÙNG của kênh.
+      if (r && r.ok) {
+        const renderLimitErr = await saveRenderLimit(r.channel?.name || (creating ? out.name : c.name));
+        if (renderLimitErr) note("Kênh đã lưu, nhưng chưa lưu được số video dựng cùng lúc: " + renderLimitErr, { kind: "error" });
       }
       if (r && r.ok && creating) { close(); await load(); listeners.forEach((cb) => { try { cb(r.channel); } catch { /* ignore */ } }); return; }
       if (r && r.ok) {
@@ -679,6 +710,7 @@
     if (!(await window.appConfirm({ title: "Xóa kênh?", message: "Xóa kênh “" + c.name + "” khỏi hệ thống?", detail: "Danh sách video của kênh cũng bị xóa. Không hoàn tác được.", confirmText: "Xóa kênh" }))) return { ok: false, canceled: true };
     const r = await api().channelsDelete(c.id).catch((e) => ({ ok: false, error: e.message }));
     if (r && r.ok && api().dlProxyClear) await api().dlProxyClear(c.name).catch(() => {}); // dọn proxy tải riêng đã lưu trên máy
+    if (r && r.ok && api().renderLimitClear) await api().renderLimitClear(c.name).catch(() => {}); // và số video dựng cùng lúc riêng
     if (r && r.ok) { close(); listeners.forEach((cb) => { try { cb(null); } catch { /* ignore */ } }); }
     return r;
   }

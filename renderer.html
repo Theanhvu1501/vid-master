@@ -5518,6 +5518,10 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
               <label for="sw-video-speed">Tốc độ video</label>
               <input id="sw-video-speed" type="number" step="0.01" min="0.1" value="0.95">
             </div>
+            <div>
+              <label for="sw-render-concurrency">Số video dựng cùng lúc</label>
+              <input id="sw-render-concurrency" type="number" step="1" min="1" max="8" value="2" title="Số video render cùng lúc cho mỗi kênh. Giảm xuống 1 nếu máy bị 100% CPU lúc dựng. Kênh nào cần số khác thì đặt riêng trong cấu hình kênh đó.">
+            </div>
           </div>
           <div class="sw-cfg-checks">
             <label class="sw-cfg-check"><input id="sw-use-gpu" type="checkbox"> Dùng GPU (NVENC)</label>
