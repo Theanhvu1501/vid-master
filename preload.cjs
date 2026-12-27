@@ -183,6 +183,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
     distribute: (opts) => ipcRenderer.invoke("automation:distribute", opts),
     proxyCheck: (opts) => ipcRenderer.invoke("automation:proxy-check", opts),
     createChannel: (opts) => ipcRenderer.invoke("automation:create-channel", opts),
+    // Tạo channel từ bản soạn đã duyệt (tab "Tạo kênh bằng AI"); kết quả từng profile về qua onChannelResult.
+    createChannelPlan: (opts) => ipcRenderer.invoke("automation:create-channel-plan", opts),
+    onChannelResult: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("automation:channel-result", h); return () => ipcRenderer.removeListener("automation:channel-result", h); },
     changeGA: (opts) => ipcRenderer.invoke("automation:change-ga", opts),
     previewExcel: (opts) => ipcRenderer.invoke("automation:preview-excel", opts),
     previewRun: (opts) => ipcRenderer.invoke("automation:preview-run", opts),
@@ -191,6 +194,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
     saveSample: (kind, opts = {}) => ipcRenderer.invoke("excel-sample:save", { kind, direct: !!opts.direct }),
     onLog: (cb) => ipcRenderer.on("automation:log", (event, msg) => cb(msg)),
     removeLogListener: () => ipcRenderer.removeAllListeners("automation:log"),
+  },
+  // Trợ lý AI — soạn nội dung kênh từ kênh đối thủ. Khóa API không bao giờ đi qua đây về giao diện.
+  assistant: {
+    getConfig: () => ipcRenderer.invoke("assistant:get-config"),
+    setConfig: (patch) => ipcRenderer.invoke("assistant:set-config", patch),
+    generatePlans: (opts) => ipcRenderer.invoke("assistant:generate-plans", opts),
+    stop: () => ipcRenderer.invoke("assistant:stop"),
+    onEvent: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("assistant:event", h); return () => ipcRenderer.removeListener("assistant:event", h); },
   },
   // Video đối thủ — quét + tải video nổi bật từ các kênh Youtube đối thủ (spec §5).
   competitor: {

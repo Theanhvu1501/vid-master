@@ -144,9 +144,9 @@ export async function forEachProfile({ gpmHost, profiles, concurrency = 1, log, 
           if (r === "skip") { res.skipped++; await report(p, { status: "skip", message: "bỏ qua" }, plog); return; }
           res.ok++;
           plog("✅ xong");
-          // work() có thể trả chuỗi (thông báo) hoặc object { message, scheduledUntil, ... } (Auto lên lịch)
+          // work() có thể trả chuỗi (thông báo) hoặc object { message, scheduledUntil, ... } (Auto lên lịch) / { message, channelId, handle } (tạo channel)
           const info = r && typeof r === "object" ? r : null;
-          await report(p, { status: "ok", message: typeof r === "string" ? r : info?.message || "", ...(info?.scheduledUntil ? { scheduledUntil: info.scheduledUntil } : {}) }, plog);
+          await report(p, { status: "ok", message: typeof r === "string" ? r : info?.message || "", ...(info?.scheduledUntil ? { scheduledUntil: info.scheduledUntil } : {}), ...(info?.channelId ? { channelId: info.channelId } : {}), ...(info?.handle ? { handle: info.handle } : {}) }, plog);
         } finally {
           if (browser) {
             activeBrowsers.delete(browser);

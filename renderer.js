@@ -1848,6 +1848,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     else competitorView.reload();
   }
 
+  // Tab "Tạo kênh bằng AI": dựng một lần, các lần sau reload (giữ nguyên bảng đang soạn)
+  let aiChannelView = null;
+  function openAiChannel() {
+    const root = document.getElementById("ai-channel-root");
+    if (!root || !window.AiChannelUI) return;
+    if (!aiChannelView) aiChannelView = window.AiChannelUI.mount(root);
+    else aiChannelView.reload();
+  }
+
   // Tab "Nuôi kênh": dựng một lần, các lần sau reload
   let nurtureView = null;
   function openNurture() {
@@ -1959,6 +1968,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (tabId === "trend-research") openTrendResearch();
       if (tabId === "competitor-video") openCompetitor();
       if (tabId === "channel-nurture") openNurture();
+      if (tabId === "ai-channel") openAiChannel();
     });
   });
 

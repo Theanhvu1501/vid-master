@@ -6,14 +6,61 @@
 // Script gốc có khai báo thư mục banner/avatar nhưng KHÔNG có bước tải ảnh nào, nên bản này cũng
 // chưa tải avatar/banner.
 
+import { createRequire } from "node:module";
 import { forEachProfile, loginOne, checkCancelled, randomDelay } from "./youtube-automation.js";
+
+const ChannelPlan = createRequire(import.meta.url)("../assistant/channel-plan.cjs");
 
 const xp = (s) => `xpath=${s.trim()}`;
 const T = 30000; // thời gian chờ tối đa cho mỗi thao tác (ms)
 
-/** plan: { title, description, videoDescription, tags, handle } */
+/** Mã kênh (UC...) đọc từ địa chỉ trang YouTube Studio, vd https://studio.youtube.com/channel/UCxxxx/editing/profile. Không có thì "". */
+export function channelIdFromUrl(url) {
+  const m = /\/channel\/(UC[A-Za-z0-9_-]{10,})/.exec(String(url || ""));
+  return m ? m[1] : "";
+}
+
+/**
+ * Studio có báo handle vừa gõ là không dùng được không (đã có người dùng, sai định dạng...).
+ * CHƯA kiểm chứng với giao diện Studio thật: đoán theo cấu trúc ô nhập của Polymer (thuộc tính invalid / phần tử báo lỗi
+ * trong khối ytcp-channel-editing-channel-handle). Đọc không được thì coi như không bị từ chối, giống hành vi cũ.
+ */
+async function handleRejected(page) {
+  try {
+    const box = "ytcp-channel-editing-channel-handle";
+    const n = await page.locator(`${box} [invalid], ${box} .error, ${box} [class*="error-text"], ${box} [class*="invalid"]`).count();
+    return n > 0;
+  } catch { return false; }
+}
+
+/**
+ * Bản soạn kênh do AI nộp (và người dùng đã duyệt) cho từng profile: kiểm tra lại bằng đúng bộ luật của giao diện
+ * TRƯỚC khi mở bất kỳ profile nào. Trả { profiles (plan đã chuẩn hóa), errors }. Hàm thuần.
+ */
+export function preparePlanProfiles(list) {
+  const errors = [], profiles = [], titles = [], handles = [];
+  for (const p of Array.isArray(list) ? list : []) {
+    const id = String(p?.id ?? "").trim(), name = String(p?.name ?? "");
+    const label = String(p?.label || name || id);
+    if (!id) { errors.push(`${label || "(không tên)"}: thiếu Profile ID`); continue; }
+    const plan = ChannelPlan.normalizePlan(p.plan);
+    for (const e of ChannelPlan.validatePlan(plan, { taken: { titles, handles } })) errors.push(`${label}: ${e}`);
+    titles.push(plan.title); handles.push(...plan.handles);
+    profiles.push({ id, name, label, plan });
+  }
+  if (!profiles.length && !errors.length) errors.push("Chưa có kênh nào để tạo");
+  return { profiles, errors };
+}
+
+/**
+ * plan: { title, description, videoDescription, tags, handle | handles[] }.
+ * handles là danh sách dự phòng: cái đầu bị Studio từ chối thì thử cái kế; hết danh sách thì báo lỗi và KHÔNG xuất bản.
+ * Trả { message, channelId, handle } (channelId rỗng nếu không đọc được từ địa chỉ trang).
+ */
 export async function createChannelOne(page, plan, log, wait = randomDelay) {
   if (!plan?.title) throw new Error("thiếu tên kênh");
+  const handles = (Array.isArray(plan.handles) && plan.handles.length ? plan.handles : [plan.handle]).map((h) => String(h || "").trim()).filter(Boolean);
+  let usedHandle = "";
 
   await page.goto("https://studio.youtube.com", { waitUntil: "domcontentloaded", timeout: 60000 });
   await wait(2000, 3000);
@@ -58,11 +105,16 @@ export async function createChannelOne(page, plan, log, wait = randomDelay) {
   await nameInput.click({ timeout: T });
   await nameInput.fill(plan.title, { timeout: T });
   await wait(1000, 2000);
-  if (plan.handle) {
+  if (handles.length) {
     const handleInput = page.locator(xp('//ytcp-channel-editing-channel-handle//input'));
-    await handleInput.click({ timeout: T });
-    await handleInput.fill(plan.handle, { timeout: T });
-    await wait(3000, 4000);
+    for (const h of handles) {
+      await handleInput.click({ timeout: T });
+      await handleInput.fill(h, { timeout: T });
+      await wait(3000, 4000);
+      if (!(await handleRejected(page))) { usedHandle = h; break; }
+      log(`handle "${h}" không dùng được, thử cái kế`);
+    }
+    if (!usedHandle) throw new Error(`cả ${handles.length} handle đều bị YouTube từ chối (${handles.join(", ")}) — chưa xuất bản phần tên/handle/mô tả`);
   }
   if (plan.description) {
     await page.locator(xp('//*[@id="textbox"]')).first().fill(plan.description, { timeout: T });
@@ -70,6 +122,9 @@ export async function createChannelOne(page, plan, log, wait = randomDelay) {
   }
   await page.click("#publish-button", { timeout: T });                                 // Xuất bản
   await wait(4000, 6000);
+  let channelId = "";
+  try { if (typeof page.url === "function") channelId = channelIdFromUrl(page.url()); } catch { /* không đọc được thì để trống */ }
+  return { message: "đã tạo channel", channelId, handle: usedHandle };
 }
 
 /**
@@ -84,8 +139,7 @@ export async function runCreateChannel(o) {
     work: async (page, p, plog) => {
       if (p.account) await loginOne(page, p.account, plog); // đã đăng nhập sẵn thì loginOne tự bỏ qua
       checkCancelled();
-      await createChannelOne(page, p.plan, plog);
-      return "đã tạo channel";
+      return createChannelOne(page, p.plan, plog);
     },
   });
 }

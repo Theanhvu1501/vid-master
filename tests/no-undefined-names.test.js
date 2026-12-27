@@ -90,11 +90,12 @@ test("bộ quét bắt được tên chưa khai báo (kiểm chứng chính côn
 
 // Tên global của môi trường được khai báo thủ công ở trên cho file Node; ở đây chỉ kiểm tra tên
 // KHÔNG phải global nào. Để tránh báo nhầm với API Node, ta lọc theo danh sách tên Node hợp lệ.
-const NODE_OK = new Set(["require","module","exports","__dirname","__filename","process","Buffer","global","AbortController","TextEncoder","TextDecoder","URL","URLSearchParams","setTimeout","clearTimeout","setInterval","clearInterval","setImmediate","clearImmediate","queueMicrotask","fetch","structuredClone","console","performance"]);
+const NODE_OK = new Set(["require","module","exports","__dirname","__filename","process","Buffer","global","AbortController","TextEncoder","TextDecoder","URL","URLSearchParams","setTimeout","clearTimeout","setInterval","clearInterval","setImmediate","clearImmediate","queueMicrotask","fetch","structuredClone","AbortSignal","console","performance"]);
 
 const MODULES = [
   "electron-main.js",
-  "ipc/lazy-groups.js", "ipc/veo3.js", "ipc/automation.js", "ipc/trend.js", "ipc/competitor.js", "ipc/nurture.js",
+  "ipc/lazy-groups.js", "ipc/veo3.js", "ipc/automation.js", "ipc/trend.js", "ipc/competitor.js", "ipc/nurture.js", "ipc/assistant.js",
+  "assistant/config.js", "assistant/mcp-local.js", "assistant/generate.js", "assistant/provider-cli.js", "assistant/provider-opencode.js", "assistant/provider-openai.js",
   "sheet/youtube-automation.js", "sheet/create-channel.js", "sheet/channel-sheet.js", "sheet/excel-import.js",
   "sheet/add-channel.js", "sheet/proxy-tools.js", "sheet/distribute.js", "sheet/gpm-client.js",
   "sheet/sheets-service.js", "sheet/schedule-slots.js",

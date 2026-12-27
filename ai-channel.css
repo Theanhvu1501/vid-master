@@ -1,0 +1,70 @@
+/* Tab "Tạo kênh bằng AI" (ai-channel-ui.js). Dùng lại khung .cv-* của tab Video đối thủ; ở đây chỉ có phần riêng. */
+.aic-wrap .aic-card { margin: 0; }
+.aic-wrap .hint { margin: 8px 0 0; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+.aic-wrap select, .aic-wrap input[type="text"], .aic-wrap input[type="password"], .aic-wrap textarea {
+  width: 100%; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text-primary);
+  background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm);
+}
+.aic-wrap select:focus, .aic-wrap input:focus, .aic-wrap textarea:focus { outline: none; border-color: var(--accent-primary); }
+.aic-wrap select:disabled, .aic-wrap input:disabled, .aic-wrap textarea:disabled { opacity: .6; cursor: not-allowed; }
+.aic-wrap .form-group { margin: 0; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.aic-wrap .form-group > span { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.aic-mini { padding: 4px 10px; font-size: 12px; }
+
+/* Bước 1: nguồn AI */
+.aic-src { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 14px; align-items: end; }
+.aic-key { grid-column: span 2; }
+.aic-inline { display: flex; gap: 8px; }
+.aic-inline input { flex: 1; min-width: 0; }
+.aic-status { margin: 10px 0 0; font-size: 13px; font-weight: 600; }
+.aic-status.ok { color: var(--accent-success); }
+.aic-status.warn { color: var(--accent-warning); }
+
+/* Bước 2: chọn profile + kênh đối thủ */
+.aic-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.aic-col { min-width: 0; }
+.aic-colhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.aic-colhead strong { font-size: 13px; margin-right: auto; }
+.aic-colhead select { width: auto; max-width: 180px; padding: 4px 8px; font-size: 12px; }
+.aic-list { display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto; padding: 4px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-secondary); }
+.aic-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-sm); font-size: 13px; cursor: pointer; min-width: 0; }
+.aic-item:hover { background: var(--bg-hover); }
+.aic-item.on { background: rgba(99, 102, 241, .1); }
+.aic-item input { margin: 0; flex-shrink: 0; }
+.aic-item-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; min-width: 60px; }
+.aic-item .cv-muted { flex: 1; min-width: 0; }
+.aic-item.used .aic-item-name { color: var(--text-secondary); }
+.aic-count { flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 10px; color: var(--accent-primary); border: 1px solid var(--accent-primary); }
+
+/* Bước 3: bảng nội dung */
+.aic-table { table-layout: fixed; min-width: 1080px; }
+.aic-table th:nth-child(1) { width: 170px; }
+.aic-table th:nth-child(2) { width: 230px; }
+.aic-table th:nth-child(6) { width: 170px; }
+.aic-table td { vertical-align: top; }
+.aic-table textarea { resize: vertical; min-height: 96px; line-height: 1.45; }
+.aic-who { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.aic-who strong { font-size: 13px; overflow-wrap: anywhere; }
+.aic-name { display: flex; flex-direction: column; gap: 5px; }
+.aic-name > input { font-weight: 600; }
+.aic-handle { display: flex; align-items: center; gap: 4px; }
+.aic-handle span { color: var(--text-muted); font-size: 13px; }
+.aic-handle input { padding: 4px 8px; font-size: 12px; }
+.aic-row.bad input, .aic-row.bad textarea { border-color: color-mix(in srgb, var(--accent-danger) 55%, var(--border-default)); }
+.aic-row td { border-bottom: 0; }
+.aic-errrow td { padding-top: 0; font-size: 12px; color: var(--accent-danger); }
+.aic-st { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.aic-st .spinner { display: inline-block; vertical-align: middle; }
+.aic-ok { color: var(--accent-success); font-weight: 600; }
+.aic-err { color: var(--accent-danger); }
+
+/* Bước 4: chạy */
+.aic-tpl { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 14px; margin: 10px 0 4px; }
+.aic-runbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.aic-wrap .cv-chk { display: flex; margin-top: 8px; }
+.aic-log { margin: 12px 0 0; padding: 10px 12px; max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); color: var(--text-secondary); }
+
+@media (max-width: 1000px) {
+  .aic-cols { grid-template-columns: 1fr; }
+  .aic-key { grid-column: auto; }
+}

@@ -25,8 +25,13 @@ export const IPC_GROUPS = [
       "automation:login", "automation:change-thumb", "automation:schedule", "automation:distribute",
       "automation:proxy-check", "automation:create-channel", "automation:change-ga",
       "automation:distribute-preview", "automation:preview-excel", "automation:preview-run", "excel-sample:save",
-      "automation:stop",
+      "automation:stop", "automation:create-channel-plan",
     ],
+  },
+  {
+    name: "assistant",
+    file: "./assistant.js",
+    channels: ["assistant:get-config", "assistant:set-config", "assistant:generate-plans", "assistant:stop"],
   },
   {
     name: "trend",

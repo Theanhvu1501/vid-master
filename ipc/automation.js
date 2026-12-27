@@ -13,7 +13,7 @@ import { runProxyCheck } from "../sheet/proxy-tools.js";
 import { taskLabel, batchesOfProfiles, batchTaskLabel, isTrackedTask, channelResultEvent } from "../sheet/task-monitor.js";
 import { countNames, attachProfileData, readLoginAccounts, readChannelPlans } from "../sheet/excel-import.js";
 import { resolveThumbRun, resolveScheduleRun } from "../sheet/run-options.js";
-import { runCreateChannel } from "../sheet/create-channel.js";
+import { runCreateChannel, preparePlanProfiles } from "../sheet/create-channel.js";
 import { SAMPLE_FILES, uniquePath, writeSample } from "../sheet/excel-samples.js";
 
 export function register(ctx) {
@@ -190,6 +190,22 @@ export function register(ctx) {
         id: p.id, name: p.name, label: p.label, account: accounts.get(p.id) || null,
         plan: { title: p.data.title, description: p.data.description, videoDescription: p.data.videoDescription, tags: p.data.tags, handle: p.data.handle },
       })),
+    });
+  });
+
+  // Tạo channel từ bản soạn đã duyệt ở tab "Tạo kênh bằng AI" (không qua file Excel). Profile phải đã đăng nhập sẵn.
+  // Kiểm tra lại mọi bản bằng đúng bộ luật của giao diện TRƯỚC khi mở profile: sai một bản là không chạy bản nào.
+  // Kết quả từng profile (kèm mã kênh, handle đã dùng) đẩy về giao diện để nó thêm kênh vào danh sách Kênh.
+  guardedHandler("automation:create-channel-plan", async (o) => {
+    const prep = preparePlanProfiles(o.profiles);
+    if (prep.errors.length) throw new Error("Bản soạn chưa hợp lệ:\n" + prep.errors.join("\n"));
+    const sendResult = (payload) => {
+      try { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("automation:channel-result", payload); }
+      catch { /* cửa sổ đã đóng */ }
+    };
+    return runCreateChannel({
+      ...o, gpmHost: gpmHostOf(o.gpmHost), concurrency: 1, profiles: prep.profiles,
+      onResult: (p, r) => sendResult({ profileId: p.id, status: r.status, message: r.message || "", channelId: r.channelId || "", handle: r.handle || "" }),
     });
   });
 
