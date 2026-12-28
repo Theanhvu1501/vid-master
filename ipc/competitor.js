@@ -15,6 +15,7 @@ import { resolveSheetCookieSource } from "../sheet/cookie-pool.js";
 import * as trendApi from "../sheet/trend-api.js";
 import { quotaLevel } from "../sheet/yt-quota.js";
 import * as competitorStore from "../sheet/competitor-store.js";
+import { resolveYoutubeApiKey } from "../sheet/shared-settings.js";
 import { rankCompetitorVideos } from "../sheet/competitor-scoring.js";
 import { estimateScanUnits, scanCompetitorChannels } from "../sheet/competitor-scan.js";
 import { downloadCompetitorVideo } from "../sheet/competitor-download.js";
@@ -51,6 +52,17 @@ export function register(ctx) {
   }
 
   /** Chuẩn hoá settings từ renderer: clamp các trường về khoảng hợp lệ (spec §5.1). */
+  /**
+   * Cấu hình kèm YouTube API key dùng được. Key lấy theo thứ tự của Cài đặt chung
+   * (sheet/shared-settings.js): key chung -> key cũ của tab này -> key của profile Trend.
+   * keySource: nhãn nơi đang cho key ("Cài đặt chung", ...), "" khi chưa có key nào.
+   */
+  function loadSettingsWithKey() {
+    const settings = competitorStore.loadSettings();
+    const r = resolveYoutubeApiKey();
+    return { settings: { ...settings, apiKey: r.key }, keySource: r.label };
+  }
+
   function clampCompetitorSettings(raw) {
     const s = raw && typeof raw === "object" ? raw : {};
     const dl = s.download && typeof s.download === "object" ? s.download : {};
@@ -115,8 +127,8 @@ export function register(ctx) {
   // competitor:get-state — trả settings (ẩn apiKey) + danh sách kênh + video đã chấm điểm (cắt maxVideos)
   ipcMain.handle("competitor:get-state", async () => {
     try {
-      const settings = competitorStore.loadSettings();
-      const pub = competitorStore.publicSettings(settings);
+      const { settings, keySource } = loadSettingsWithKey();
+      const pub = { ...competitorStore.publicSettings(settings), keySource };
       const channels = competitorStore.loadChannels();
       const ranked = rankCompetitorVideos(competitorStore.loadVideos(), settings);
       const videos = ranked.slice(0, pub.maxVideos);
@@ -152,8 +164,8 @@ export function register(ctx) {
   // competitor:add-channel — parse input (UC... / @handle / URL), resolve qua YouTube API, lưu vào store
   ipcMain.handle("competitor:add-channel", async (_event, { input } = {}) => {
     try {
-      const settings = competitorStore.loadSettings();
-      if (!settings.apiKey) return { ok: false, error: "Chưa cấu hình YouTube API key. Mở Cài đặt và nhập key trước." };
+      const { settings } = loadSettingsWithKey();
+      if (!settings.apiKey) return { ok: false, error: "Chưa có YouTube API key. Mở tab Cài đặt chung và nhập key." };
       const parsed = parseChannelInput(input);
       if (!parsed) return { ok: false, error: "Không nhận ra kênh. Dán link dạng youtube.com/@tên-kênh, mã UC..., hoặc link một video của kênh." };
       if (parsed.type === "unsupported") return { ok: false, error: parsed.reason };
@@ -179,8 +191,8 @@ export function register(ctx) {
   // competitor:scan — quét toàn bộ kênh đối thủ, upsertVideos kết quả
   ipcMain.handle("competitor:scan", async () => {
     try {
-      const settings = competitorStore.loadSettings();
-      if (!settings.apiKey) return { ok: false, error: "Chưa cấu hình YouTube API key. Mở Cài đặt và nhập key trước." };
+      const { settings } = loadSettingsWithKey();
+      if (!settings.apiKey) return { ok: false, error: "Chưa có YouTube API key. Mở tab Cài đặt chung và nhập key." };
       const channels = competitorStore.loadChannels();
       if (channels.length === 0) return { ok: false, error: "Chưa có kênh đối thủ nào. Hãy thêm kênh trước." };
       // Kiểm tra quota ước tính
@@ -210,8 +222,8 @@ export function register(ctx) {
   // competitor:scan-channel — quét một kênh cụ thể
   ipcMain.handle("competitor:scan-channel", async (_event, { channelId } = {}) => {
     try {
-      const settings = competitorStore.loadSettings();
-      if (!settings.apiKey) return { ok: false, error: "Chưa cấu hình YouTube API key." };
+      const { settings } = loadSettingsWithKey();
+      if (!settings.apiKey) return { ok: false, error: "Chưa có YouTube API key. Mở tab Cài đặt chung và nhập key." };
       const channels = competitorStore.loadChannels();
       const target = channels.find((c) => c && String(c.channelId) === String(channelId));
       if (!target) return { ok: false, error: "Không tìm thấy kênh này trong danh sách." };

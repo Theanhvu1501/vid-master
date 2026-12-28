@@ -196,6 +196,27 @@ contextBridge.exposeInMainWorld("electronAPI", {
     removeLogListener: () => ipcRenderer.removeAllListeners("automation:log"),
   },
   // Trợ lý AI — soạn nội dung kênh từ kênh đối thủ. Khóa API không bao giờ đi qua đây về giao diện.
+  onboard: {
+    getState: () => ipcRenderer.invoke("onboard:get-state"),
+    check: () => ipcRenderer.invoke("onboard:check"),
+    add: (text) => ipcRenderer.invoke("onboard:add", { text }),
+    saveSettings: (settings) => ipcRenderer.invoke("onboard:save-settings", { settings }),
+    start: () => ipcRenderer.invoke("onboard:start"),
+    pause: () => ipcRenderer.invoke("onboard:pause"),
+    skipWait: () => ipcRenderer.invoke("onboard:skip-wait"),
+    retry: (id) => ipcRenderer.invoke("onboard:retry", { id }),
+    remove: (id) => ipcRenderer.invoke("onboard:remove", { id }),
+    addToChannels: (id) => ipcRenderer.invoke("onboard:add-to-channels", { id }),
+    finishNow: (id) => ipcRenderer.invoke("onboard:finish-now", { id }),
+    onEvent: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("onboard:event", h); return () => ipcRenderer.removeListener("onboard:event", h); },
+  },
+  shared: {
+    get: () => ipcRenderer.invoke("shared:get"),
+    setYoutubeKey: (apiKey) => ipcRenderer.invoke("shared:set-youtube-key", { apiKey }),
+    adoptYoutubeKey: () => ipcRenderer.invoke("shared:adopt-youtube-key"),
+    setGpmHost: (gpmHost) => ipcRenderer.invoke("shared:set-gpm-host", { gpmHost }),
+    testGpm: (gpmHost) => ipcRenderer.invoke("shared:test-gpm", { gpmHost }),
+  },
   assistant: {
     getConfig: () => ipcRenderer.invoke("assistant:get-config"),
     setConfig: (patch) => ipcRenderer.invoke("assistant:set-config", patch),

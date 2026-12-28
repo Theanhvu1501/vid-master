@@ -16,6 +16,8 @@
 .aic-key { grid-column: span 2; }
 .aic-inline { display: flex; gap: 8px; }
 .aic-inline input { flex: 1; min-width: 0; }
+.aic-srcline { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.aic-srcline .aic-status { margin: 0; }
 .aic-status { margin: 10px 0 0; font-size: 13px; font-weight: 600; }
 .aic-status.ok { color: var(--accent-success); }
 .aic-status.warn { color: var(--accent-warning); }
@@ -26,6 +28,8 @@
 .aic-colhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .aic-colhead strong { font-size: 13px; margin-right: auto; }
 .aic-colhead select { width: auto; max-width: 180px; padding: 4px 8px; font-size: 12px; }
+.aic-add { display: flex; gap: 8px; margin-bottom: 8px; }
+.aic-add .aic-add-input { flex: 1; min-width: 0; }
 .aic-list { display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto; padding: 4px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-secondary); }
 .aic-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-sm); font-size: 13px; cursor: pointer; min-width: 0; }
 .aic-item:hover { background: var(--bg-hover); }
@@ -68,3 +72,24 @@
   .aic-cols { grid-template-columns: 1fr; }
   .aic-key { grid-column: auto; }
 }
+
+/* Tab "Tạo kênh tự động" (onboard-ui.js) và "Cài đặt chung" (shared-settings-ui.js) */
+.aic-wrap input[type="number"] { width: 100%; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
+.onb-checks { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.onb-input { font-family: ui-monospace, Consolas, monospace !important; font-size: 12px !important; line-height: 1.6; resize: vertical; min-height: 120px; white-space: pre; overflow-x: auto; }
+.onb-preview { margin-top: 8px; }
+.onb-preview p { margin: 2px 0; font-size: 12px; }
+.onb-preview .aic-status { margin: 0 0 4px; font-size: 13px; }
+.onb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 14px; }
+.onb-addrow { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-default); }
+.onb-check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; cursor: pointer; padding-bottom: 8px; }
+.onb-check input { margin: 0; }
+.onb-tpl { flex: 1; min-width: 220px; max-width: 360px; }
+.onb-table td { vertical-align: top; }
+.onb-main { font-weight: 600; overflow-wrap: anywhere; }
+.onb-err { margin: 4px 0 0; font-size: 12px; max-width: 420px; overflow-wrap: anywhere; }
+.onb-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.onb-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--bg-secondary); color: var(--text-secondary); white-space: nowrap; }
+.onb-badge.running, .onb-badge.nurturing { color: var(--accent-primary); background: rgba(99, 102, 241, .12); }
+.onb-badge.done { color: var(--accent-success); background: rgba(16, 185, 129, .12); }
+.onb-badge.error { color: var(--accent-danger, #dc2626); background: rgba(220, 38, 38, .1); }

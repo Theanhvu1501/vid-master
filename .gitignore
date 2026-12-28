@@ -40,3 +40,8 @@ presets/
 # Dữ liệu menu Nuôi kênh: settings, profiles, lịch sử chạy - không bao giờ commit
 .channel-nurture/
 channel-render-limits.json
+
+# Cài đặt chung và hàng đợi Tạo kênh tự động (bản dev lưu trong thư mục mã nguồn; có khóa API và mật khẩu đã mã hóa)
+.shared-settings/
+.onboard/
+assistant-config.json

@@ -20,6 +20,56 @@ export function channelIdFromUrl(url) {
   return m ? m[1] : "";
 }
 
+// Nút "Tạo kênh" trong hộp thoại YouTube hiện cho tài khoản Google CHƯA có kênh. CHƯA KIỂM CHỨNG trên
+// tài khoản thật: các bộ chọn dưới đây là phỏng đoán theo giao diện YouTube, thử lần lượt từ cụ thể tới chung.
+const CREATE_CHANNEL_BUTTONS = [
+  "ytd-channel-creation-dialog-renderer #create-channel-button",
+  "#create-channel-button",
+  'tp-yt-paper-dialog button[aria-label*="Create channel" i]',
+  'button:has-text("Create channel")',
+  'button:has-text("Tạo kênh")',
+];
+
+/**
+ * Bảo đảm tài khoản đang đăng nhập có kênh YouTube. Đã có thì không làm gì.
+ * Chưa có: bấm nút "Tạo kênh" trong hộp thoại của YouTube (giữ tên mặc định; tên thật do createChannelOne đặt sau).
+ * Không tạo được thì ném lỗi rõ ràng để người dùng tạo tay rồi bấm Thử lại.
+ * @returns {Promise<{created:boolean}>}
+ */
+export async function ensureChannel(page, log, wait = randomDelay) {
+  const STUDIO = "https://studio.youtube.com";
+  await page.goto(STUDIO, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await wait(3000, 5000);
+  if (channelIdFromUrl(page.url())) { log("tài khoản đã có kênh YouTube"); return { created: false }; }
+
+  log("tài khoản chưa có kênh — tạo kênh YouTube mới");
+  const clickCreate = async () => {
+    for (const selector of CREATE_CHANNEL_BUTTONS) {
+      const btn = page.locator(selector).first();
+      if (await btn.isVisible().catch(() => false)) { await btn.click({ timeout: T }); return true; }
+    }
+    return false;
+  };
+  let clicked = await clickCreate();
+  if (!clicked) {
+    // Studio không tự mở hộp thoại -> vào thẳng trang tạo kênh của YouTube.
+    await page.goto("https://www.youtube.com/create_channel", { waitUntil: "domcontentloaded", timeout: 60000 });
+    await wait(3000, 5000);
+    clicked = await clickCreate();
+  }
+  if (clicked) await wait(6000, 9000);
+  checkCancelled();
+  await page.goto(STUDIO, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await wait(3000, 5000);
+  if (!channelIdFromUrl(page.url())) {
+    throw new Error(clicked
+      ? "đã bấm Tạo kênh nhưng YouTube chưa tạo (có thể đòi xác minh thêm) — mở profile trong GPM, tạo kênh tay rồi bấm Thử lại"
+      : "tài khoản chưa có kênh YouTube và app không tìm thấy nút Tạo kênh — mở profile trong GPM, tạo kênh tay rồi bấm Thử lại");
+  }
+  log("đã tạo kênh YouTube");
+  return { created: true };
+}
+
 /**
  * Studio có báo handle vừa gõ là không dùng được không (đã có người dùng, sai định dạng...).
  * CHƯA kiểm chứng với giao diện Studio thật: đoán theo cấu trúc ô nhập của Polymer (thuộc tính invalid / phần tử báo lỗi

@@ -48,6 +48,7 @@ import { registerComposerIpc, getPresetsDir } from "./sheet/composer-ipc.js";
 import { pickClipStart } from "./sheet/test-render-channel.js";
 // Trend Research
 import * as trendStore from "./sheet/trend-store.js";
+import { resolveYoutubeApiKey } from "./sheet/shared-settings.js";
 import * as trendApi from "./sheet/trend-api.js";
 import { createQuotaTracker } from "./sheet/yt-quota.js";
 import { startScheduler, stopScheduler } from "./sheet/trend-scheduler.js";
@@ -2853,12 +2854,21 @@ trendApi.setQuotaTracker(ytQuota);
 // ============================================================================
 const buildIpcContext = () => ({
   YTDLP_PATH, channelKeys, fileLog, getAppPath, getConfigDir, getCookiePool, getCurrentProjectName, getProjectsDir,
-  getTrendGpmHost, gpmHostOf, loadSheetSettings, monitorAgent, potOptions, potServerReady, taskTracker, thumbPool,
+  getTrendGpmHost, gpmHostOf, loadSheetSettings, saveSheetSettings, monitorAgent, potOptions, potServerReady, taskTracker, thumbPool,
   webChannels, webConfigured, webStore, ytQuota,
   get mainWindow() { return mainWindow; },
   get sheetRunner() { return sheetRunner; },
 });
-registerLazyIpcGroups({ ipcMain, makeCtx: buildIpcContext });
+const lazyIpc = registerLazyIpcGroups({ ipcMain, makeCtx: buildIpcContext });
+
+// Tạo kênh tự động: hàng đợi đang BẬT từ lần mở app trước thì nạp nhóm onboard sau khi app lên, để bộ lập lịch
+// chạy tiếp (các phiên nuôi kéo dài nhiều ngày) mà không cần người dùng mở tab. Hàng đợi tắt thì không nạp gì.
+app.whenReady().then(() => setTimeout(() => {
+  try {
+    const file = path.join(app.isPackaged ? app.getPath("userData") : process.cwd(), ".onboard", "state.json");
+    if (fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8")).active === true) lazyIpc.ensure("onboard").catch((e) => console.error("[onboard] không nạp được:", e && e.message));
+  } catch { /* file hỏng: để người dùng mở tab rồi xử lý */ }
+}, 20000));
 
 // IPC Handlers
 ipcMain.handle("select-folder", async () => {
@@ -2981,6 +2991,10 @@ ipcMain.handle(
           POT_BASE_URL: potServer?.baseUrl || "",
           ...options.env,
         };
+        // Tab "Lấy URL": ô key để trống thì dùng YouTube API key ở Cài đặt chung.
+        if (path.basename(String(scriptPath || "")) === "get-url.js" && !String(env.YT_API_KEY || "").trim()) {
+          try { env.YT_API_KEY = resolveYoutubeApiKey().key; } catch { /* để script tự báo thiếu key */ }
+        }
 
         // Truyền renderConfig qua environment variable (JSON string) thay vì tạo file
         // Để tránh conflict khi chạy đồng thời nhiều job, mỗi job có jobId riêng

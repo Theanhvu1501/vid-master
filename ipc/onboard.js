@@ -1,0 +1,372 @@
+// Tạo kênh tự động — hàng đợi tài khoản chạy giãn giờ: tạo profile GPM -> đăng nhập -> tạo kênh -> AI soạn
+// tên/mô tả/tag -> cài đặt kênh -> treo nuôi theo ngày -> (tuỳ chọn) thêm vào Kênh để đăng hàng ngày.
+//
+// File này nạp trễ như các nhóm khác (ipc/lazy-groups.js). Riêng khi hàng đợi đang BẬT từ lần mở app trước,
+// electron-main.js nạp nhóm này sau khi app lên để bộ lập lịch chạy tiếp mà không cần mở tab.
+//
+// An toàn:
+//  - Mật khẩu/2FA/proxy chỉ nằm trong job.secret đã mã hóa (sheet/onboard-store.js); không ra log, không xuống giao diện.
+//  - Mỗi lúc chỉ làm MỘT việc; mỗi profile GPM được giữ khóa dùng chung (sheet/gpm-lock.js) trong lúc mở.
+//  - Log của nhóm này KHÔNG ghi ra file log và không báo lên web giám sát (có email tài khoản).
+
+import { BrowserWindow, safeStorage } from "electron";
+import { createRequire } from "module";
+import { connectProfile, closeProfile, createGpmProfile, listGpmProfilesFull, testGpmConnection } from "../sheet/gpm-client.js";
+import { withGpmProfileLock } from "../sheet/gpm-lock.js";
+import { loginOne, resetCancel } from "../sheet/youtube-automation.js";
+import { createChannelOne, ensureChannel } from "../sheet/create-channel.js";
+import { toGpmProxy, resolveChromeVersion, STUDIO_URL } from "../sheet/add-channel.js";
+import { parseChannelInput } from "../sheet/trend-watch.js";
+import * as trendApi from "../sheet/trend-api.js";
+import * as competitorStore from "../sheet/competitor-store.js";
+import { scanCompetitorChannels } from "../sheet/competitor-scan.js";
+import { resolveYoutubeApiKey } from "../sheet/shared-settings.js";
+import * as nurtureStore from "../sheet/nurture-store.js";
+import { runNurture } from "../sheet/nurture-runner.js";
+import { collectCandidates } from "../sheet/nurture-collect.js";
+import { watchVideo } from "../sheet/watch-session.js";
+import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment } from "../sheet/interactions.js";
+import * as store from "../sheet/onboard-store.js";
+import { runCreate, runNurtureSession, finalize, RetryLater } from "../sheet/onboard-runner.js";
+import { getAssistantService } from "../assistant/service.js";
+
+const nodeRequire = createRequire(import.meta.url);
+const Plan = nodeRequire("../sheet/onboard-plan.cjs");
+const ChannelPlan = nodeRequire("../assistant/channel-plan.cjs");
+const ChannelClone = nodeRequire("../sheet/channel-clone.cjs");
+const { STATUS } = Plan;
+
+const TICK_MS = 15000;
+const MAX_LOG = 400;
+
+export function register(ctx) {
+  const { ipcMain, gpmHostOf, loadSheetSettings, webConfigured, webStore } = ctx;
+  const svc = getAssistantService(ctx);
+  const box = {
+    available: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (t) => safeStorage.encryptString(t).toString("base64"),
+    decrypt: (t) => safeStorage.decryptString(Buffer.from(t, "base64")),
+  };
+  const gpmHost = () => gpmHostOf(loadSheetSettings().gpmHost);
+  const fail = (err) => ({ ok: false, error: String(err?.message || err) });
+
+  let state = store.loadState();
+  // App tắt giữa chừng: việc đang chạy dở quay lại hàng đợi, làm tiếp từ bước đã lưu.
+  for (const j of state.jobs) if (j.status === STATUS.RUNNING) j.status = STATUS.QUEUED;
+  let current = null;        // { jobId, kind: "create" | "nurture" } việc đang chạy
+  let nurtureAbort = null;   // AbortController của phiên nuôi đang chạy
+  let waitInfo = null;       // { until, reason } bộ lập lịch đang chờ gì
+  const logs = [];
+
+  const save = () => { try { store.saveState(state); } catch (e) { console.error("[onboard] không lưu được hàng đợi:", e && e.message); } };
+  const send = (payload) => {
+    try { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("onboard:event", payload); } catch { /* cửa sổ đã đóng */ }
+  };
+  const publicState = () => ({
+    settings: state.settings, active: state.active, nextStartAt: state.nextStartAt,
+    jobs: state.jobs.map(Plan.publicJob), current, wait: waitInfo, logs: logs.slice(-MAX_LOG),
+  });
+  const changed = () => { save(); send({ type: "state", state: publicState() }); };
+  const log = (msg) => {
+    const line = `${new Date().toLocaleTimeString("vi-VN", { hour12: false })} ${msg}`;
+    logs.push(line); if (logs.length > MAX_LOG) logs.splice(0, logs.length - MAX_LOG);
+    send({ type: "log", line });
+  };
+
+  // ------------------------------------------------------------------ phần thật của từng bước
+
+  /** Kênh đối thủ: đã có trong kho thì dùng lại; chưa có thì tra qua YouTube API, thêm vào kho và quét video. */
+  async function ensureCompetitor(input) {
+    const parsed = parseChannelInput(input);
+    if (!parsed) throw new Error("không nhận ra kênh đối thủ — dùng link dạng youtube.com/@tên-kênh");
+    if (parsed.type === "unsupported") throw new Error(parsed.reason);
+    const norm = (h) => String(h || "").replace(/^@/, "").toLowerCase();
+    let list = competitorStore.loadChannels();
+    let ch = list.find((c) => (parsed.type === "id" && String(c.channelId) === parsed.value) || (parsed.type === "handle" && norm(c.handle) === norm(parsed.value)));
+    const { key } = resolveYoutubeApiKey();
+    if (!ch) {
+      if (!key) throw new Error("chưa có YouTube API key — nhập ở tab Cài đặt chung");
+      const info = await trendApi.resolveChannel(key, parsed);
+      ch = competitorStore.loadChannels().find((c) => String(c.channelId) === String(info.channelId));
+      if (!ch) {
+        const res = competitorStore.addChannel({ ...info, input: String(input).trim() });
+        if (!res.added) throw new Error(res.reason || "không thêm được kênh đối thủ");
+        ch = res.list.find((c) => String(c.channelId) === String(info.channelId));
+      }
+    }
+    // Chưa có video nào của kênh này thì quét một lượt; quét hỏng không chặn (AI vẫn soạn được, kém sát ngách hơn).
+    const hasVideos = competitorStore.loadVideos().some((v) => String(v?.channelId) === String(ch.channelId));
+    if (!hasVideos && key) {
+      try {
+        const settings = competitorStore.loadSettings();
+        const r = await scanCompetitorChannels({ apiKey: key, channels: [ch], settings, deps: { getChannelRecentUploads: trendApi.getChannelRecentUploads } });
+        if (r.videos && r.videos.length) competitorStore.upsertVideos(r.videos);
+      } catch (e) { log(`⚠️ chưa quét được video của ${ch.title || ch.handle}: ${String(e?.message || e).split("\n")[0]}`); }
+    }
+    return ch;
+  }
+
+  /** Tạo profile GPM. Đã có đúng MỘT profile cùng tên thì dùng lại (lần chạy trước tạo xong nhưng chưa kịp lưu ID). */
+  async function createProfile({ name, proxy }) {
+    const host = gpmHost();
+    const all = await listGpmProfilesFull(host);
+    const same = all.filter((p) => String(p.name || "").trim().toLowerCase() === name.toLowerCase());
+    if (same.length > 1) throw new Error(`GPM đã có ${same.length} profile cùng tên "${name}" — xoá bớt hoặc đổi tên trong GPM`);
+    if (same.length === 1) return { id: same[0].id, name, reused: true };
+    const rawProxy = proxy ? toGpmProxy(proxy) : "";
+    const browserVersion = resolveChromeVersion("", all.map((p) => p.browserVersion).filter(Boolean));
+    const r = await createGpmProfile(host, { name, rawProxy, browserVersion, startupUrl: STUDIO_URL });
+    return { id: r.id, name, reused: false };
+  }
+
+  /** Tên và handle đã dùng: kênh trong app + các tài khoản khác trong hàng đợi. AI không được đặt trùng. */
+  async function takenNames(exceptJobId) {
+    const titles = [], handles = [];
+    for (const j of state.jobs) {
+      if (j.id === exceptJobId || !j.plan) continue;
+      titles.push(j.plan.title); handles.push(...(j.plan.handles || []));
+    }
+    try { if (webConfigured()) { const r = await webStore().listChannelConfigs(); for (const c of (r && r.channels) || []) if (c && c.name) titles.push(c.name); } } catch { /* mất mạng: bỏ qua */ }
+    return { titles, handles };
+  }
+
+  async function generatePlan({ competitorId, taken }) {
+    const rd = svc.ready();
+    if (!rd.ok) throw new Error(rd.error);
+    const r = await svc.exclusive((signal) => svc.generateFor({ cfg: rd.cfg, provider: rd.provider, competitorId, count: 1, taken, signal }));
+    if (r && r.busy) throw new RetryLater("AI đang bận soạn việc khác");
+    if (!r || !r.ok || !r.plans || !r.plans[0]) throw new Error((r && r.error) || "AI không soạn được nội dung");
+    return r.plans[0];
+  }
+
+  /** Mở profile, chạy fn(page, plog), rồi LUÔN đóng profile. Giữ khóa GPM dùng chung trong suốt thời gian đó. */
+  async function withBrowser(p, fn) {
+    const host = gpmHost();
+    const plog = (m) => log(`[${p.name}] ${m}`);
+    resetCancel();
+    return withGpmProfileLock(p.id, async () => {
+      let browser;
+      try {
+        plog("mở profile…");
+        const conn = await connectProfile(host, p.id, { log: plog });
+        browser = conn.browser;
+        return await fn(conn.page, plog);
+      } finally {
+        if (browser) { try { await closeProfile(host, p.id, { browser }); plog("đã đóng profile"); } catch (e) { plog(`⚠️ đóng profile lỗi: ${e.message}`); } }
+      }
+    }, `Tạo kênh tự động · ${p.name}`);
+  }
+
+  /** Đăng ký profile vào Nuôi kênh, nguồn video là chính kênh đối thủ (xem video cùng ngách). */
+  async function registerNurture({ gpmProfileId, name, competitorId, competitorHandle }) {
+    const h = String(competitorHandle || "").replace(/^@/, "");
+    const ref = h ? "@" + h : "https://www.youtube.com/channel/" + competitorId;
+    nurtureStore.upsertProfile({ gpmProfileId, name, source: { type: "channels", channels: [ref], keywords: [], videos: [] } });
+  }
+
+  /** Một phiên nuôi cho một profile, dùng cài đặt của tab Nuôi kênh. Kết quả ghi vào lịch sử của tab đó. */
+  async function nurtureOnce({ gpmProfileId }) {
+    const profile = nurtureStore.loadProfiles().find((p) => String(p.gpmProfileId) === String(gpmProfileId));
+    if (!profile) throw new Error("profile chưa có trong Nuôi kênh");
+    const settings = { ...nurtureStore.loadSettings(), concurrency: 1 };
+    nurtureAbort = new AbortController();
+    try {
+      const out = await runNurture({
+        profiles: [profile], settings, gpmHost: gpmHost(), signal: nurtureAbort.signal,
+        deps: {
+          connectProfile, closeProfile, withProfileLock: withGpmProfileLock, collectCandidates, watchVideo,
+          planInteractions, likeVideo, dislikeVideo, trySuggestionComment,
+          totalsForDay: nurtureStore.totalsForDay, loadRuns: () => nurtureStore.loadRuns(),
+        },
+        onProgress: (p) => { try { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("nurture:progress", p); } catch { /* bỏ qua */ } },
+      });
+      const r = (out.results || [])[0] || { ok: false, errors: ["không có kết quả"] };
+      const stopped = !!(out.stopped || r.stopped);
+      try {
+        nurtureStore.appendRun({ profileId: r.profileId || profile.id, gpmProfileId, watched: r.watched || 0, liked: r.liked || 0, disliked: r.disliked || 0, commented: r.commented || 0, errors: r.errors || [], stopped });
+        nurtureStore.upsertProfile({ id: profile.id, gpmProfileId, lastRunAt: new Date().toISOString(), lastResult: { ok: !!r.ok, stopped, watched: r.watched || 0, liked: r.liked || 0, disliked: r.disliked || 0, commented: r.commented || 0, errors: r.errors || [] } });
+      } catch (e) { console.error("[onboard] ghi lịch sử nuôi lỗi:", e && e.message); }
+      return { ...r, stopped };
+    } finally { nurtureAbort = null; }
+  }
+
+  /** Thêm kênh vừa tạo vào danh sách Kênh: sao cấu hình từ kênh mẫu, gắn profile + kênh nguồn, bật đăng. */
+  async function addToChannels(job, settings) {
+    if (!webConfigured()) throw new Error("chưa đăng nhập tài khoản app");
+    if (!settings.templateChannelId) throw new Error("chưa chọn kênh mẫu");
+    const r = await webStore().listChannelConfigs();
+    const channels = (r && r.channels) || [];
+    const tpl = channels.find((c) => String(c.id) === String(settings.templateChannelId));
+    if (!tpl) throw new Error("kênh mẫu không còn trong danh sách Kênh");
+    if (channels.some((c) => String(c.gpmProfileId || "") === String(job.gpmProfileId))) throw new Error("profile này đã được gắn với một kênh trong app");
+    const name = ChannelPlan.uniqueName(job.plan.title, channels.map((c) => c.name));
+    const body = ChannelPlan.buildChannelBody({ cloneBody: ChannelClone.buildCloneBody(tpl, name), name, profileId: job.gpmProfileId, channelId: job.channelId, sourceHandle: job.competitorHandle, enable: true });
+    await webStore().createChannelConfig(body);
+    try { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("channels:changed"); } catch { /* bỏ qua */ }
+    return { name };
+  }
+
+  const deps = {
+    ensureCompetitor, createProfile, takenNames, generatePlan, withBrowser, registerNurture, nurtureOnce, addToChannels,
+    login: (page, acct, plog) => loginOne(page, acct, plog),
+    ensureChannel: (page, plog) => ensureChannel(page, plog),
+    setupChannel: (page, plan, plog) => createChannelOne(page, plan, plog),
+  };
+  const runCtx = (job) => ({ secret: null, settings: state.settings, deps, log, save: changed, job });
+
+  // ------------------------------------------------------------------ bộ lập lịch
+
+  async function tick() {
+    if (current || !state.active) return;
+    const now = Date.now();
+    const next = Plan.pickNext({ jobs: state.jobs, settings: state.settings, nextStartAt: state.nextStartAt, now });
+    if (next.type === "idle") {
+      // Hết việc: tự tắt để lần mở app sau không nạp nhóm này vô ích.
+      state.active = false; waitInfo = null; log("🏁 Hàng đợi đã hết việc."); changed(); return;
+    }
+    if (next.type === "wait") {
+      const w = { until: next.until, reason: next.reason };
+      if (!waitInfo || waitInfo.until !== w.until || waitInfo.reason !== w.reason) { waitInfo = w; send({ type: "state", state: publicState() }); }
+      return;
+    }
+    waitInfo = null;
+    const job = next.job;
+    current = { jobId: job.id, kind: next.type };
+    try {
+      if (next.type === "nurture") {
+        changed();
+        await runNurtureSession(job, runCtx(job));
+      } else {
+        // Khoảng giãn tính từ lúc BẮT ĐẦU tài khoản này, đặt trước khi chạy để app tắt giữa chừng vẫn giữ nhịp.
+        state.nextStartAt = Plan.nextStartAfter(now, state.settings);
+        changed();
+        const c = runCtx(job);
+        try { c.secret = store.openSecret(box, job.secret); }
+        catch (e) { job.status = STATUS.ERROR; job.error = String(e.message); log(`[${job.email}] ❌ ${job.error}`); return; }
+        const r = await runCreate(job, c);
+        if (r === "retry") state.nextStartAt = Date.now() + 2 * 60000; // AI bận: thử lại sau 2 phút, không tính là một tài khoản mới
+      }
+    } catch (e) {
+      job.status = STATUS.ERROR; job.error = String(e?.message || e).split("\n")[0];
+      log(`[${job.email}] ❌ ${job.error}`);
+    } finally {
+      current = null;
+      changed();
+    }
+  }
+  const timer = setInterval(() => { tick().catch((e) => console.error("[onboard] tick lỗi:", e && e.message)); }, TICK_MS);
+  if (typeof timer.unref === "function") timer.unref();
+  const kick = () => setTimeout(() => { tick().catch(() => {}); }, 50);
+
+  const jobById = (id) => state.jobs.find((j) => j.id === String(id));
+  const isCurrent = (id) => !!(current && current.jobId === String(id));
+
+  // ------------------------------------------------------------------ IPC
+
+  ipcMain.handle("onboard:get-state", async () => { try { return { ok: true, state: publicState() }; } catch (err) { return fail(err); } });
+
+  // Kiểm tra trước khi chạy: thiếu thứ gì thì báo ngay ở đầu tab, khỏi đợi tới lúc tài khoản đầu tiên hỏng.
+  ipcMain.handle("onboard:check", async () => {
+    try {
+      const yt = resolveYoutubeApiKey();
+      let ai; try { const rd = svc.ready(); ai = rd.ok ? { ok: true, name: svc.config.getPublic().name } : { ok: false, error: rd.error }; } catch (e) { ai = { ok: false, error: String(e?.message || e) }; }
+      let gpm; try { const list = await testGpmConnection(gpmHost()); gpm = { ok: true, count: list.length, host: gpmHost() }; } catch (e) { gpm = { ok: false, host: gpmHost(), error: String(e?.message || e).split("\n")[0] }; }
+      return { ok: true, checks: { youtube: { ok: !!yt.key, label: yt.label }, ai, gpm, crypto: { ok: box.available() }, account: { ok: !!webConfigured() } } };
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("onboard:add", async (_e, { text } = {}) => {
+    try {
+      const parsed = Plan.parseInput(text, state.jobs.map((j) => j.email));
+      const good = parsed.rows.filter((r) => r.ok);
+      if (!good.length) return { ok: false, error: parsed.rows.length ? "Không dòng nào hợp lệ." : "Chưa nhập dòng nào.", rows: parsed.rows.map(({ data, ...r }) => ({ ...r, email: data.email })) };
+      const now = Date.now();
+      for (const r of good) state.jobs.push(store.newJob(box, r.data, now));
+      changed();
+      return { ok: true, added: good.length, rows: parsed.rows.map(({ data, ...r }) => ({ ...r, email: data.email })), state: publicState() };
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("onboard:save-settings", async (_e, { settings } = {}) => {
+    try { state.settings = Plan.normalizeSettings({ ...state.settings, ...(settings || {}) }); changed(); return { ok: true, state: publicState() }; }
+    catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("onboard:start", async () => {
+    try {
+      if (!state.jobs.some((j) => j.status === STATUS.QUEUED || j.status === STATUS.NURTURING)) return { ok: false, error: "Hàng đợi không còn tài khoản nào cần chạy." };
+      state.active = true; log("▶ Bắt đầu chạy hàng đợi."); changed(); kick();
+      return { ok: true, state: publicState() };
+    } catch (err) { return fail(err); }
+  });
+
+  // Tạm dừng: không nhận việc mới. Việc đang mở trình duyệt chạy nốt bước hiện tại (dừng ngang dễ hỏng tài khoản);
+  // AI đang soạn và phiên nuôi đang chạy thì dừng ngay.
+  ipcMain.handle("onboard:pause", async () => {
+    try {
+      state.active = false; waitInfo = null;
+      if (current && current.kind === "nurture") { try { nurtureAbort?.abort(); } catch { /* đã xong */ } }
+      log(current ? "⏸ Tạm dừng — việc đang làm dở sẽ chạy nốt bước hiện tại rồi dừng." : "⏸ Đã tạm dừng.");
+      changed();
+      return { ok: true, state: publicState() };
+    } catch (err) { return fail(err); }
+  });
+
+  // Bỏ qua thời gian chờ giãn cách cho tài khoản kế tiếp (không bỏ qua hạn mức mỗi ngày).
+  ipcMain.handle("onboard:skip-wait", async () => {
+    try { state.nextStartAt = 0; changed(); kick(); return { ok: true, state: publicState() }; } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("onboard:retry", async (_e, { id } = {}) => {
+    try {
+      const j = jobById(id);
+      if (!j) return { ok: false, error: "Không tìm thấy tài khoản này." };
+      if (j.status !== STATUS.ERROR) return { ok: false, error: "Tài khoản này không ở trạng thái lỗi." };
+      j.status = STATUS.QUEUED; j.error = ""; j.note = "";
+      changed(); kick();
+      return { ok: true, state: publicState() };
+    } catch (err) { return fail(err); }
+  });
+
+  // Xóa khỏi hàng đợi. KHÔNG xóa profile GPM hay kênh YouTube đã tạo.
+  ipcMain.handle("onboard:remove", async (_e, { id } = {}) => {
+    try {
+      if (isCurrent(id)) return { ok: false, error: "Tài khoản này đang chạy. Tạm dừng và đợi nó xong bước hiện tại rồi xóa." };
+      const before = state.jobs.length;
+      state.jobs = state.jobs.filter((j) => j.id !== String(id));
+      if (state.jobs.length === before) return { ok: false, error: "Không tìm thấy tài khoản này." };
+      changed();
+      return { ok: true, state: publicState() };
+    } catch (err) { return fail(err); }
+  });
+
+  // Thêm tay vào Kênh cho tài khoản đã xong (chưa tick tự thêm, hoặc lần tự thêm bị lỗi).
+  ipcMain.handle("onboard:add-to-channels", async (_e, { id } = {}) => {
+    try {
+      const j = jobById(id);
+      if (!j) return { ok: false, error: "Không tìm thấy tài khoản này." };
+      if (j.status !== STATUS.DONE) return { ok: false, error: "Tài khoản này chưa tạo xong kênh." };
+      if (j.appChannelName) return { ok: false, error: `Đã thêm vào Kênh với tên "${j.appChannelName}".` };
+      try { const r = await addToChannels(j, state.settings); j.appChannelName = r.name; j.addError = ""; log(`[${j.email}] ✅ đã thêm vào Kênh với tên "${r.name}"`); }
+      catch (e) { j.addError = String(e?.message || e).split("\n")[0]; changed(); return { ok: false, error: j.addError, state: publicState() }; }
+      changed();
+      return { ok: true, state: publicState() };
+    } catch (err) { return fail(err); }
+  });
+
+  // Bỏ qua phần nuôi còn lại của một tài khoản: coi như xong ngay (và thêm vào Kênh nếu đã tick).
+  ipcMain.handle("onboard:finish-now", async (_e, { id } = {}) => {
+    try {
+      const j = jobById(id);
+      if (!j) return { ok: false, error: "Không tìm thấy tài khoản này." };
+      if (j.status !== STATUS.NURTURING) return { ok: false, error: "Tài khoản này không ở giai đoạn nuôi." };
+      if (isCurrent(id)) return { ok: false, error: "Phiên nuôi của tài khoản này đang chạy. Đợi nó xong rồi bấm lại." };
+      await finalize(j, runCtx(j));
+      changed();
+      return { ok: true, state: publicState() };
+    } catch (err) { return fail(err); }
+  });
+
+  save();
+  if (state.active) { log("▶ Chạy tiếp hàng đợi từ lần mở app trước."); kick(); }
+}

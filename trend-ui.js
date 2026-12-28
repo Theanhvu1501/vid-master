@@ -835,7 +835,7 @@
         field("Số lần quét / ngày", scans, "Mặc định: quét cách đều nhau (4 lần = mỗi 6 giờ). Chỉ dùng khi KHÔNG chọn giờ cố định bên dưới.")),
       hoursPicker(d),
       autoSection(d),
-      field("YouTube API Key v3" + (creating ? " *" : ""), key,
+      field("YouTube API Key riêng cho profile này (để trống = dùng key ở Cài đặt chung)", key,
         el("span", {}, "Lấy miễn phí ở ", el("a", { href: "https://console.cloud.google.com/apis/library/youtube.googleapis.com", target: "_blank", rel: "noopener" }, "Google Cloud Console"), ". Key lưu mã hóa trên máy.")),
       field("Chủ đề quan tâm", catBox, "Chọn các chủ đề để lọc video. Bỏ trống = tất cả chủ đề."),
       field("GPM Profile (tùy chọn)", gpmCombo(d), "Chọn profile GPM đã đăng nhập YouTube để quét thêm trang chủ (video YouTube đề xuất)."),
@@ -997,7 +997,6 @@
     const say = (t, kind) => { msg.className = "ccu-msg" + (kind ? " " + kind : ""); msg.textContent = t; };
     const name = d.name.trim(), key = d.apiKey.trim();
     if (!name) return say("Nhập tên profile.", "err");
-    if (!p && !key) return say("Nhập YouTube API key.", "err");
     saveBtn.disabled = true; say("Đang lưu…");
     try {
       if (key) {

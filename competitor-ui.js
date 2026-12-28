@@ -143,7 +143,7 @@
     const input = String(st.channelInput || "").trim();
     if (!input) { toast("Dán link kênh hoặc mã kênh vào ô trên.", "warning"); return; }
     if (!st.settings || !st.settings.hasApiKey) {
-      toast("Chưa có YouTube API key. Mở Cài đặt để nhập.", "error");
+      toast("Chưa có YouTube API key. Mở tab Cài đặt chung để nhập.", "error");
       return;
     }
     st.busy = true; render();
@@ -384,8 +384,8 @@
       el("h3", { class: "cv-sec-title" }, icon("settings"), "Cài đặt"),
       el("div", { class: "form-group" },
         el("label", { text: "YouTube API key" }),
-        el("p", { class: "hint", text: d.hasApiKey ? "Đã lưu key. Nhập key mới để thay, hoặc để trống để giữ nguyên." : "Chưa có key. Dán key YouTube Data API v3 vào đây." }),
-        apiKeyInp),
+        el("p", { class: "hint", text: d.hasApiKey ? "Đang dùng key từ " + ((st.settings && st.settings.keySource) || "Cài đặt chung") + ". Key nhập một chỗ ở tab Cài đặt chung, mọi tab dùng chung." : "Chưa có key. Nhập một lần ở tab Cài đặt chung, mọi tab dùng chung." }),
+        el("button", { type: "button", class: "btn btn-secondary", text: "Mở Cài đặt chung", onclick: () => { if (typeof window.openSharedSettings === "function") window.openSharedSettings(); } })),
       el("div", { class: "cv-settings-grid" },
         el("div", { class: "form-group" }, el("label", { text: "Video đăng trong (ngày)" }), recentInp),
         el("div", { class: "form-group" }, el("label", { text: "Số video tối đa / kênh" }), maxVidInp),

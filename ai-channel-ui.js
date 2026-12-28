@@ -52,6 +52,8 @@
     profiles: [], gpmGroups: [], gpmError: "", groupFilter: "",
     channels: [], channelsError: "",      // kênh đang quản lý trong app
     competitors: [], scanned: new Set(), competitorError: "",
+    addInput: "", adding: false, addNote: "", addError: "",
+    compSettings: null,
     pickedCompetitors: [],                // channelId, theo thứ tự tick
     rows: [],                             // mỗi profile đã tick là một dòng
     template: {},                         // competitorId -> id kênh mẫu
@@ -109,6 +111,7 @@
     else { st.channels = []; st.channelsError = (chans && chans.error) || "Không đọc được danh sách Kênh"; }
     if (comp && comp.ok) {
       st.competitors = comp.channels || [];
+      st.compSettings = comp.settings || null;
       st.scanned = new Set((comp.videos || []).map((v) => String(v.channelId)));
       st.competitorError = "";
     } else { st.competitors = []; st.competitorError = (comp && comp.error) || "Không đọc được kênh đối thủ"; }
@@ -120,52 +123,17 @@
   }
 
   // ------------------------------------------------------------------ nguồn AI
-  async function saveCfg(patch) {
-    st.cfgBusy = true; render();
-    const r = await API().assistant.setConfig(patch).catch((e) => ({ ok: false, error: cleanError(e) }));
-    st.cfgBusy = false;
-    if (r && r.ok) { st.cfg = r.config; st.cfgError = ""; } else st.cfgError = (r && r.error) || "Không lưu được";
-    render();
-  }
-
+  /** Nguồn AI chỉ nhập ở tab Cài đặt chung; ở đây chỉ báo trạng thái và dẫn sang đó. */
   function renderSource() {
     const box = el("div", { class: "card-section aic-card" }, el("h3", { class: "cv-sec-title", text: "1. Nguồn AI" }));
-    if (st.cfgError && !st.cfg) { box.append(el("p", { class: "cv-error", text: st.cfgError })); return box; }
+    const open = btn("Đổi ở Cài đặt chung", "btn btn-secondary aic-mini", { onclick: () => { if (typeof window.openSharedSettings === "function") window.openSharedSettings(); } });
+    if (st.cfgError && !st.cfg) { box.append(el("p", { class: "cv-error", text: st.cfgError }), open); return box; }
     const c = st.cfg; if (!c) return box;
-    const dis = st.cfgBusy || busy();
-
-    const provider = el("select", { disabled: dis, onchange: (e) => saveCfg({ provider: e.target.value }) },
-      c.providers.map((p) => el("option", { value: p.id, selected: p.id === c.provider, text: p.label })));
-    const grid = el("div", { class: "aic-src" }, el("label", { class: "form-group" }, el("span", { text: "Nhà cung cấp" }), provider));
-
-    if (c.compat) {
-      const listId = "aic-models";
-      const model = el("input", { type: "text", list: listId, value: c.model, placeholder: "tên mô hình", disabled: dis, onchange: (e) => saveCfg({ modelCustom: e.target.value }) });
-      grid.append(el("label", { class: "form-group" }, el("span", { text: "Mô hình" }), model, el("datalist", { id: listId }, c.models.map((m) => el("option", { value: m.id })))));
-    } else {
-      grid.append(el("label", { class: "form-group" }, el("span", { text: "Mô hình" }),
-        el("select", { disabled: dis, onchange: (e) => saveCfg({ model: e.target.value }) }, c.models.map((m) => el("option", { value: m.id, selected: m.id === c.model, text: m.label })))));
-    }
-    if (c.customUrl) {
-      grid.append(el("label", { class: "form-group" }, el("span", { text: "Địa chỉ dịch vụ" }),
-        el("input", { type: "text", value: c.baseUrl, placeholder: "https://.../v1", disabled: dis, onchange: (e) => saveCfg({ baseUrl: e.target.value }) })));
-    }
-    if (c.needsKey) {
-      const key = el("input", { type: "password", autocomplete: "off", placeholder: c.hasKey ? "Đã lưu " + c.keyHint + " — nhập để thay" : "Dán khóa API", disabled: dis });
-      const save = btn("Lưu khóa", "btn btn-secondary", { disabled: dis, onclick: () => { if (key.value.trim()) saveCfg({ apiKey: key.value }); } });
-      grid.append(el("label", { class: "form-group aic-key" }, el("span", { text: "Khóa API" + (c.keyUrl ? " (lấy ở " + c.keyUrl + ")" : "") }), el("div", { class: "aic-inline" }, key, save)));
-    }
-    box.append(grid);
-
     let note, cls = "aic-status";
     if (c.ready) { note = "Sẵn sàng: " + c.name + (c.model && c.model !== "default" ? " · " + c.model : ""); cls += " ok"; }
-    else if (c.cli) { note = "Không tìm thấy " + c.cliName + " CLI trên máy này. Cài và đăng nhập xong thì mở lại tab."; cls += " warn"; }
-    else if (!c.hasKey) { note = "Chưa có khóa API."; cls += " warn"; }
-    else if (!c.baseUrl) { note = "Chưa nhập địa chỉ dịch vụ."; cls += " warn"; }
-    else { note = "Chưa chọn mô hình."; cls += " warn"; }
-    box.append(el("p", { class: cls, text: note }));
-    if (c.cli) box.append(el("p", { class: "hint", text: "App gọi " + c.cliName + " CLI đã đăng nhập sẵn trên máy, dùng gói của bạn. CLI chỉ được nộp bản soạn cho app; không đọc ghi file hay chạy lệnh nào." }));
-    if (st.cfgError) box.append(el("p", { class: "cv-error", text: st.cfgError }));
+    else if (c.cli) { note = "Không tìm thấy " + c.cliName + " CLI trên máy này."; cls += " warn"; }
+    else { note = "Nguồn AI chưa cấu hình xong (" + c.name + ")."; cls += " warn"; }
+    box.append(el("div", { class: "aic-srcline" }, el("p", { class: cls, text: note }), open));
     return box;
   }
 
@@ -176,6 +144,30 @@
     else st.rows = st.rows.filter((r) => r.profileId !== id);
     autoAssign(); render();
   }
+  /** Thêm kênh đối thủ ngay tại đây (dùng chung kho với tab Video đối thủ), quét video rồi tick sẵn. */
+  async function addCompetitors() {
+    const inputs = [...new Set(String(st.addInput || "").split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
+    if (!inputs.length || st.adding) return;
+    st.adding = true; st.addError = ""; render();
+    const a = API(), failed = [], errors = [];
+    for (let i = 0; i < inputs.length; i++) {
+      st.addNote = "Đang thêm " + (i + 1) + "/" + inputs.length + ": " + inputs[i]; render();
+      let res;
+      try { res = await a.competitor.addChannel(inputs[i]); } catch (e) { res = { ok: false, error: cleanError(e) }; }
+      if (!res || !res.ok || !res.channel) { failed.push(inputs[i]); errors.push(inputs[i] + ": " + ((res && res.error) || "không thêm được")); continue; }
+      const id = String(res.channel.channelId);
+      st.competitors = res.channels || st.competitors;
+      if (!st.pickedCompetitors.includes(id)) st.pickedCompetitors.push(id);
+      st.addNote = "Đang quét video của " + competitorLabel(res.channel); render();
+      let scan;
+      try { scan = await a.competitor.scanChannel(id); } catch (e) { scan = { ok: false, error: cleanError(e) }; }
+      if (scan && scan.ok) st.scanned.add(id);
+      else errors.push(competitorLabel(res.channel) + ": đã thêm nhưng chưa quét được video (" + ((scan && scan.error) || "lỗi") + ")");
+    }
+    st.adding = false; st.addNote = ""; st.addInput = failed.join(" "); st.addError = errors.join(" · ");
+    autoAssign(); render();
+  }
+
   function toggleCompetitor(c, on) {
     const id = String(c.channelId);
     if (on) { if (!st.pickedCompetitors.includes(id)) st.pickedCompetitors.push(id); }
@@ -218,7 +210,21 @@
     const right = el("div", { class: "aic-col" });
     right.append(el("div", { class: "aic-colhead" }, el("strong", { text: "Kênh đối thủ (" + st.pickedCompetitors.length + " đã chọn)" })));
     if (st.competitorError) right.append(el("p", { class: "cv-error", text: st.competitorError }));
-    else if (!st.competitors.length) right.append(el("p", { class: "cv-muted", text: "Chưa có kênh đối thủ nào. Thêm kênh ở tab Video đối thủ rồi quay lại đây." }));
+    const hasYtKey = !!(st.compSettings && st.compSettings.hasApiKey);
+    if (!st.competitorError && !hasYtKey) {
+      right.append(
+        el("p", { class: "cv-error", text: "Chưa có YouTube API key nên chưa thêm và quét được kênh đối thủ." }),
+        btn("Nhập key ở Cài đặt chung", "btn btn-secondary", { onclick: () => { if (typeof window.openSharedSettings === "function") window.openSharedSettings(); } }));
+    }
+    if (!st.competitorError && hasYtKey) {
+      const inp = el("input", { type: "text", class: "aic-add-input", placeholder: "Dán link kênh đối thủ (youtube.com/@tên-kênh), nhiều link cách nhau bằng dấu cách", value: st.addInput, disabled: busy() || st.adding,
+        oninput: (e) => { st.addInput = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); addCompetitors(); } } });
+      right.append(el("div", { class: "aic-add" }, inp, btn(st.adding ? "Đang thêm…" : "Thêm", "btn btn-secondary", { disabled: busy() || st.adding, onclick: () => addCompetitors() })));
+      if (st.addNote) right.append(el("p", { class: "cv-muted", text: st.addNote }));
+      if (st.addError) right.append(el("p", { class: "cv-error", text: st.addError }));
+    }
+    if (st.competitorError) { /* đã báo ở trên */ }
+    else if (!st.competitors.length) right.append(el("p", { class: "cv-muted", text: "Chưa có kênh đối thủ nào. Dán link kênh vào ô trên rồi bấm Thêm." }));
     else {
       const list = el("div", { class: "aic-list" });
       for (const c of st.competitors) {
@@ -306,12 +312,12 @@
     if (st.generating) acts.append(el("span", { class: "cv-progress" }, el("span", { class: "spinner" }), st.genNote), btn("Dừng", "btn btn-danger", { onclick: () => API().assistant.stop() }));
     else {
       const filled = st.rows.filter((r) => hasPlan(r) && r.status !== "ok").length;
-      acts.append(
+      acts.append(...[
         btn(empty ? "AI soạn nội dung cho " + empty + " kênh" : "AI soạn nội dung", "btn btn-primary", { disabled: busy() || !empty || !(st.cfg && st.cfg.ready), onclick: () => generate() }),
         filled ? btn("Soạn lại tất cả", "btn btn-secondary", { disabled: busy() || !(st.cfg && st.cfg.ready), onclick: async () => {
           const ok = typeof window.appConfirm !== "function" || await window.appConfirm("Bỏ nội dung đang có của " + filled + " kênh (kể cả chỗ bạn đã sửa) và để AI soạn lại?", { title: "Soạn lại tất cả", okText: "Soạn lại" });
           if (ok) generate(st.rows.filter((r) => r.competitorId && r.status !== "ok"));
-        } }) : null);
+        } }) : null].filter(Boolean));
     }
     head.append(acts); box.append(head);
     refs.clear();

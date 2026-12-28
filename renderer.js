@@ -1857,6 +1857,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     else aiChannelView.reload();
   }
 
+  // Tab "Cài đặt chung" và "Tạo kênh tự động": dựng một lần, các lần sau reload
+  let sharedSettingsView = null;
+  function openSharedSettingsTab() {
+    const root = document.getElementById("shared-settings-root");
+    if (!root || !window.SharedSettingsUI) return;
+    if (!sharedSettingsView) sharedSettingsView = window.SharedSettingsUI.mount(root);
+    else sharedSettingsView.reload();
+  }
+  let onboardView = null;
+  function openOnboard() {
+    const root = document.getElementById("onboard-root");
+    if (!root || !window.OnboardUI) return;
+    if (!onboardView) onboardView = window.OnboardUI.mount(root);
+    else onboardView.reload();
+  }
+
   // Tab "Nuôi kênh": dựng một lần, các lần sau reload
   let nurtureView = null;
   function openNurture() {
@@ -1969,6 +1985,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (tabId === "competitor-video") openCompetitor();
       if (tabId === "channel-nurture") openNurture();
       if (tabId === "ai-channel") openAiChannel();
+      if (tabId === "shared-settings") openSharedSettingsTab();
+      if (tabId === "onboard") openOnboard();
     });
   });
 

@@ -197,8 +197,20 @@ export function ensureDefaultRulesForAll() {
   return loadProfiles().filter((p) => ensureDefaultRules(p.id)).length;
 }
 
+// Key YouTube dùng chung (sheet/shared-settings.js gắn vào lúc nạp). Profile không có key riêng thì dùng key này.
+let fallbackApiKey = () => "";
+export function setFallbackApiKey(fn) { fallbackApiKey = typeof fn === "function" ? fn : () => ""; }
+function sharedKey() { try { return String(fallbackApiKey() || "").trim(); } catch { return ""; } }
+
+/**
+ * Profile theo id. Profile không có key riêng được điền key chung vào `apiKey` (và `usesSharedKey: true`)
+ * để mọi chỗ đọc `profile.apiKey` chạy được. Bản trên đĩa KHÔNG bị đổi: updateProfile tự nạp lại danh sách.
+ */
 export function getProfile(id) {
-  return loadProfiles().find((p) => p.id === id);
+  const p = loadProfiles().find((x) => x.id === id);
+  if (!p || p.apiKey) return p;
+  const key = sharedKey();
+  return key ? { ...p, apiKey: key, usesSharedKey: true } : p;
 }
 
 /**
@@ -212,10 +224,12 @@ export function getProfile(id) {
  */
 export function toPublicProfile(profile) {
   if (!profile) return null;
-  const { apiKey, seenHotIds, ...rest } = profile;
+  const { apiKey, seenHotIds, usesSharedKey, ...rest } = profile;
+  const own = !!apiKey && !usesSharedKey;
   return {
     ...rest,
-    hasApiKey: !!apiKey,
+    hasApiKey: own || !!sharedKey(),
+    hasOwnApiKey: own,
   };
 }
 

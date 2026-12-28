@@ -37,7 +37,7 @@ if (fs.existsSync(projectConfigPath)) {
 
 async function getVideoUrls(handle, sortBy) {
   if (!apiKey) {
-    console.error("Chưa có API key YouTube. Nhập key vào ô \"YouTube API key\" của tab này (không còn key mặc định trong app).");
+    console.error("Chưa có API key YouTube. Nhập key ở tab Cài đặt chung (hoặc vào ô \"YouTube API key\" của tab này).");
     console.error("Muốn thêm URL cho kênh đã có trên web thì dùng nút \"Lấy URL nguồn\" ở tab Kênh: nó dùng key dùng chung của hệ thống.");
     process.exit(1);
   }
