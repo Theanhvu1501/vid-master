@@ -15,6 +15,9 @@
     nurtureDays: 3,         // số ngày treo nuôi sau khi tạo kênh (mỗi ngày một phiên); 0 = không nuôi
     addToChannels: false,   // nuôi xong thì thêm vào danh sách Kênh và bật đăng hàng ngày
     templateChannelId: "",  // kênh mẫu để sao cấu hình khi thêm vào Kênh
+    channelArt: true,       // tự tải ảnh đại diện + banner từ kho ảnh miễn phí rồi gắn lên kênh
+    artSource: "ai",        // tìm ảnh theo: "ai" (từ khóa AI đề xuất) | "title" (tên kênh mới) | "custom" (từ khóa tự nhập)
+    artKeyword: "",         // từ khóa tự nhập, dùng khi artSource = "custom"; nhiều từ khóa cách nhau bằng dấu phẩy
   });
   const NURTURE_GAP_HOURS = [20, 28]; // hai phiên nuôi của cùng một kênh cách nhau 20–28 giờ
   const FIRST_NURTURE_HOURS = [2, 6]; // phiên nuôi đầu tiên sau khi tạo kênh 2–6 giờ
@@ -24,7 +27,7 @@
   /** Nhãn từng bước (để ghi log và báo lỗi dừng ở bước nào). */
   const STEP_LABEL = Object.freeze({
     competitor: "tìm kênh đối thủ", profile: "tạo profile GPM", plan: "AI soạn nội dung", login: "đăng nhập Google",
-    channel: "tạo kênh YouTube", setup: "cài đặt kênh", nurture: "treo nuôi kênh", add: "thêm vào Kênh",
+    channel: "tạo kênh YouTube", setup: "cài đặt kênh", art: "thay ảnh đại diện và banner", nurture: "treo nuôi kênh", add: "thêm vào Kênh",
   });
 
   const int = (v, def, min, max) => {
@@ -43,6 +46,9 @@
       nurtureDays: int(s.nurtureDays, DEFAULT_SETTINGS.nurtureDays, 0, 30),
       addToChannels: !!s.addToChannels,
       templateChannelId: s.templateChannelId == null ? "" : String(s.templateChannelId),
+      channelArt: s.channelArt === undefined ? DEFAULT_SETTINGS.channelArt : !!s.channelArt,
+      artSource: ["ai", "title", "custom"].indexOf(s.artSource) >= 0 ? s.artSource : DEFAULT_SETTINGS.artSource,
+      artKeyword: String(s.artKeyword == null ? "" : s.artKeyword).replace(/\s+/g, " ").trim().slice(0, 200),
     };
   }
 
@@ -90,6 +96,24 @@
   }
 
   /** Tên profile GPM cho một email: phần trước @, bỏ ký tự lạ. */
+  /**
+   * Các từ khóa tìm ảnh cho một kênh, thử lần lượt tới khi có ảnh. Cái đứng đầu theo lựa chọn của người dùng,
+   * phía sau là dự phòng (tên kênh tiếng Nhật chẳng hạn thường không ra ảnh).
+   * Từ khóa tự nhập có nhiều cái (cách nhau bằng dấu phẩy) thì mỗi kênh lấy ngẫu nhiên một cái.
+   */
+  function artQueries(job, settings, rng) {
+    var s = normalizeSettings(settings), p = (job && job.plan) || {};
+    var ai = String(p.imageQuery || "").trim();
+    var title = String(p.title || "").trim();
+    var tag = String(p.tags || "").split(",")[0].trim();
+    var own = s.artKeyword.split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+    var pick = own.length ? own[Math.min(own.length - 1, Math.floor((rng || Math.random)() * own.length))] : "";
+    var first = s.artSource === "custom" ? pick : s.artSource === "title" ? title : ai;
+    var seen = {}, out = [];
+    [first, ai, tag, title, "nature"].forEach(function (q) { var k = q.toLowerCase(); if (q && !seen[k]) { seen[k] = 1; out.push(q); } });
+    return out;
+  }
+
   function profileNameOf(email) {
     const local = String(email || "").split("@")[0].replace(/[^A-Za-z0-9._-]/g, "");
     return local || "kenh";
@@ -161,11 +185,11 @@
       gpmProfileId: j.gpmProfileId || "", profileName: j.profileName || "",
       title: (j.plan && j.plan.title) || "", handle: j.handle || "", channelId: j.channelId || "",
       nurtureDone: j.nurtureDone || 0, nurtureTotal: j.nurtureTotal || 0, nextNurtureAt: j.nextNurtureAt || 0,
-      appChannelName: j.appChannelName || "", addError: j.addError || "",
+      appChannelName: j.appChannelName || "", addError: j.addError || "", artNote: j.artNote || "", artDone: !!(j.done && j.done.art),
       createdAt: j.createdAt || 0, startedAt: j.startedAt || 0, finishedAt: j.finishedAt || 0,
     };
   }
 
   return { DEFAULT_SETTINGS, STATUS, STEP_LABEL, normalizeSettings, parseLine, parseInput, profileNameOf, maskProxyText,
-    dayKey, nextStartAfter, nextNurtureAfter, startOfTomorrow, pickNext, publicJob };
+    dayKey, nextStartAfter, nextNurtureAfter, startOfTomorrow, pickNext, publicJob, artQueries };
 });

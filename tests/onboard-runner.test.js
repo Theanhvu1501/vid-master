@@ -26,6 +26,8 @@ function fakeDeps(calls, { failAt, busyAi } = {}) {
     registerNurture: hit("nurtureReg"),
     nurtureOnce: hit("nurture", { ok: true, watched: 3 }),
     addToChannels: hit("add", { name: "Kênh Mới" }),
+    prepareArt: hit("artPrep", { avatar: "a.jpg", banner: "b.jpg" }),
+    uploadArt: hit("artUp", { done: ["banner", "avatar"], failed: [] }),
   };
 }
 const ctxFor = (job, deps, settings, logs = []) => ({ secret: store.openSecret(box, job.secret), settings, deps, log: (m) => logs.push(m), save: () => {}, now: () => 1000, rng: () => 0 });
@@ -64,7 +66,8 @@ test("runCreate: đủ các bước theo thứ tự, luôn đóng profile, rồi
   const job = store.newJob(box, DATA), calls = [];
   const r = await runCreate(job, ctxFor(job, fakeDeps(calls), { nurtureDays: 3 }));
   assert.equal(r, "nurturing");
-  assert.deepEqual(calls, ["competitor", "profile", "plan", "open", "login", "channel", "setup", "close", "nurtureReg"]);
+  assert.deepEqual(calls, ["competitor", "profile", "plan", "artPrep", "open", "login", "channel", "setup", "artUp", "close", "nurtureReg"]);
+  assert.equal(job.done.art, true); assert.equal(job.artNote, "");
   assert.equal(job.status, "nurturing");
   assert.equal(job.gpmProfileId, "gpm-1"); assert.equal(job.channelId, "UCnew"); assert.equal(job.handle, "kenhmoi");
   assert.equal(job.nurtureTotal, 3); assert.equal(job.nextNurtureAt, 1000 + 2 * 3600000);
@@ -86,13 +89,33 @@ test("runCreate: hỏng lúc đăng nhập thì báo lỗi đúng bước, vẫn
   assert.equal(r, "error");
   assert.equal(job.status, "error");
   assert.match(job.error, /^đăng nhập Google: hỏng ở login/);
-  assert.deepEqual(calls, ["competitor", "profile", "plan", "open", "login", "close"]);
+  assert.deepEqual(calls, ["competitor", "profile", "plan", "artPrep", "open", "login", "close"]);
   assert.equal(logs.join("\n").includes("pw-bi-mat"), false);
 
   const again = [];
   job.status = "queued";
   assert.equal(await runCreate(job, ctxFor(job, fakeDeps(again), { nurtureDays: 0 })), "done");
-  assert.deepEqual(again, ["open", "login", "channel", "setup", "close"]);
+  assert.deepEqual(again, ["artPrep", "open", "login", "channel", "setup", "artUp", "close"]);
+});
+
+test("runCreate: tắt ảnh kênh thì không tìm, không tải ảnh", async () => {
+  const job = store.newJob(box, DATA), calls = [];
+  await runCreate(job, ctxFor(job, fakeDeps(calls), { nurtureDays: 0, channelArt: false }));
+  assert.equal(calls.some((c) => c.startsWith("art")), false);
+  assert.equal(job.status, "done");
+});
+
+test("runCreate: không tìm được ảnh hoặc Studio không nhận ảnh thì kênh vẫn xong, chỉ ghi chú lại", async () => {
+  const a = store.newJob(box, DATA), callsA = [];
+  assert.equal(await runCreate(a, ctxFor(a, fakeDeps(callsA, { failAt: "artPrep" }), { nurtureDays: 0 })), "done");
+  assert.match(a.artNote, /chưa có ảnh kênh: hỏng ở artPrep/);
+  assert.equal(callsA.includes("artUp"), false);
+  assert.equal(a.done.setup, true);
+
+  const b = store.newJob(box, DATA), callsB = [];
+  assert.equal(await runCreate(b, ctxFor(b, fakeDeps(callsB, { failAt: "artUp" }), { nurtureDays: 0 })), "done");
+  assert.match(b.artNote, /chưa thay được ảnh kênh: hỏng ở artUp/);
+  assert.equal(b.done.art, undefined); assert.equal(b.channelId, "UCnew");
 });
 
 test("runCreate: AI đang bận thì quay lại hàng đợi, không tính là lỗi và không mở trình duyệt", async () => {

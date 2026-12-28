@@ -39,7 +39,9 @@ export function getDataDir() {
 }
 const stateFile = () => path.join(getDataDir(), "state.json");
 
-const EMPTY = () => ({ settings: Plan.normalizeSettings({}), active: false, nextStartAt: 0, jobs: [] });
+const EMPTY = () => ({ settings: Plan.normalizeSettings({}), active: false, nextStartAt: 0, jobs: [], usedPhotos: [] });
+/** Thư mục chứa ảnh đại diện/banner đã tải cho một tài khoản. */
+export const artDir = (jobId) => path.join(getDataDir(), "art", String(jobId).replace(/[^A-Za-z0-9-]/g, ""));
 
 export function loadState() {
   try {
@@ -49,6 +51,8 @@ export function loadState() {
       active: !!raw.active,
       nextStartAt: Number(raw.nextStartAt) || 0,
       jobs: Array.isArray(raw.jobs) ? raw.jobs.filter((j) => j && j.id && j.email) : [],
+      // id ảnh đã gắn cho kênh nào đó, để hai kênh không dùng trùng ảnh (giữ 2000 cái gần nhất)
+      usedPhotos: Array.isArray(raw.usedPhotos) ? raw.usedPhotos.map(String).slice(-2000) : [],
     };
   } catch { return EMPTY(); }
 }

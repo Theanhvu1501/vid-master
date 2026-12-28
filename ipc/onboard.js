@@ -14,13 +14,15 @@ import { createRequire } from "module";
 import { connectProfile, closeProfile, createGpmProfile, listGpmProfilesFull, testGpmConnection } from "../sheet/gpm-client.js";
 import { withGpmProfileLock } from "../sheet/gpm-lock.js";
 import { loginOne, resetCancel } from "../sheet/youtube-automation.js";
-import { createChannelOne, ensureChannel } from "../sheet/create-channel.js";
+import { createChannelOne, ensureChannel, uploadChannelArt } from "../sheet/create-channel.js";
 import { toGpmProxy, resolveChromeVersion, STUDIO_URL } from "../sheet/add-channel.js";
 import { parseChannelInput } from "../sheet/trend-watch.js";
 import * as trendApi from "../sheet/trend-api.js";
 import * as competitorStore from "../sheet/competitor-store.js";
 import { scanCompetitorChannels } from "../sheet/competitor-scan.js";
-import { resolveYoutubeApiKey } from "../sheet/shared-settings.js";
+import { resolveYoutubeApiKey, resolveStockKeys } from "../sheet/shared-settings.js";
+import { prepareChannelArt } from "../sheet/channel-art.js";
+import { resolveFfmpegPaths } from "../sheet/render-core.js";
 import * as nurtureStore from "../sheet/nurture-store.js";
 import { runNurture } from "../sheet/nurture-runner.js";
 import { collectCandidates } from "../sheet/nurture-collect.js";
@@ -200,6 +202,24 @@ export function register(ctx) {
     return [job.plan && job.plan.topic, from ? "Theo kênh: " + from + (h && job.competitorTitle ? " (@" + h + ")" : "") : ""].filter(Boolean).join(" · ");
   }
 
+
+  /** Tải ảnh đại diện + banner từ kho ảnh miễn phí về thư mục riêng của tài khoản, không trùng ảnh với kênh khác. */
+  async function prepareArt(job) {
+    // Thử lần lượt: từ khóa người dùng chọn (AI / tên kênh / tự nhập), rồi các từ khóa dự phòng.
+    const queries = Plan.artQueries(job, state.settings);
+    let art = null, lastErr = null;
+    for (const query of queries) {
+      try {
+        art = await prepareChannelArt({ query, dir: store.artDir(job.id), keys: resolveStockKeys(), used: state.usedPhotos || [], ffmpegPath: resolveFfmpegPaths().ffmpegPath });
+        break;
+      } catch (e) { lastErr = e; log(`[${job.email}] từ khóa ảnh "${query}" không dùng được: ${String(e?.message || e).split("\n")[0]}`); }
+    }
+    if (!art) throw lastErr || new Error("không có từ khóa tìm ảnh");
+    state.usedPhotos = [...(state.usedPhotos || []), ...art.usedIds].slice(-2000);
+    log(`[${job.email}] ảnh kênh theo từ khóa "${art.query}": ${art.credits.join("; ")}`);
+    return art;
+  }
+
   /** Thêm kênh vừa tạo vào danh sách Kênh: sao cấu hình từ kênh mẫu, gắn profile + kênh nguồn, bật đăng. */
   async function addToChannels(job, settings) {
     if (!webConfigured()) throw new Error("chưa đăng nhập tài khoản app");
@@ -226,7 +246,8 @@ export function register(ctx) {
   }
 
   const deps = {
-    ensureCompetitor, createProfile, takenNames, generatePlan, withBrowser, registerNurture, nurtureOnce, addToChannels,
+    ensureCompetitor, createProfile, takenNames, generatePlan, withBrowser, registerNurture, nurtureOnce, addToChannels, prepareArt,
+    uploadArt: (page, art, plog) => uploadChannelArt(page, art, plog),
     login: (page, acct, plog) => loginOne(page, acct, plog),
     ensureChannel: (page, plog) => ensureChannel(page, plog),
     setupChannel: (page, plan, plog) => createChannelOne(page, plan, plog),
@@ -290,7 +311,8 @@ export function register(ctx) {
       const yt = resolveYoutubeApiKey();
       let ai; try { const rd = svc.ready(); ai = rd.ok ? { ok: true, name: svc.config.getPublic().name } : { ok: false, error: rd.error }; } catch (e) { ai = { ok: false, error: String(e?.message || e) }; }
       let gpm; try { const list = await testGpmConnection(gpmHost()); gpm = { ok: true, count: list.length, host: gpmHost() }; } catch (e) { gpm = { ok: false, host: gpmHost(), error: String(e?.message || e).split("\n")[0] }; }
-      return { ok: true, checks: { youtube: { ok: !!yt.key, label: yt.label }, ai, gpm, crypto: { ok: box.available() }, account: { ok: !!webConfigured() } } };
+      const sk = resolveStockKeys();
+      return { ok: true, checks: { youtube: { ok: !!yt.key, label: yt.label }, ai, gpm, art: { ok: !!(sk.pexels || sk.pixabay), wanted: !!state.settings.channelArt }, crypto: { ok: box.available() }, account: { ok: !!webConfigured() } } };
     } catch (err) { return fail(err); }
   });
 

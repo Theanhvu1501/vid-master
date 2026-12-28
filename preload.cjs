@@ -215,6 +215,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     setYoutubeKey: (apiKey) => ipcRenderer.invoke("shared:set-youtube-key", { apiKey }),
     adoptYoutubeKey: () => ipcRenderer.invoke("shared:adopt-youtube-key"),
     setGpmHost: (gpmHost) => ipcRenderer.invoke("shared:set-gpm-host", { gpmHost }),
+    setStockKey: (provider, apiKey) => ipcRenderer.invoke("shared:set-stock-key", { provider, apiKey }),
     testGpm: (gpmHost) => ipcRenderer.invoke("shared:test-gpm", { gpmHost }),
   },
   assistant: {

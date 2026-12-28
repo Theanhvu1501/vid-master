@@ -177,6 +177,59 @@ export async function createChannelOne(page, plan, log, wait = randomDelay) {
   return { message: "đã tạo channel", channelId, handle: usedHandle };
 }
 
+// Ô chọn file ảnh trong trang Tuỳ chỉnh kênh của Studio. CHƯA KIỂM CHỨNG trên tài khoản thật: tên các thẻ là
+// phỏng đoán theo giao diện Studio, thử lần lượt từ cụ thể tới chung.
+const ART_HOSTS = {
+  avatar: ["ytcp-profile-image-upload", "#profile-image-upload", '[id*="profile-image"]', '[id*="avatar"]'],
+  banner: ["ytcp-banner-upload", "#banner-upload", '[id*="banner"]'],
+};
+const ART_DONE_BUTTONS = ["ytcp-image-crop-dialog #done-button", "tp-yt-paper-dialog #done-button", "#done-button"];
+
+/** Đưa một file ảnh vào ô chọn file của một mục (ảnh đại diện / banner) rồi bấm Xong ở hộp cắt ảnh. */
+async function setArtImage(page, kind, file, wait) {
+  let input = null;
+  for (const host of ART_HOSTS[kind]) {
+    const cand = page.locator(`${host} input[type="file"]`).first();
+    if (await cand.count().catch(() => 0)) { input = cand; break; }
+  }
+  if (!input) throw new Error(`không tìm thấy ô tải ${kind === "avatar" ? "ảnh đại diện" : "banner"} trong Studio`);
+  await input.setInputFiles(file, { timeout: T });
+  await wait(3000, 5000);
+  for (const selector of ART_DONE_BUTTONS) {
+    const btn = page.locator(selector).first();
+    if (await btn.isVisible().catch(() => false)) { await btn.click({ timeout: T }); break; }
+  }
+  await wait(2000, 3000);
+}
+
+/**
+ * Thay ảnh đại diện và banner của kênh đang đăng nhập rồi xuất bản.
+ * Ảnh nào hỏng thì bỏ qua ảnh đó; không ảnh nào đặt được thì ném lỗi (người gọi coi là cảnh báo, không phải lỗi tạo kênh).
+ * @param {{ avatar?:string, banner?:string }} art đường dẫn file ảnh đã cắt đúng cỡ
+ * @returns {Promise<{ done:string[], failed:string[] }>}
+ */
+export async function uploadChannelArt(page, art, log, wait = randomDelay) {
+  const id = channelIdFromUrl(page.url());
+  if (id) await page.goto(`https://studio.youtube.com/channel/${id}/editing/profile`, { waitUntil: "domcontentloaded", timeout: 60000 });
+  else {
+    await page.goto("https://studio.youtube.com", { waitUntil: "domcontentloaded", timeout: 60000 });
+    await wait(2000, 3000);
+    await page.click("#menu-paper-icon-item-7", { timeout: T }); // Tuỳ chỉnh kênh
+  }
+  await wait(4000, 6000);
+  const done = [], failed = [];
+  for (const kind of ["banner", "avatar"]) {
+    if (!art || !art[kind]) continue;
+    checkCancelled();
+    try { await setArtImage(page, kind, art[kind], wait); done.push(kind); log(`đã chọn ${kind === "avatar" ? "ảnh đại diện" : "banner"}`); }
+    catch (e) { failed.push(kind); log(`⚠️ ${e.message}`); }
+  }
+  if (!done.length) throw new Error("chưa thay được ảnh nào (giao diện Studio khác với dự tính)");
+  await page.click("#publish-button", { timeout: T });
+  await wait(4000, 6000);
+  return { done, failed };
+}
+
 /**
  * Chạy tạo channel trên các profile. Mỗi phần tử profiles cần: id, name, plan,
  * và `account` (tuỳ chọn): có thì đăng nhập trước nếu profile chưa đăng nhập.

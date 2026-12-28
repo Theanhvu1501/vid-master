@@ -37,6 +37,7 @@
     youtube: null, ytDraft: "", ytBusy: false, ytError: "",
     cfg: null, cfgError: "", cfgBusy: false,
     gpmHost: "", gpmDraft: "", gpmBusy: false, gpmNote: "", gpmOk: null,
+    stock: null, stockDraft: { pexels: "", pixabay: "" }, stockBusy: "", stockError: "",
   };
 
   /** Các ô địa chỉ GPM cũ ở tab khác: chép giá trị chung vào để chúng không lệch nhau. */
@@ -54,7 +55,7 @@
       a.shared.get().catch((e) => ({ ok: false, error: cleanError(e) })),
       a.assistant.getConfig().catch((e) => ({ ok: false, error: cleanError(e) })),
     ]);
-    if (sh && sh.ok) { st.youtube = sh.youtube; st.gpmHost = sh.gpmHost; st.gpmDraft = sh.gpmHost; st.error = ""; syncGpmInputs(sh.gpmHost); }
+    if (sh && sh.ok) { st.stock = sh.stock || null; st.youtube = sh.youtube; st.gpmHost = sh.gpmHost; st.gpmDraft = sh.gpmHost; st.error = ""; syncGpmInputs(sh.gpmHost); }
     else st.error = (sh && sh.error) || "Không đọc được cài đặt chung";
     if (cfg && cfg.ok) { st.cfg = cfg.config; st.cfgError = ""; } else st.cfgError = (cfg && cfg.error) || "Không đọc được cấu hình AI";
     st.loading = false; render();
@@ -168,6 +169,37 @@
     return box;
   }
 
+  // ------------------------------------------------------------------ 4. Kho ảnh miễn phí
+  async function saveStock(provider) {
+    const key = String(st.stockDraft[provider] || "").trim();
+    if (!key || st.stockBusy) return;
+    st.stockBusy = provider; st.stockError = ""; render();
+    const r = await API().shared.setStockKey(provider, key).catch((e) => ({ ok: false, error: cleanError(e) }));
+    st.stockBusy = "";
+    if (r && r.ok) { st.stock = r.stock; st.stockDraft[provider] = ""; toast("Đã lưu khóa " + (provider === "pexels" ? "Pexels" : "Pixabay") + "."); }
+    else st.stockError = (r && r.error) || "Không lưu được khóa";
+    render();
+  }
+  function renderStock() {
+    const box = el("div", { class: "card-section aic-card" }, el("h3", { class: "cv-sec-title", text: "4. Kho ảnh miễn phí (ảnh đại diện và banner cho kênh mới)" }));
+    const s = st.stock || { pexels: { hasKey: false }, pixabay: { hasKey: false } };
+    const row = (provider, label, url) => {
+      const k = s[provider] || { hasKey: false };
+      const where = k.source === "stock" ? "đang dùng khóa nhập ở tab Pexels & Pixabay " : k.source === "shared" ? "đã lưu " : "";
+      const inp = el("input", { type: "password", autocomplete: "off", value: st.stockDraft[provider], disabled: !!st.stockBusy,
+        placeholder: k.hasKey ? where + k.hint + " — dán khóa mới để thay" : "Dán khóa " + label,
+        oninput: (e) => { st.stockDraft[provider] = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); saveStock(provider); } } });
+      return el("label", { class: "form-group" }, el("span", { text: label + " (lấy ở " + url + ")" + (k.hasKey ? " ✓" : "") }),
+        el("div", { class: "aic-inline" }, inp, btn(st.stockBusy === provider ? "Đang thử…" : "Thử và lưu", "btn btn-secondary", { disabled: !!st.stockBusy, onclick: () => saveStock(provider) })));
+    };
+    box.append(el("div", { class: "aic-src" }, row("pexels", "Pexels", "pexels.com/api"), row("pixabay", "Pixabay", "pixabay.com/api/docs")));
+    const any = s.pexels.hasKey || s.pixabay.hasKey;
+    box.append(el("p", { class: "aic-status " + (any ? "ok" : "warn"), text: any ? "Đã có khóa kho ảnh." : "Chưa có khóa nào: kênh mới sẽ không được thay ảnh đại diện và banner." }));
+    if (st.stockError) box.append(el("p", { class: "cv-error", text: st.stockError }));
+    box.append(el("p", { class: "hint", text: "Chỉ cần một trong hai. Nên dùng Pexels: ảnh đủ lớn cho banner. Ảnh ở hai kho này được phép dùng lại tự do, nên gắn lên kênh không dính bản quyền." }));
+    return box;
+  }
+
   function render() {
     const root = st.root; if (!root) return;
     const wrap = el("div", { class: "cv-wrap aic-wrap" });
@@ -177,7 +209,7 @@
     if (st.loading) wrap.append(el("div", { class: "cv-empty" }, el("span", { class: "spinner large" }), el("p", { text: "Đang tải…" })));
     else {
       if (st.error) wrap.append(el("p", { class: "cv-error", text: st.error }));
-      wrap.append(renderYoutube(), renderAi(), renderGpm());
+      wrap.append(renderYoutube(), renderAi(), renderGpm(), renderStock());
     }
     root.replaceChildren(wrap);
   }

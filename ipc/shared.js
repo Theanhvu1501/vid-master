@@ -6,11 +6,12 @@
 import * as shared from "../sheet/shared-settings.js";
 import * as trendApi from "../sheet/trend-api.js";
 import { testGpmConnection } from "../sheet/gpm-client.js";
+import { searchPhotos } from "../sheet/channel-art.js";
 
 export function register(ctx) {
   const { ipcMain, gpmHostOf, loadSheetSettings, saveSheetSettings } = ctx;
   const fail = (err) => ({ ok: false, error: String(err?.message || err) });
-  const state = () => ({ youtube: shared.publicState(), gpmHost: gpmHostOf(loadSheetSettings().gpmHost) });
+  const state = () => ({ youtube: shared.publicState(), stock: shared.publicStockState(), gpmHost: gpmHostOf(loadSheetSettings().gpmHost) });
 
   ipcMain.handle("shared:get", async () => { try { return { ok: true, ...state() }; } catch (err) { return fail(err); } });
 
@@ -29,6 +30,19 @@ export function register(ctx) {
   // Đang mượn key nhập ở chỗ cũ (Video đối thủ / profile Trend) -> chép thành key chung.
   ipcMain.handle("shared:adopt-youtube-key", async () => {
     try { shared.adoptYoutubeApiKey(); return { ok: true, ...state() }; } catch (err) { return fail(err); }
+  });
+
+  // Khóa kho ảnh miễn phí (Pexels / Pixabay) để tải ảnh đại diện + banner cho kênh mới. Thử khóa trước khi lưu.
+  ipcMain.handle("shared:set-stock-key", async (_e, { provider, apiKey } = {}) => {
+    try {
+      const key = typeof apiKey === "string" ? apiKey.trim() : "";
+      if (provider !== "pexels" && provider !== "pixabay") return { ok: false, error: "Kho ảnh không hợp lệ." };
+      if (!key) return { ok: false, error: "Chưa nhập khóa." };
+      const r = await searchPhotos({ query: "cat", orientation: "square", keys: { [provider]: key } });
+      if (r.errors.length) return { ok: false, error: "Khóa không dùng được: " + r.errors[0] };
+      shared.saveShared({ [provider === "pexels" ? "pexelsApiKey" : "pixabayApiKey"]: key });
+      return { ok: true, ...state() };
+    } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("shared:set-gpm-host", async (_e, { gpmHost } = {}) => {

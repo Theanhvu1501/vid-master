@@ -44,6 +44,7 @@ const SCHEMA = {
           description: { type: "string", description: `Mô tả kênh, tối đa ${LIMITS.description} ký tự.` },
           videoDescription: { type: "string", description: `Mô tả mặc định cho video, tối đa ${LIMITS.videoDescription} ký tự.` },
           tags: { type: "string", description: `Từ khóa kênh, cách nhau bằng dấu phẩy, tối đa ${LIMITS.tags} ký tự.` },
+          imageQuery: { type: "string", description: "2 đến 4 từ tiếng Anh để tìm ảnh đại diện và banner hợp chủ đề kênh trên kho ảnh miễn phí, ví dụ \"cute cat\", \"rainy night city\". Chỉ tả cảnh/vật, không tên người, không tên thương hiệu." },
           topic: { type: "string", description: "Một dòng tiếng Việt, tối đa 120 ký tự, nói kênh này làm chủ đề gì (ghi chú nội bộ cho người quản lý, không đưa lên YouTube)." },
         },
         required: ["title", "handles", "description", "videoDescription", "tags"],

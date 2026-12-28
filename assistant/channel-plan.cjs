@@ -28,6 +28,9 @@
     // topic: một dòng nói kênh làm chủ đề gì (để ghi chú trong app). Không bắt buộc, không đưa lên YouTube.
     const topic = str(src.topic).replace(/\s+/g, " ").slice(0, 160);
     if (topic) plan.topic = topic;
+    // imageQuery: từ khóa tiếng Anh để tìm ảnh đại diện/banner trên kho ảnh miễn phí. Không bắt buộc.
+    const imageQuery = str(src.imageQuery).replace(/\s+/g, " ").slice(0, 60);
+    if (imageQuery) plan.imageQuery = imageQuery;
     return plan;
   }
 

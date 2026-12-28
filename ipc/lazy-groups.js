@@ -39,7 +39,7 @@ export const IPC_GROUPS = [
   {
     name: "shared",
     file: "./shared.js",
-    channels: ["shared:get", "shared:set-youtube-key", "shared:adopt-youtube-key", "shared:set-gpm-host", "shared:test-gpm"],
+    channels: ["shared:get", "shared:set-youtube-key", "shared:adopt-youtube-key", "shared:set-gpm-host", "shared:test-gpm", "shared:set-stock-key"],
   },
   {
     name: "assistant",

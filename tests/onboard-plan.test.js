@@ -38,7 +38,9 @@ test("parseInput: bỏ dòng trống và dòng #, chặn email trùng trong ô n
 
 test("normalizeSettings: kẹp về khoảng hợp lệ, max không nhỏ hơn min", () => {
   const s = P.normalizeSettings({ gapMinMin: 50, gapMaxMin: 10, maxPerDay: 0, nurtureDays: 99, addToChannels: 1, templateChannelId: 7 });
-  assert.deepEqual(s, { gapMinMin: 50, gapMaxMin: 50, maxPerDay: 1, nurtureDays: 30, addToChannels: true, templateChannelId: "7" });
+  assert.deepEqual(s, { gapMinMin: 50, gapMaxMin: 50, maxPerDay: 1, nurtureDays: 30, addToChannels: true, templateChannelId: "7", channelArt: true, artSource: "ai", artKeyword: "" });
+  assert.deepEqual([P.normalizeSettings({ artSource: "x" }).artSource, P.normalizeSettings({ artSource: "custom", artKeyword: "  cute   cat " }).artKeyword], ["ai", "cute cat"]);
+  assert.equal(P.normalizeSettings({ channelArt: false }).channelArt, false);
   assert.deepEqual(P.normalizeSettings(null), { ...P.DEFAULT_SETTINGS });
 });
 
@@ -100,4 +102,15 @@ test("publicJob không mang theo secret, bản soạn đầy đủ hay các cờ
   assert.equal(pub.plan, undefined);
   assert.equal(pub.done, undefined);
   assert.equal(JSON.stringify(pub).includes("enc:"), false);
+});
+
+test("artQueries: theo AI, theo tên kênh, hoặc từ khóa tự nhập; luôn có dự phòng và không lặp", () => {
+  const job = { plan: { title: "Quiet Rain Stories", imageQuery: "rainy night", tags: "rain, sleep" } };
+  assert.deepEqual(P.artQueries(job, {}), ["rainy night", "rain", "Quiet Rain Stories", "nature"]);
+  assert.deepEqual(P.artQueries(job, { artSource: "title" }), ["Quiet Rain Stories", "rainy night", "rain", "nature"]);
+  assert.deepEqual(P.artQueries(job, { artSource: "custom", artKeyword: "cute cat, puppy" }, () => 0.99), ["puppy", "rainy night", "rain", "Quiet Rain Stories", "nature"]);
+  assert.equal(P.artQueries(job, { artSource: "custom", artKeyword: "cute cat, puppy" }, () => 0)[0], "cute cat");
+  // chọn tự nhập mà để trống -> dùng từ khóa AI; kênh chưa có nội dung -> vẫn có "nature"
+  assert.equal(P.artQueries(job, { artSource: "custom", artKeyword: " , " })[0], "rainy night");
+  assert.deepEqual(P.artQueries({}, {}), ["nature"]);
 });

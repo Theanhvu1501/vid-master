@@ -49,14 +49,14 @@ const clean = (v) => (typeof v === "string" ? v.trim() : "");
 
 export function loadShared() {
   try {
-    const raw = JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
-    return { youtubeApiKey: clean(raw && raw.youtubeApiKey) };
-  } catch { return { youtubeApiKey: "" }; }
+    const raw = JSON.parse(fs.readFileSync(settingsFile(), "utf8")) || {};
+    return { youtubeApiKey: clean(raw.youtubeApiKey), pexelsApiKey: clean(raw.pexelsApiKey), pixabayApiKey: clean(raw.pixabayApiKey) };
+  } catch { return { youtubeApiKey: "", pexelsApiKey: "", pixabayApiKey: "" }; }
 }
 
 export function saveShared(patch) {
   const next = { ...loadShared() };
-  if (patch && typeof patch.youtubeApiKey === "string") next.youtubeApiKey = patch.youtubeApiKey.trim();
+  for (const k of ["youtubeApiKey", "pexelsApiKey", "pixabayApiKey"]) if (patch && typeof patch[k] === "string") next[k] = patch[k].trim();
   fs.writeFileSync(settingsFile(), JSON.stringify(next, null, 2), "utf8");
   return next;
 }
@@ -76,6 +76,45 @@ export function resolveYoutubeApiKey() {
     if (donor) return { key: clean(donor.apiKey), source: "trend", label: `profile Trend "${donor.name || "không tên"}"` };
   } catch { /* bỏ qua */ }
   return { key: "", source: "", label: "" };
+}
+
+/** Thư mục cấu hình của app (nơi có projects/ và .current-project.json): giống getConfigDir() của electron-main.js. */
+function configDir() {
+  const override = process.env.SHARED_SETTINGS_CONFIG_DIR;
+  if (override) return path.resolve(override);
+  const electronApp = getElectronApp();
+  return electronApp && electronApp.isPackaged ? electronApp.getPath("userData") : process.cwd();
+}
+
+/** Khóa Pexels/Pixabay đã nhập ở tab "Pexels & Pixabay" của project đang mở (chỗ nhập cũ). */
+function legacyStockKeys() {
+  try {
+    const dir = configDir();
+    let name = "default";
+    try { name = JSON.parse(fs.readFileSync(path.join(dir, ".current-project.json"), "utf8")).projectName || "default"; } catch { /* dùng default */ }
+    const sd = JSON.parse(fs.readFileSync(path.join(dir, "projects", `${name}.json`), "utf8"))?.settings?.stockDownload || {};
+    return { pexels: clean(sd.pexelsApiKey), pixabay: clean(sd.pixabayApiKey) };
+  } catch { return { pexels: "", pixabay: "" }; }
+}
+
+/**
+ * Khóa kho ảnh miễn phí (Pexels, Pixabay) để tải ảnh đại diện/banner cho kênh.
+ * Ưu tiên khóa ở Cài đặt chung, không có thì mượn khóa đã nhập ở tab Pexels & Pixabay.
+ * @returns {{ pexels:string, pixabay:string, pexelsSource:string, pixabaySource:string }}
+ */
+export function resolveStockKeys() {
+  const s = loadShared(), old = legacyStockKeys();
+  const pick = (own, legacy) => (own ? [own, "shared"] : legacy ? [legacy, "stock"] : ["", ""]);
+  const [pexels, pexelsSource] = pick(s.pexelsApiKey, old.pexels);
+  const [pixabay, pixabaySource] = pick(s.pixabayApiKey, old.pixabay);
+  return { pexels, pixabay, pexelsSource, pixabaySource };
+}
+
+/** Trạng thái khóa kho ảnh để gửi xuống giao diện (không có khóa). */
+export function publicStockState() {
+  const k = resolveStockKeys();
+  const one = (key, source) => ({ hasKey: !!key, source, hint: key ? "…" + key.slice(-4) : "" });
+  return { pexels: one(k.pexels, k.pexelsSource), pixabay: one(k.pixabay, k.pixabaySource) };
 }
 
 /** Trạng thái an toàn để gửi xuống giao diện (không có key). */

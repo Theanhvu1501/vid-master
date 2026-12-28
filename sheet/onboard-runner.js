@@ -59,6 +59,17 @@ export async function runCreate(job, ctx) {
       log(`${tag} AI đặt tên kênh: ${job.plan.title}`);
     }
 
+    // Ảnh kênh là việc PHỤ: không có khóa, không tìm được ảnh hay Studio không nhận thì chỉ ghi chú lại,
+    // kênh vẫn được coi là tạo xong.
+    let art = null;
+    if (settings.channelArt && !job.done.art && !job.done.setup) {
+      try {
+        log(`${tag} tìm ảnh đại diện và banner…`);
+        art = await deps.prepareArt(job);
+        job.artNote = ""; save();
+      } catch (e) { job.artNote = "chưa có ảnh kênh: " + errText(e); save(); log(`${tag} ⚠️ ${job.artNote}`); }
+    }
+
     if (!job.done.setup) {
       const r = await deps.withBrowser({ id: job.gpmProfileId, name: job.profileName }, async (page, plog) => {
         if (!job.done.login) {
@@ -72,7 +83,17 @@ export async function runCreate(job, ctx) {
           job.done.channel = true; save();
         }
         step("setup");
-        return deps.setupChannel(page, job.plan, plog);
+        const res = await deps.setupChannel(page, job.plan, plog);
+        if (art) {
+          step("art");
+          try {
+            const a = await deps.uploadArt(page, art, plog);
+            job.done.art = true;
+            job.artNote = a && a.failed && a.failed.length ? "chưa thay được: " + a.failed.map((k) => (k === "avatar" ? "ảnh đại diện" : "banner")).join(", ") : "";
+          } catch (e) { job.artNote = "chưa thay được ảnh kênh: " + errText(e); plog(`⚠️ ${job.artNote}`); }
+          save();
+        }
+        return res;
       });
       job.channelId = (r && r.channelId) || ""; job.handle = (r && r.handle) || "";
       job.done.setup = true; save();

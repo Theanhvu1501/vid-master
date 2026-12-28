@@ -85,8 +85,9 @@
       item(c.ai.ok, c.ai.ok ? "Nguồn AI: " + c.ai.name : "Nguồn AI: " + (c.ai.error || "chưa cấu hình")),
       item(c.youtube.ok, c.youtube.ok ? "YouTube API key" : "Chưa có YouTube API key"),
     ];
+    if (c.art && c.art.wanted) items.push(item(c.art.ok, c.art.ok ? "Kho ảnh (Pexels/Pixabay)" : "Chưa có khóa kho ảnh: kênh mới sẽ không được thay ảnh"));
     if (!c.crypto.ok) items.push(item(false, "Máy này không mã hóa được dữ liệu nên không lưu được mật khẩu"));
-    box.append(el("div", { class: "onb-checks" }, items, (!c.gpm.ok || !c.ai.ok || !c.youtube.ok) ? btn("Mở Cài đặt chung", "btn btn-secondary aic-mini", { onclick: openShared }) : null));
+    box.append(el("div", { class: "onb-checks" }, items, (!c.gpm.ok || !c.ai.ok || !c.youtube.ok || (c.art && c.art.wanted && !c.art.ok)) ? btn("Mở Cài đặt chung", "btn btn-secondary aic-mini", { onclick: openShared }) : null));
   }
   const ready = () => !!(st.checks && st.checks.gpm.ok && st.checks.ai.ok && st.checks.youtube.ok && st.checks.crypto.ok);
 
@@ -154,6 +155,17 @@
       num("Treo nuôi sau khi tạo (ngày)", "nurtureDays", "Mỗi ngày một phiên xem video của kênh đối thủ. 0 = không nuôi.")));
     card.append(el("p", { class: "hint", text: "App không tạo đồng loạt: mỗi tài khoản bắt đầu cách tài khoản trước một khoảng ngẫu nhiên trong khoảng trên, và mỗi ngày không quá số đã đặt. Phiên nuôi dùng cài đặt của tab Nuôi kênh (số video, thời gian xem, like)." }));
 
+    card.append(el("div", { class: "onb-addrow" }, ...[
+      el("label", { class: "onb-check" },
+        el("input", { type: "checkbox", checked: s.channelArt, onchange: async (e) => { await saveSettings({ channelArt: e.target.checked }); const c = await API().onboard.check().catch(() => null); if (c && c.ok) { st.checks = c.checks; renderChecks(); } } }),
+        el("span", { text: "Tự tải ảnh đại diện và banner (Pexels / Pixabay) rồi gắn lên kênh. Tìm ảnh theo:" })),
+      el("select", { disabled: !s.channelArt, "aria-label": "Tìm ảnh theo", onchange: (e) => saveSettings({ artSource: e.target.value }) },
+        ...[["ai", "từ khóa AI đề xuất theo chủ đề"], ["title", "tên kênh mới"], ["custom", "từ khóa tôi tự nhập"]].map(([v, t]) => el("option", { value: v, text: t, selected: s.artSource === v }))),
+      s.artSource === "custom" ? el("input", { type: "text", class: "onb-artkw", disabled: !s.channelArt, value: s.artKeyword, maxlength: "200",
+        placeholder: "vd: cute cat, puppy, kitten", onchange: (e) => saveSettings({ artKeyword: e.target.value }) }) : null].filter(Boolean)));
+    if (s.channelArt && s.artSource === "custom") card.append(el("p", { class: s.artKeyword ? "hint" : "aic-status warn",
+      text: s.artKeyword ? "Nhiều từ khóa thì cách nhau bằng dấu phẩy, mỗi kênh lấy ngẫu nhiên một cái. Nên viết tiếng Anh để ra nhiều ảnh." : "Chưa nhập từ khóa: app sẽ tạm dùng từ khóa AI đề xuất." }));
+    if (s.channelArt && s.artSource === "title") card.append(el("p", { class: "hint", text: "Tên kênh không ra ảnh (hay gặp với tên tiếng Nhật, tên riêng) thì app tự chuyển sang từ khóa AI đề xuất." }));
     const tplSel = el("select", { disabled: !s.addToChannels, onchange: (e) => saveSettings({ templateChannelId: e.target.value }) },
       el("option", { value: "", text: "— chọn kênh mẫu —" }),
       st.channels.map((c) => el("option", { value: String(c.id), selected: String(c.id) === String(s.templateChannelId), text: c.name })));
@@ -179,6 +191,8 @@
     kids.push(el("span", { class: cls, text }));
     if (j.status === "nurturing") kids.push(el("div", { class: "cv-muted", text: "đã nuôi " + j.nurtureDone + "/" + j.nurtureTotal + (j.nextNurtureAt ? " · phiên kế " + fmtWhen(j.nextNurtureAt) : "") }));
     if (j.error) kids.push(el("div", { class: "cv-error onb-err", text: j.error }));
+    if (j.artNote) kids.push(el("div", { class: "cv-muted onb-err", text: "ảnh kênh: " + j.artNote }));
+    else if (j.artDone) kids.push(el("div", { class: "cv-muted", text: "đã thay ảnh đại diện và banner" }));
     if (j.note && !j.error) kids.push(el("div", { class: "cv-muted", text: j.note }));
     if (j.status === "done") {
       if (j.appChannelName) kids.push(el("div", { class: "cv-muted", text: "đã vào Kênh: " + j.appChannelName }));
