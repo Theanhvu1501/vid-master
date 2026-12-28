@@ -839,19 +839,23 @@
     };
     const px = field("ccu-man-proxy", "Hạn proxy", m.proxyExpiresAt);
     const sc = field("ccu-man-sched", c.monetized ? "Lịch tới ngày (BKT)" : "Lịch tới ngày", m.scheduledUntil);
+    const noteInp = el("textarea", { id: "ccu-man-note", rows: "2", maxlength: "300", placeholder: "vd: truyện audio Nhật, làm theo kênh @abc" });
+    noteInp.value = m.note || "";
+    const noteNode = el("div", { class: "ccm-field ccm-note" }, el("label", { for: "ccu-man-note", text: "Ghi chú (chủ đề, làm theo kênh nào…)" }), noteInp);
     const msg = el("div", { class: "ccm-msg", text: "Hạn proxy nhập tay thay số tra tự động · “Lịch tới” lấy ngày xa hơn giữa số nhập tay và số app tự ghi." });
     const btn = el("button", { type: "button", class: "btn btn-primary ccm-save", text: "Lưu" });
     btn.addEventListener("click", async () => {
       if (!api() || !api().channelsManualSet) { msg.textContent = "Phiên bản app không hỗ trợ."; return; }
       btn.disabled = true; btn.textContent = "Đang lưu…";
-      const r = await api().channelsManualSet(c.id, { proxyExpiresAt: px.input.value, scheduledUntil: sc.input.value }).catch((e) => ({ ok: false, error: e.message }));
+      const r = await api().channelsManualSet(c.id, { proxyExpiresAt: px.input.value, scheduledUntil: sc.input.value, note: noteInp.value }).catch((e) => ({ ok: false, error: e.message }));
       btn.disabled = false; btn.textContent = "Lưu";
-      if (r && r.ok) { msg.className = "ccm-msg ok"; msg.textContent = "✓ Đã lưu"; note("Đã lưu hạn proxy / lịch tới nhập tay", { kind: "success" }); }
+      if (r && r.ok) { msg.className = "ccm-msg ok"; msg.textContent = "✓ Đã lưu"; note("Đã lưu ghi chú và ngày nhập tay", { kind: "success" }); }
       else { msg.className = "ccm-msg err"; msg.textContent = "Không lưu được: " + ((r && r.error) || "lỗi"); }
     });
     return el("div", { class: "ccm" + (c.monetized ? " bkt" : "") },
       el("div", { class: "ccm-head" }, el("span", { class: "ccm-title", text: "📌 Theo dõi nhập tay" }), el("span", { class: "ccm-chip", text: "lưu trên máy này" })),
       el("div", { class: "ccm-grid" }, px.node, sc.node),
+      noteNode,
       el("div", { class: "ccm-foot" }, msg, btn));
   }
 

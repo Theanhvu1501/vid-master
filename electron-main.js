@@ -49,6 +49,7 @@ import { pickClipStart } from "./sheet/test-render-channel.js";
 // Trend Research
 import * as trendStore from "./sheet/trend-store.js";
 import { resolveYoutubeApiKey } from "./sheet/shared-settings.js";
+import { ensureChannelFolders } from "./sheet/channel-folders.js";
 import * as trendApi from "./sheet/trend-api.js";
 import { createQuotaTracker } from "./sheet/yt-quota.js";
 import { startScheduler, stopScheduler } from "./sheet/trend-scheduler.js";
@@ -2379,7 +2380,13 @@ const cfgCall = (fn) => async (e, args = {}) => {
     return { ok: true, ...(await fn(args)) };
   } catch (err) { return cfgFail(err); }
 };
-ipcMain.handle("channels:create", cfgCall(async ({ body }) => ({ channel: await webStore().createChannelConfig(body) })));
+// Tạo kênh xong thì tạo luôn thư mục của kênh trên máy (kể cả backgrounds). Tạo thư mục hỏng không làm hỏng việc tạo kênh.
+ipcMain.handle("channels:create", cfgCall(async ({ body }) => {
+  const channel = await webStore().createChannelConfig(body);
+  let folders = null;
+  try { folders = ensureChannelFolders(loadSheetSettings().channelsRoot, channel?.name || body?.name); } catch (e) { folders = { ok: false, error: String(e?.message || e) }; }
+  return { channel, folders };
+}));
 ipcMain.handle("channels:delete", cfgCall(async ({ id }) => { await webStore().deleteChannelConfig(Number(id)); return {}; }));
 // Chọn file Excel rồi gửi lên server xem trước/áp dụng. Server cắt cột tài khoản và user/mật khẩu proxy trước khi xử lý.
 ipcMain.handle("channels:import-pick", async () => {

@@ -29,6 +29,9 @@ import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment } from 
 import * as store from "../sheet/onboard-store.js";
 import { runCreate, runNurtureSession, finalize, RetryLater } from "../sheet/onboard-runner.js";
 import { getAssistantService } from "../assistant/service.js";
+import { createManualStore } from "../sheet/channel-manual.js";
+import { ensureChannelFolders } from "../sheet/channel-folders.js";
+import path from "path";
 
 const nodeRequire = createRequire(import.meta.url);
 const Plan = nodeRequire("../sheet/onboard-plan.cjs");
@@ -40,7 +43,7 @@ const TICK_MS = 15000;
 const MAX_LOG = 400;
 
 export function register(ctx) {
-  const { ipcMain, gpmHostOf, loadSheetSettings, webConfigured, webStore } = ctx;
+  const { ipcMain, getConfigDir, gpmHostOf, loadSheetSettings, webConfigured, webStore } = ctx;
   const svc = getAssistantService(ctx);
   const box = {
     available: () => safeStorage.isEncryptionAvailable(),
@@ -190,6 +193,13 @@ export function register(ctx) {
     } finally { nurtureAbort = null; }
   }
 
+  /** Ghi chú của kênh mới: chủ đề do AI viết + làm theo kênh đối thủ nào. */
+  function channelNote(job) {
+    const h = String(job.competitorHandle || "").replace(/^@/, "");
+    const from = job.competitorTitle || (h ? "@" + h : "");
+    return [job.plan && job.plan.topic, from ? "Theo kênh: " + from + (h && job.competitorTitle ? " (@" + h + ")" : "") : ""].filter(Boolean).join(" · ");
+  }
+
   /** Thêm kênh vừa tạo vào danh sách Kênh: sao cấu hình từ kênh mẫu, gắn profile + kênh nguồn, bật đăng. */
   async function addToChannels(job, settings) {
     if (!webConfigured()) throw new Error("chưa đăng nhập tài khoản app");
@@ -201,7 +211,16 @@ export function register(ctx) {
     if (channels.some((c) => String(c.gpmProfileId || "") === String(job.gpmProfileId))) throw new Error("profile này đã được gắn với một kênh trong app");
     const name = ChannelPlan.uniqueName(job.plan.title, channels.map((c) => c.name));
     const body = ChannelPlan.buildChannelBody({ cloneBody: ChannelClone.buildCloneBody(tpl, name), name, profileId: job.gpmProfileId, channelId: job.channelId, sourceHandle: job.competitorHandle, enable: true });
-    await webStore().createChannelConfig(body);
+    const created = await webStore().createChannelConfig(body);
+    // Hai việc phụ dưới đây hỏng thì chỉ báo ra log: kênh đã vào danh sách rồi, không được coi là thêm hỏng.
+    const tag = `[${job.email}]`;
+    const fo = ensureChannelFolders(loadSheetSettings().channelsRoot, name);
+    if (fo.ok) log(`${tag} thư mục kênh: ${fo.dir}`); else log(`${tag} ⚠️ chưa tạo được thư mục kênh: ${fo.error}`);
+    try {
+      const note = channelNote(job);
+      const r = created && created.id ? createManualStore(path.join(getConfigDir(), ".channel-manual.json")).set(created.id, { note }) : { ok: false, error: "server không trả ID kênh" };
+      if (!r.ok) log(`${tag} ⚠️ chưa ghi được ghi chú kênh: ${r.error}`);
+    } catch (e) { log(`${tag} ⚠️ chưa ghi được ghi chú kênh: ${String(e?.message || e).split("\n")[0]}`); }
     try { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("channels:changed"); } catch { /* bỏ qua */ }
     return { name };
   }

@@ -44,6 +44,7 @@ const SCHEMA = {
           description: { type: "string", description: `Mô tả kênh, tối đa ${LIMITS.description} ký tự.` },
           videoDescription: { type: "string", description: `Mô tả mặc định cho video, tối đa ${LIMITS.videoDescription} ký tự.` },
           tags: { type: "string", description: `Từ khóa kênh, cách nhau bằng dấu phẩy, tối đa ${LIMITS.tags} ký tự.` },
+          topic: { type: "string", description: "Một dòng tiếng Việt, tối đa 120 ký tự, nói kênh này làm chủ đề gì (ghi chú nội bộ cho người quản lý, không đưa lên YouTube)." },
         },
         required: ["title", "handles", "description", "videoDescription", "tags"],
       },

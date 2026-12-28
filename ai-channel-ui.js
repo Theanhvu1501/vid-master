@@ -365,6 +365,11 @@
     const name = CP().uniqueName(r.plan.title, st.channels.map((c) => c.name));
     const body = CP().buildChannelBody({ cloneBody: window.ChannelClone.buildCloneBody(tpl, name), name, profileId: r.profileId, channelId: r.channelId, sourceHandle: comp && comp.handle, enable: st.enableNow });
     const res = await API().sheet.channelsCreate(body).catch((e) => ({ ok: false, error: cleanError(e) }));
+    if (res && res.ok && res.channel && res.channel.id && API().sheet.channelsManualSet) {
+      const h = String((comp && comp.handle) || "").replace(/^@/, "");
+      const note = [r.plan.topic, comp ? "Theo kênh: " + (comp.title || "@" + h) + (h && comp.title ? " (@" + h + ")" : "") : ""].filter(Boolean).join(" · ");
+      if (note) await API().sheet.channelsManualSet(res.channel.id, { note }).catch(() => null); // ghi chú hỏng không làm hỏng việc thêm kênh
+    }
     if (res && res.ok) { r.added = "ok"; r.addMsg = ""; st.channels.push(res.channel && res.channel.name ? res.channel : { id: 0, name, gpmProfileId: r.profileId }); }
     else { r.added = "error"; r.addMsg = (res && res.error) || "server từ chối"; }
     render();

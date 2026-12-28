@@ -75,6 +75,9 @@
 
 /* Tab "Tạo kênh tự động" (onboard-ui.js) và "Cài đặt chung" (shared-settings-ui.js) */
 .aic-wrap input[type="number"] { width: 100%; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
+.cv-note { color: var(--text-muted); max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ccm-note { margin-top: 10px; }
+.ccm-note textarea { width: 100%; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); resize: vertical; }
 .onb-checks { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .onb-input { font-family: ui-monospace, Consolas, monospace !important; font-size: 12px !important; line-height: 1.6; resize: vertical; min-height: 120px; white-space: pre; overflow-x: auto; }
 .onb-preview { margin-top: 8px; }

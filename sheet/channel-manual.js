@@ -1,6 +1,7 @@
 // Thông tin kênh NHẬP TAY, lưu riêng trên máy này (không lên web):
 //   - proxyExpiresAt: hạn proxy (khi nhà cung cấp không tra được, hoặc tra sai)
 //   - scheduledUntil: đã lên lịch tới ngày nào (kênh BKT lên lịch bằng tay nên app không tự biết)
+//   - note: ghi chú tự do về kênh (chủ đề, làm theo kênh đối thủ nào...), tối đa 300 ký tự
 // Khoá theo ID kênh trên web (đổi tên kênh không mất dữ liệu). Ngày lưu dạng "YYYY-MM-DD".
 
 import fs from "fs";
@@ -49,13 +50,17 @@ export function applyManualSchedule(c, m) {
   return c;
 }
 
+export const NOTE_MAX = 300;
+/** Ghi chú: gộp khoảng trắng, cắt còn NOTE_MAX ký tự. */
+export const normNote = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, NOTE_MAX);
+
 export function createManualStore(file) {
   const load = () => { try { const o = JSON.parse(fs.readFileSync(file, "utf-8")); return o && typeof o === "object" ? o : {}; } catch { return {}; } };
   const save = (o) => fs.writeFileSync(file, JSON.stringify(o, null, 2), "utf-8");
   return {
     all: load,
     get: (id) => load()[String(id)] || {},
-    /** patch: { proxyExpiresAt?, scheduledUntil? } — "" để xoá. Trả { ok, value } hoặc { ok:false, error }. */
+    /** patch: { proxyExpiresAt?, scheduledUntil?, note? } — "" để xoá. Trả { ok, value } hoặc { ok:false, error }. */
     set(id, patch = {}) {
       const key = String(id ?? "").trim();
       if (!key || key === "0") return { ok: false, error: "Thiếu ID kênh" };
@@ -67,6 +72,7 @@ export function createManualStore(file) {
         if (v === null) return { ok: false, error: `Ngày không hợp lệ: ${patch[k]}` };
         if (v) cur[k] = v; else delete cur[k];
       }
+      if ("note" in patch) { const n = normNote(patch.note); if (n) cur.note = n; else delete cur.note; }
       if (Object.keys(cur).length) all[key] = cur; else delete all[key];
       save(all);
       return { ok: true, value: cur };

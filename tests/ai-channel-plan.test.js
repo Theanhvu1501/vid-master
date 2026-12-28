@@ -12,6 +12,18 @@ test("normalizePlan: cắt khoảng trắng, bỏ @ ở handle, nhận tag dạn
   assert.deepEqual(p, { title: "A B", handles: ["abc", "def"], description: "", videoDescription: "", tags: "x, y" });
 });
 
+test("normalizePlan: topic chỉ có mặt khi AI viết, gộp khoảng trắng và cắt còn 160 ký tự", () => {
+  assert.equal("topic" in CP.normalizePlan({ title: "A" }), false);
+  assert.equal(CP.normalizePlan({ title: "A", topic: "  truyện \n audio  " }).topic, "truyện audio");
+  assert.equal(CP.normalizePlan({ title: "A", topic: "x".repeat(500) }).topic.length, 160);
+});
+
+test("uniqueName: bỏ ký tự Windows cấm vì tên kênh cũng là tên thư mục", () => {
+  assert.equal(CP.uniqueName('Truyện: "Đêm" / Mưa? ', []), "Truyện Đêm Mưa");
+  assert.equal(CP.uniqueName("Kênh A.", ["kênh a"]), "Kênh A 2");
+  assert.equal(CP.uniqueName(' <>|*. ', []), "kenh");
+});
+
 test("normalizePlan: đầu vào rác không ném lỗi", () => {
   assert.deepEqual(CP.normalizePlan(null).handles, []);
   assert.deepEqual(CP.normalizePlan("x").title, "");

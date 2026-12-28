@@ -24,7 +24,11 @@
     let handles = Array.isArray(src.handles) ? src.handles : (src.handle ? [src.handle] : []);
     handles = handles.map(cleanHandle).filter(Boolean);
     const tags = Array.isArray(src.tags) ? src.tags.map(str).filter(Boolean).join(", ") : str(src.tags);
-    return { title: str(src.title), handles, description: str(src.description), videoDescription: str(src.videoDescription), tags };
+    const plan = { title: str(src.title), handles, description: str(src.description), videoDescription: str(src.videoDescription), tags };
+    // topic: một dòng nói kênh làm chủ đề gì (để ghi chú trong app). Không bắt buộc, không đưa lên YouTube.
+    const topic = str(src.topic).replace(/\s+/g, " ").slice(0, 160);
+    if (topic) plan.topic = topic;
+    return plan;
   }
 
   /** Lỗi của MỘT bản (mảng câu tiếng Việt, rỗng = hợp lệ). `taken` = tên/handle không được trùng. */
@@ -84,7 +88,8 @@
   /** Tên kênh trong app: không trùng (không phân biệt hoa thường), tối đa 60 ký tự. Trùng thì thêm " 2", " 3"... */
   function uniqueName(base, takenNames) {
     const taken = new Set(Array.from(takenNames || [], low));
-    const rootName = str(base) || "kenh";
+    // Tên kênh trong app cũng là tên thư mục trên máy: bỏ ký tự Windows cấm và dấu chấm/khoảng trắng ở cuối.
+    const rootName = str(base).replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").replace(/[. ]+$/, "").trim() || "kenh";
     const make = (suffix) => rootName.slice(0, Math.max(1, MAX_CHANNEL_NAME - suffix.length)).trimEnd() + suffix;
     let name = make("");
     for (let i = 2; taken.has(name.toLowerCase()) && i < 10000; i++) name = make(" " + i);

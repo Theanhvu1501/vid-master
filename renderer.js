@@ -5055,7 +5055,9 @@ async function runConcat() {
     const warn = document.createElement("span"); warn.className = "cv-warn"; warn.style.display = "none";
     nm.append(strong, warn);
     const sub = document.createElement("div"); sub.className = "cv-sub";
-    tdName.append(nm, sub);
+    // Ghi chú của kênh (chủ đề, làm theo kênh nào) — lưu trên máy này, sửa trong form kênh.
+    const noteLine = document.createElement("div"); noteLine.className = "cv-sub cv-note"; noteLine.style.display = "none";
+    tdName.append(nm, sub, noteLine);
     const tdOn = document.createElement("td");
     const sw = document.createElement("button"); sw.type = "button"; sw.className = "cv-switch"; sw.setAttribute("role", "switch");
     sw.appendChild(document.createElement("i")); tdOn.append(sw);
@@ -5067,7 +5069,7 @@ async function runConcat() {
     tr.addEventListener("click", (e) => { if (e.target.closest(".cv-switch")) return; selectChannel(c.name); });
     tr.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && !e.target.closest(".cv-switch")) { e.preventDefault(); selectChannel(c.name); } });
     sw.addEventListener("click", (e) => { e.stopPropagation(); toggleEnabled(c); });
-    c.row = { tr, strong, warn, sub, sw, tdPx, tdToday, tdErr, tdTot };
+    c.row = { tr, strong, warn, sub, noteLine, sw, tdPx, tdToday, tdErr, tdTot };
     return tr;
   }
 
@@ -5623,6 +5625,8 @@ async function runConcat() {
     const act = activityText(c);
     sub.textContent = (wc?.renderMode ? (wc.renderMode + " · ") : "") + (act.busy || act.err ? act.text : (wc?.uploadEnabled === false ? "chỉ render" : "tự upload"));
     sub.style.color = act.err ? "var(--accent-danger)" : "";
+    const chNote = String(wc?.manual?.note || "");
+    if (c.row.noteLine) { c.row.noteLine.textContent = chNote ? "📝 " + chNote : ""; c.row.noteLine.title = chNote; c.row.noteLine.style.display = chNote ? "" : "none"; }
     const nw = wc?.warnings?.length || 0;
     warn.style.display = nw ? "" : "none"; warn.textContent = nw ? "⚠ " + nw : "";
     warn.title = nw ? wc.warnings.map((x) => x.message).join(String.fromCharCode(10)) : "";
