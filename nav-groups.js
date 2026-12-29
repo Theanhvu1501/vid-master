@@ -84,7 +84,7 @@
     const rich = items.some((x) => x.it.desc) && !!g.lead; // nhóm có lời "khi nào dùng": tab con dạng thẻ 2 dòng
     bar.className = "nav-subbar" + (rich ? " nav-subbar-rich" : "");
     bar.setAttribute("aria-label", g.label);
-    const kids = [];
+    const kids = [el("div", "nav-sub-title", g.label)];
     if (g.lead) kids.push(el("span", "nav-sub-lead", g.lead));
     const list = el("div", "nav-sub-list");
     for (const { it, b } of items) {
@@ -92,10 +92,10 @@
       const s = el("button", "nav-sub" + (on ? " active" : "")); s.type = "button";
       if (on) s.setAttribute("aria-current", "page");
       const lab = el("span", "nav-sub-label", it.label);
-      if (rich && it.aka) lab.append(el("span", "nav-sub-aka", it.aka));
       s.append(lab);
-      if (rich && it.desc) s.append(el("span", "nav-sub-desc", it.desc));
-      else if (it.desc) s.title = it.desc;
+      // Mô tả và tên cũ luôn có trong DOM; cửa sổ hẹp (thanh ngang) thì CSS ẩn bớt, khi đó vẫn xem được qua title.
+      if (it.aka) s.append(el("span", "nav-sub-aka", "Tên cũ: " + it.aka));
+      if (it.desc) { s.append(el("span", "nav-sub-desc", it.desc)); s.title = it.desc; }
       s.addEventListener("click", () => { if (!on) b.click(); });
       list.append(s);
     }

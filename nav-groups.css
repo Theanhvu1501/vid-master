@@ -34,34 +34,45 @@ html[data-theme="light"] .nav-hub.active::before { left: -8px; width: 3px; heigh
 html[data-theme="light"] .nav-hub:focus-visible { outline-color: #60A5FA; }
 html[data-theme="light"] .tabs.nav-merged { padding-top: 12px; }
 
-/* ---------- thanh tab con ---------- */
+/* ---------- cột trang con ----------
+   Cửa sổ rộng (từ 1280px): cột dọc nằm giữa menu và nội dung, mỗi trang con một dòng có tên + mô tả.
+   Cửa sổ hẹp: thu lại thành một hàng tab ngang phía trên nội dung (xem @media ở cuối). */
+.content-col { flex-direction: row; }
 .nav-subbar {
-  flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 8px var(--space-2xl) 0;
-  background: var(--bg-primary); border-bottom: 1px solid var(--border-default);
+  flex-shrink: 0; width: 268px; display: flex; flex-direction: column; gap: 4px; padding: 20px 12px; overflow-y: auto;
+  background: var(--bg-secondary); border-right: 1px solid var(--border-default);
 }
 .nav-subbar[hidden] { display: none; }
-html[data-theme="light"] .nav-subbar { padding: 8px 20px 0; background: #fff; }
-.nav-sub-list { display: flex; gap: 4px; min-width: 0; flex-wrap: wrap; }
+html[data-theme="light"] .nav-subbar { background: #fff; }
+.nav-sub-title { padding: 0 10px; font-size: 16px; font-weight: 700; color: var(--text-primary); }
+.nav-sub-lead { padding: 0 10px; font-size: 12.5px; color: var(--text-muted); }
+.nav-sub-list { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
 .nav-sub {
-  padding: 8px 14px 9px; font: inherit; font-size: 13.5px; color: var(--text-secondary); cursor: pointer; white-space: nowrap;
-  background: none; border: none; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; margin-bottom: -1px;
+  display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 10px 12px; text-align: left; cursor: pointer;
+  font: inherit; color: var(--text-secondary); background: none; border: none; border-radius: 8px; position: relative;
 }
-.nav-sub:hover { color: var(--text-primary); background: var(--bg-hover); }
-.nav-sub.active { color: var(--text-primary); font-weight: 600; border-bottom-color: var(--accent-brand); cursor: default; }
-.nav-sub.active:hover { background: none; }
+.nav-sub:hover { background: var(--bg-hover); color: var(--text-primary); }
+.nav-sub.active { background: var(--bg-tertiary); cursor: default; }
+.nav-sub.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent-brand); }
+.nav-sub-label { font-size: 14px; font-weight: 500; color: var(--text-primary); }
+.nav-sub.active .nav-sub-label { font-weight: 700; }
+.nav-sub-aka { font-size: 11.5px; color: var(--text-muted); }
+.nav-sub-desc { font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
+html[data-theme="light"] .nav-sub.active { background: #EEF4FF; }
+html[data-theme="light"] .nav-sub.active::before { background: #2563EB; }
 
-/* Nhóm cần giải thích "khi nào dùng" (Tạo kênh): mỗi lựa chọn là một thẻ có tên + mô tả, đặt cạnh nhau để so sánh */
-.nav-subbar-rich { flex-direction: column; align-items: stretch; gap: 8px; padding-top: 12px; padding-bottom: 12px; }
-.nav-sub-lead { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
-.nav-subbar-rich .nav-sub-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-.nav-subbar-rich .nav-sub {
-  display: flex; flex-direction: column; gap: 3px; text-align: left; white-space: normal; padding: 10px 12px; margin: 0;
-  border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-secondary);
+/* Nội dung các trang dạng biểu mẫu không kéo giãn hết màn hình rộng: ô nhập dài 2000px rất khó đọc.
+   Các trang dạng bảng (Thống kê, Kênh, Mẻ, Trend, Đối thủ, Nuôi kênh) và trình dựng Bố cục vẫn dùng hết bề ngang. */
+#onboard, #ai-channel, #automation, #download, #stock-download, #get-url, #twitch, #render, #video-snow, #bg-video,
+#veo3-image, #trim, #cut-bg, #concat, #thumb, #normalize, #shared-settings { max-width: 1320px; }
+
+@media (max-width: 1279px) {
+  .content-col { flex-direction: column; }
+  .nav-subbar { width: auto; flex-direction: row; align-items: center; gap: 12px; padding: 6px 16px 0; overflow: visible; border-right: 0; border-bottom: 1px solid var(--border-default); }
+  .nav-sub-title, .nav-sub-lead, .nav-sub-aka, .nav-sub-desc { display: none; }
+  .nav-sub-list { flex-direction: row; flex-wrap: wrap; gap: 4px; margin-top: 0; }
+  .nav-sub { width: auto; padding: 8px 14px 9px; white-space: nowrap; border-radius: 6px 6px 0 0; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .nav-sub.active, html[data-theme="light"] .nav-sub.active { background: none; border-bottom-color: var(--accent-brand); }
+  html[data-theme="light"] .nav-sub.active { border-bottom-color: #2563EB; }
+  .nav-sub.active::before { display: none; }
 }
-.nav-subbar-rich .nav-sub:hover { border-color: var(--accent-brand); background: var(--bg-hover); }
-.nav-subbar-rich .nav-sub.active { border-color: var(--accent-brand); box-shadow: inset 0 0 0 1px var(--accent-brand); background: var(--bg-tertiary); }
-.nav-sub-label { font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
-.nav-sub-aka { margin-left: 8px; font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
-.nav-sub-desc { font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
-html[data-theme="light"] .nav-subbar-rich .nav-sub { background: #fff; }
-html[data-theme="light"] .nav-subbar-rich .nav-sub.active { background: #F0F6FF; }
