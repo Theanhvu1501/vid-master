@@ -171,7 +171,7 @@
       el("label", { class: "onb-check" },
         el("input", { type: "checkbox", checked: s.poolProxy, onchange: (e) => saveSettings({ poolProxy: e.target.checked }) }),
         el("span", { text: "Dòng không ghi proxy thì lấy một proxy còn trống trong kho proxy chung (còn " + pool.free + "/" + pool.total + ")" })),
-      btn("Mở kho proxy", "btn btn-secondary aic-mini", { onclick: openShared })));
+      btn("Mở kho proxy", "btn btn-secondary aic-mini", { onclick: () => { if (typeof window.openProxyPool === "function") window.openProxyPool(); else openShared(); } })));
     if (s.poolProxy && !pool.free) card.append(el("p", { class: "aic-status warn", text: "Kho proxy chung không còn proxy trống: tài khoản không ghi proxy sẽ dùng mạng của máy này." }));
     const bgNum = (label, key, hint) => el("label", { class: "form-group onb-bgnum", title: hint || "" }, el("span", { text: label }),
       el("input", { type: "number", min: "1", value: s[key], disabled: !s.autoBackgrounds, onchange: (e) => saveSettings({ [key]: e.target.value }) }));

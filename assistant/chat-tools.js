@@ -50,7 +50,7 @@ function channelBrief(c) {
 export const TABS = {
   "channel-stats": "Thống kê kênh", "sheet-watch": "Kênh", batches: "Mẻ", "trend-research": "Nghiên cứu Trend", "competitor-video": "Video đối thủ",
   download: "Tải video", twitch: "Twitch", onboard: "Tạo kênh tự động", "ai-channel": "Tạo kênh bằng AI",
-  "channel-nurture": "Nuôi kênh", "shared-settings": "Cài đặt chung",
+  "channel-nurture": "Nuôi kênh", "shared-settings": "Cài đặt chung", "proxy-pool": "Kho proxy", profiles: "Quản lý profile",
 };
 
 /**

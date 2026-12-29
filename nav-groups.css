@@ -47,6 +47,10 @@ html[data-theme="light"] .nav-subbar { background: #fff; }
 .nav-sub-title { padding: 0 10px; font-size: 16px; font-weight: 700; color: var(--text-primary); }
 .nav-sub-lead { padding: 0 10px; font-size: 12.5px; color: var(--text-muted); }
 .nav-sub-list { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+.nav-sub-section { margin: 14px 0 4px; padding: 0 12px; font-size: 11px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; color: var(--text-muted); }
+.nav-sub-section:first-child { margin-top: 0; }
+.nav-subbar-dense .nav-sub { padding: 7px 12px; }
+.nav-subbar-dense .nav-sub:not(.active) .nav-sub-desc, .nav-subbar-dense .nav-sub-aka { display: none; }
 .nav-sub {
   display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 10px 12px; text-align: left; cursor: pointer;
   font: inherit; color: var(--text-secondary); background: none; border: none; border-radius: 8px; position: relative;
@@ -64,15 +68,109 @@ html[data-theme="light"] .nav-sub.active::before { background: #2563EB; }
 /* Nội dung các trang dạng biểu mẫu không kéo giãn hết màn hình rộng: ô nhập dài 2000px rất khó đọc.
    Các trang dạng bảng (Thống kê, Kênh, Mẻ, Trend, Đối thủ, Nuôi kênh) và trình dựng Bố cục vẫn dùng hết bề ngang. */
 #onboard, #ai-channel, #automation, #download, #stock-download, #get-url, #twitch, #render, #video-snow, #bg-video,
-#veo3-image, #trim, #cut-bg, #concat, #thumb, #normalize, #shared-settings { max-width: 1320px; }
+#veo3-image, #trim, #cut-bg, #concat, #thumb, #normalize, #shared-settings, #proxy-pool { max-width: 1320px; }
+#profiles { max-width: 1500px; }
 
 @media (max-width: 1279px) {
   .content-col { flex-direction: column; }
   .nav-subbar { width: auto; flex-direction: row; align-items: center; gap: 12px; padding: 6px 16px 0; overflow: visible; border-right: 0; border-bottom: 1px solid var(--border-default); }
-  .nav-sub-title, .nav-sub-lead, .nav-sub-aka, .nav-sub-desc { display: none; }
+  .nav-sub-title, .nav-sub-lead, .nav-sub-aka, .nav-sub-desc, .nav-sub-section, .nav-subbar-dense .nav-sub.active .nav-sub-desc { display: none; }
   .nav-sub-list { flex-direction: row; flex-wrap: wrap; gap: 4px; margin-top: 0; }
   .nav-sub { width: auto; padding: 8px 14px 9px; white-space: nowrap; border-radius: 6px 6px 0 0; border-bottom: 2px solid transparent; margin-bottom: -1px; }
   .nav-sub.active, html[data-theme="light"] .nav-sub.active { background: none; border-bottom-color: var(--accent-brand); }
   html[data-theme="light"] .nav-sub.active { border-bottom-color: #2563EB; }
   .nav-sub.active::before { display: none; }
 }
+
+/* ---------- Trang tự động hóa (Tự đăng nhập, Đổi thumbnail, Lên lịch, Kiểm tra proxy, Tạo kênh từ file Excel) ----------
+   Bên trái chọn profile, bên phải điền thông tin, dưới cùng là thanh chạy ghi rõ sẽ chạy trên bao nhiêu profile. */
+#automation .auto-desc { margin: -6px 0 18px; max-width: 900px; font-size: 13.5px; line-height: 1.55; color: var(--text-secondary); }
+#automation .auto-layout { display: flex; gap: 20px; align-items: flex-start; }
+#automation .auto-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+#automation .auto-main > .automation-sub { display: flex; flex-direction: column; gap: 16px; }
+#automation .auto-main .card-section { margin: 0; }
+#automation .auto-sidebar { width: 340px; gap: 10px; padding: 16px; max-height: calc(100vh - 170px); }
+#automation .auto-sidebar-head strong { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+#automation .auto-reload { min-width: 0; padding: 4px 10px; }
+.auto-pick-badge { padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--text-muted); background: var(--bg-tertiary); }
+.auto-pick-badge.on { color: #fff; background: var(--accent-brand, #2563eb); }
+html[data-theme="light"] .auto-pick-badge.on { background: #2563EB; }
+#automation .auto-profile-list { min-height: 260px; }
+#automation .pick-foot { flex-direction: column; align-items: stretch; gap: 8px; }
+#automation .pick-btns { display: grid; grid-template-columns: 1fr 1fr; }
+#automation .pick-btns .btn { padding: 8px 10px; font-size: 13px; }
+.auto-gpm-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); }
+/* Các cột của file Excel: mỗi cột một ô, đọc nhanh hơn một câu dài */
+.xl-cols { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.xl-cols span { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px 5px 5px; font-size: 12.5px; color: var(--text-primary); background: var(--bg-tertiary); border: 1px solid var(--border-default); border-radius: 6px; }
+.xl-cols b { display: inline-grid; place-items: center; width: 20px; height: 20px; font-size: 11px; color: #fff; background: #15803d; border-radius: 4px; }
+.auto-note { margin: 0 0 14px; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
+/* Thanh chạy */
+.auto-runbar { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; padding: 14px 16px; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-lg); }
+html[data-theme="light"] .auto-runbar { background: #fff; }
+.auto-runbar .form-group { width: 190px; margin: 0; }
+.auto-runbar .action-buttons { margin: 0 0 0 auto; padding: 0; border: 0; }
+.auto-run-count { align-self: center; font-size: 13px; color: var(--text-secondary); }
+.auto-run-count.warn { color: #b45309; }
+@media (max-width: 1100px) { #automation .auto-layout { flex-direction: column; } #automation .auto-sidebar { width: 100%; position: static; max-height: 460px; } }
+
+/* ---------- Trang Nuôi kênh (nurture-ui.js) ---------- */
+.nn-wrap { max-width: 1500px; gap: 16px; }
+.nn-head h2 { margin: 0 0 4px; font-size: 20px; }
+.nn-head p { margin: 0; max-width: 900px; font-size: 13.5px; line-height: 1.55; color: var(--text-secondary); }
+.nn-topbar { align-items: flex-end; gap: 16px; padding: 14px 16px; border-radius: var(--radius-lg); }
+html[data-theme="light"] .nn-topbar { background: #fff; }
+.nn-topbar .nn-field, .nn-editor .nn-row .nn-field { flex-direction: column; align-items: flex-start; gap: 5px; font-size: 12.5px; }
+.nn-topbar .nn-field input, .nn-editor .nn-row .nn-field input { width: 150px !important; padding: 7px 10px; font-size: 13px; }
+.nn-topbar .nn-field input[type="text"] { width: 190px !important; }
+.nn-run { display: flex; align-items: center; gap: 12px; margin-left: auto; flex-wrap: wrap; }
+.nn-run-count { font-size: 13px; color: var(--text-secondary); }
+.nn-run-count.warn { color: #b45309; }
+.nn-body { gap: 20px; }
+.nn-body .auto-sidebar { width: 340px; gap: 10px; padding: 16px; }
+.nn-body .auto-sidebar-head strong { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.nn-body .auto-reload { min-width: 0; padding: 4px 10px; }
+.nn-body .auto-profile-list { min-height: 260px; }
+.nn-editor { gap: 16px; }
+.nn-editor .card-section { margin: 0; }
+.nn-editor .nn-row { align-items: flex-end; gap: 16px; margin-bottom: 12px; }
+.nn-editor .nn-row:last-child { margin-bottom: 0; }
+.nn-guide { display: flex; flex-direction: column; gap: 6px; padding: 48px 24px; background: var(--bg-secondary); border: 1px dashed var(--border-default); border-radius: var(--radius-lg); }
+html[data-theme="light"] .nn-guide { background: #fff; }
+.nn-guide b { font-size: 15px; color: var(--text-primary); }
+@media (max-width: 1100px) { .nn-body { flex-direction: column; } .nn-body .auto-sidebar { width: 100%; position: static; max-height: 460px; } }
+
+/* Nuôi kênh dạng bảng quản lý */
+.nn-runbar { align-items: center; position: sticky; top: 0; z-index: 3; }
+.nn-table-card { flex: 1; min-width: 0; margin: 0; padding: 16px; }
+.nn-chips { margin: 0 0 12px; }
+.nn-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.nn-filter { padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
+.nn-toolbar .nn-search { flex: 1; min-width: 220px; max-width: 360px; }
+.nn-toolbar select.nn-filter { width: auto; min-width: 160px; }
+.nn-toolbar .btn { min-width: 0; padding: 7px 12px; font-size: 13px; }
+.nn-table { width: 100%; }
+.nn-table td { vertical-align: middle; }
+.nn-table tbody tr { cursor: pointer; }
+.nn-table tbody tr:hover { background: var(--bg-hover); }
+.nn-table tr.nn-picked { background: color-mix(in srgb, var(--accent-primary, #2563eb) 5%, transparent); }
+.nn-table tr.nn-current { box-shadow: inset 3px 0 0 var(--accent-brand, #2563eb); background: color-mix(in srgb, var(--accent-primary, #2563eb) 9%, transparent); }
+.nn-col-check { width: 36px; } .nn-col-check input { width: 16px; height: 16px; cursor: pointer; }
+.nn-col-act { text-align: right; white-space: nowrap; }
+.nn-name { font-weight: 600; overflow-wrap: anywhere; }
+.nn-bad { color: var(--accent-danger, #dc2626); }
+.nn-mini { min-width: 0; padding: 5px 10px; font-size: 12.5px; }
+.nn-body.has-panel .nn-editor { flex: 0 0 440px; position: sticky; top: 70px; max-height: calc(100vh - 190px); overflow-y: auto; }
+.nn-editor-head .nn-close { margin-left: auto; }
+.nn-editor-head h3 { overflow-wrap: anywhere; }
+.nn-copy p { margin: 0 0 10px; line-height: 1.5; }
+.nn-settings { background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-lg); }
+html[data-theme="light"] .nn-settings { background: #fff; }
+.nn-settings > summary { padding: 14px 16px; cursor: pointer; font-size: 14px; }
+.nn-settings-body { display: flex; flex-direction: column; gap: 14px; padding: 0 16px 16px; }
+.nn-settings-body .card-section { margin: 0; }
+.nn-settings-body .nn-row { align-items: flex-end; gap: 16px; margin-bottom: 12px; }
+.nn-settings-body .nn-row .nn-field { flex-direction: column; align-items: flex-start; gap: 5px; font-size: 12.5px; }
+.nn-settings-body .nn-row .nn-field input { width: 150px !important; padding: 7px 10px; font-size: 13px; }
+.nn-settings-body .nn-row .nn-field input[type="text"] { width: 190px !important; }
+@media (max-width: 1300px) { .nn-body.has-panel { flex-direction: column; } .nn-body.has-panel .nn-editor { flex: none; width: 100%; position: static; max-height: none; } }

@@ -215,3 +215,33 @@ body:has(#sheet-watch.active .ccu-inline .ccu-foot) .asc-fab { bottom: 112px; }
 .asc-user-pics + div { margin-top: 6px; }
 .asc-user-pics img { max-width: 100%; max-height: 180px; border-radius: var(--radius-md); }
 .asc-drop { outline: 2px dashed var(--accent-primary); outline-offset: -4px; }
+
+/* Trang "Kho proxy" (proxy-pool-ui.js) */
+.pxm-alert { display: flex; flex-direction: column; gap: 10px; }
+.pxm-alert.has { border-left: 3px solid #f59e0b; }
+.pxm-alert-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.pxm-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); cursor: pointer; }
+.pxm-pfbar { flex-wrap: wrap; gap: 14px; margin: 4px 0 10px; }
+.pxm-search { flex: 1; min-width: 240px; max-width: 420px; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
+.pxm-pick-wide { max-width: 260px; }
+
+/* Dòng báo "Dựng bằng GPU: đang bật/tắt" thay cho ô tick riêng ở từng tab (shared-settings-ui.js) */
+.gpu-note { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); }
+
+/* Trang "Quản lý profile" (profiles-ui.js) */
+.pfm-stats { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.pfm-stat { display: flex; flex-direction: column; gap: 2px; min-width: 150px; padding: 12px 16px; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-lg); font-size: 12.5px; color: var(--text-secondary); }
+html[data-theme="light"] .pfm-stat { background: #fff; }
+.pfm-stat b { font-size: 22px; line-height: 1.2; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.pfm-stat.warn b { color: #b45309; } .pfm-stat.bad b { color: var(--accent-danger, #dc2626); }
+.pfm-stat-link .btn { margin-top: 6px; align-self: flex-start; }
+.pfm-inp { width: 100%; padding: 6px 9px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
+.pfm-group { width: auto; min-width: 170px; }
+.pfm-table td { vertical-align: top; }
+.pfm-id { font: 11px/1.4 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.pfm-addr { font-variant-numeric: tabular-nums; }
+.pfm-sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 3px; }
+.pfm-note { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.pfm-editing { background: color-mix(in srgb, var(--accent-primary, #2563eb) 6%, transparent); }
+.aic-wrap select.pfm-group { width: 220px; flex: 0 0 auto; }
+.pfm-table .onb-acts { flex-wrap: nowrap; justify-content: flex-end; align-items: center; }

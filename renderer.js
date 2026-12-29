@@ -1052,11 +1052,11 @@ async function loadSettings() {
       }
       if (settings.render.useGPU !== undefined) {
         document.getElementById("render-use-gpu").checked =
-          settings.render.useGPU;
+          window.__sharedGpu ? window.__sharedGpu.on : settings.render.useGPU; // công tắc GPU chung ở Cài đặt chung thắng giá trị cũ của tab
         // Cập nhật hiển thị field GPU codec
         const gpuCodecGroup = document.getElementById("render-gpu-codec-group");
         if (gpuCodecGroup) {
-          gpuCodecGroup.style.display = settings.render.useGPU ? "block" : "none";
+          gpuCodecGroup.style.display = "none"; // tên bộ mã hóa hiện trong dòng báo GPU
         }
       }
       if (settings.render.maxConcurrentProcesses)
@@ -1388,7 +1388,7 @@ async function loadSettings() {
       }
       if (settings.cutBg.useGPU !== undefined) {
         document.getElementById("cut-bg-use-gpu").checked =
-          !!settings.cutBg.useGPU;
+          window.__sharedGpu ? window.__sharedGpu.on : !!settings.cutBg.useGPU;
       }
       if (settings.cutBg.maxConcurrent !== undefined) {
         document.getElementById("cut-bg-max-concurrent").value =
@@ -1865,8 +1865,24 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!sharedSettingsView) sharedSettingsView = window.SharedSettingsUI.mount(root);
     else sharedSettingsView.reload();
   }
+  // Trang "Kho proxy" (nhóm Cài đặt): dựng một lần, các lần sau reload
+  let proxyPoolView = null;
+  function openProxyPoolTab() {
+    const root = document.getElementById("proxy-pool-root");
+    if (!root || !window.ProxyPoolUI) return;
+    if (!proxyPoolView) proxyPoolView = window.ProxyPoolUI.mount(root);
+    else proxyPoolView.reload();
+  }
+  // Trang "Quản lý profile": dựng một lần, các lần sau reload
+  let profilesView = null;
+  function openProfilesTab() {
+    const root = document.getElementById("profiles-root");
+    if (!root || !window.ProfilesUI) return;
+    if (!profilesView) profilesView = window.ProfilesUI.mount(root);
+    else profilesView.reload();
+  }
   // Tab "Twitch": dựng một lần, các lần sau reload
-  let twitchView = null;
+let twitchView = null;
   function openTwitch() {
     const root = document.getElementById("twitch-root");
     if (!root || !window.TwitchUI) return;
@@ -2008,7 +2024,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (tabId === "channel-nurture") openNurture();
       if (tabId === "ai-channel") openAiChannel();
       if (tabId === "shared-settings") openSharedSettingsTab();
-      if (tabId === "onboard") openOnboard();
+      if (tabId === "proxy-pool") openProxyPoolTab();
+      if (tabId === "profiles") openProfilesTab();
+if (tabId === "onboard") openOnboard();
       if (tabId === "twitch") openTwitch();
     });
   });
@@ -6358,6 +6376,7 @@ async function runConcat() {
     $("sw-video-speed").value = (typeof s.videoSpeed === "number" && s.videoSpeed > 0) ? s.videoSpeed : 0.95;
     $("sw-render-concurrency").value = renderConcurrencyValue(s.renderConcurrency);
     $("sw-use-gpu").checked = !!s.useGPU;
+    window.__sharedGpu = { on: !!s.useGPU, codec: s.gpuVideoCodec || "" };
     $("sw-cleanup").checked = !!s.cleanupEnabled;
     $("sw-cleanup-days").value = s.cleanupKeepDays ?? 1;
     $("sw-gpm-enabled").checked = !!s.gpmEnabled;
@@ -6779,7 +6798,12 @@ function updateAutomationSelectionUi() {
   renderThumbOverrides();
   const shown = getFilteredAutomationProfiles();
   const countEl = document.getElementById("automation-pick-count");
-  if (countEl) countEl.textContent = shown.length + (automationProfiles.length !== shown.length ? " / " + automationProfiles.length : "") + " kênh" + (automationSelected.size ? " · đã chọn " + automationSelected.size : "");
+  const picked = automationSelected.size;
+  if (countEl) countEl.textContent = "Đang hiện " + shown.length + (automationProfiles.length !== shown.length ? " / " + automationProfiles.length : "") + " profile";
+  const badgeEl = document.getElementById("automation-pick-badge");
+  if (badgeEl) { badgeEl.textContent = picked ? "đã chọn " + picked : "chưa chọn"; badgeEl.classList.toggle("on", picked > 0); }
+  const runEl = document.getElementById("automation-run-count");
+  if (runEl) { runEl.textContent = picked ? "Sẽ chạy trên " + picked + " profile đã chọn." : "Chưa chọn profile nào ở cột bên trái."; runEl.classList.toggle("warn", !picked); }
 }
 
 function toggleAutomationSelectAll(checked) {

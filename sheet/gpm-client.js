@@ -367,6 +367,36 @@ export async function updateGpmProfileProxy(gpmHost, profileId, rawProxy, deps =
   return { ok: true };
 }
 
+/**
+ * Đổi tên / nhóm / ghi chú của một profile ngay trong GPM. Chỉ gửi trường có trong `patch`.
+ * Giống updateGpmProfileProxy: GPM có thể trả success mà không đổi gì, nên luôn ĐỌC LẠI và so từng trường trước khi báo xong.
+ * @param {{name?:string, groupId?:string|number, note?:string}} patch
+ * @returns {Promise<{id, name, groupId, note, rawProxy}>} profile sau khi đổi
+ */
+export async function updateGpmProfile(gpmHost, profileId, patch = {}, deps = {}) {
+  const fetchFn = deps.fetch || globalThis.fetch;
+  const version = await versionFor(gpmHost, fetchFn);
+  const body = {};
+  if (typeof patch.name === "string") { const n = patch.name.trim(); if (!n) throw new Error("Tên profile không được để trống"); body[version === "v1" ? "name" : "profile_name"] = n; }
+  if (patch.groupId !== undefined && patch.groupId !== null && patch.groupId !== "") body.group_id = patch.groupId;
+  if (typeof patch.note === "string") body.note = patch.note;
+  if (!Object.keys(body).length) throw new Error("Không có gì để đổi");
+  const res = await fetchFn(`http://${gpmHost}/api/${version}/profiles/update/${profileId}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!res.ok) { forgetVersionOn404(gpmHost, res.status); throw new Error(`GPM HTTP ${res.status}`); }
+  const data = await res.json().catch(() => null);
+  if (!data || data.success === false) throw new Error(`GPM từ chối: ${data?.message || "phản hồi không hợp lệ"}`);
+  const after = await getGpmProfile(gpmHost, profileId, deps);
+  if (!after) throw new Error("không đọc lại được profile sau khi cập nhật");
+  const miss = [];
+  if (typeof patch.name === "string" && after.name !== patch.name.trim()) miss.push("tên");
+  if (body.group_id !== undefined && String(after.groupId ?? "") !== String(body.group_id)) miss.push("nhóm");
+  if (typeof patch.note === "string" && String(after.note || "") !== patch.note) miss.push("ghi chú");
+  if (miss.length) throw new Error("GPM báo thành công nhưng chưa đổi " + miss.join(", ") + " (có thể API cập nhật của bản GPM này khác)");
+  return after;
+}
+
 // Tạo profile Chrome mới. Gửi các trường tối thiểu, phần còn lại (vân tay, WebRTC...) để GPM tự
 // đặt mặc định. Không tin phản hồi "success": đọc lại profile và kiểm tra ĐÚNG phiên bản + proxy,
 // vì API tạo profile của GPM có thể khác giữa các bản.

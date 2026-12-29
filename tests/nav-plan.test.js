@@ -35,17 +35,33 @@ test("menu gọn: không quá 11 mục ở cấp ngoài cùng, mỗi nhóm có t
   assert.equal(new Set(Nav.GROUPS.map((g) => g.id)).size, Nav.GROUPS.length);
 });
 
-test("nhóm Tạo kênh: ba cách tạo đều có lời giải thích khi nào dùng", () => {
+test("nhóm Tạo & nuôi kênh: ba cách tạo rồi tới nuôi kênh, trang nào cũng có lời giải thích", () => {
   const g = Nav.GROUPS.find((x) => x.id === "create-channel");
-  assert.ok(g && g.lead);
-  assert.deepEqual(g.items.map((it) => Nav.keyOf(it.tab, it.sub)), ["onboard", "ai-channel", "automation/createchannel"]);
-  for (const it of g.items) assert.ok(it.desc && it.desc.length > 20, "thiếu mô tả: " + it.label);
+  assert.ok(g);
+  assert.deepEqual(g.items.map((it) => Nav.keyOf(it.tab, it.sub)), ["onboard", "ai-channel", "automation/createchannel", "channel-nurture"]);
+  assert.deepEqual(g.items.filter((it) => it.section).map((it) => it.tab), ["onboard", "channel-nurture"], "mỗi phần mở đầu bằng một tiêu đề");
+});
+
+test("mọi trang con đều có mô tả; nhóm có chia phần thì trang đầu phải mang tiêu đề phần", () => {
+  for (const g of Nav.GROUPS) {
+    for (const it of g.items) assert.ok(it.desc && it.desc.length > 20, "thiếu mô tả: " + g.id + " / " + it.label);
+    if (g.items.some((it) => it.section)) assert.ok(g.items[0].section, "nhóm " + g.id + " có chia phần nhưng trang đầu không thuộc phần nào");
+  }
+});
+
+test("gom theo việc: profile một chỗ, proxy một chỗ, mọi thứ về video một chỗ", () => {
+  assert.equal(Nav.groupOf("profiles").id, "profile");
+  assert.equal(Nav.groupOf("proxy-pool").id, "proxy");
+  assert.equal(Nav.groupOf("automation", "proxycheck").id, "proxy");
+  for (const t of ["download", "twitch", "render", "composer", "trim", "concat"]) assert.equal(Nav.groupOf(t).id, "video", t);
+  assert.equal(Nav.groupOf("automation", "thumb").id, "video");
+  assert.equal(Nav.groupOf("automation", "schedule").id, "video");
 });
 
 test("groupOf / itemOf: tìm đúng nhóm, phân biệt các trang con của Tự động hóa", () => {
   assert.equal(Nav.groupOf("onboard").id, "create-channel");
   assert.equal(Nav.groupOf("automation", "createchannel").id, "create-channel");
-  assert.equal(Nav.groupOf("automation", "login").id, "care");
+  assert.equal(Nav.groupOf("automation", "login").id, "profile");
   assert.equal(Nav.groupOf("automation"), null, "automation không có sub thì không thuộc nhóm nào");
   assert.equal(Nav.groupOf("sheet-watch"), null, "trang đứng riêng");
   assert.equal(Nav.groupOf("khong-co"), null);
@@ -54,7 +70,7 @@ test("groupOf / itemOf: tìm đúng nhóm, phân biệt các trang con của T�
 });
 
 test("pickEntry: mở lại trang dùng lần trước nếu còn được phép, không thì trang đầu tiên được phép", () => {
-  const g = Nav.GROUPS.find((x) => x.id === "download");
+  const g = Nav.GROUPS.find((x) => x.id === "video");
   const all = () => true;
   assert.equal(Nav.pickEntry(g, null, all), "download");
   assert.equal(Nav.pickEntry(g, "twitch", all), "twitch");

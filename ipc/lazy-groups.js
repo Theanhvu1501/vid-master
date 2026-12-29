@@ -44,7 +44,7 @@ export const IPC_GROUPS = [
   {
     name: "shared",
     file: "./shared.js",
-    channels: ["shared:get", "shared:set-youtube-key", "shared:adopt-youtube-key", "shared:set-gpm-host", "shared:test-gpm", "shared:set-stock-key", "shared:proxy-add", "shared:proxy-remove", "shared:proxy-check", "shared:proxy-set-expiry", "shared:proxy-apply-channel"],
+    channels: ["shared:get", "shared:set-youtube-key", "shared:adopt-youtube-key", "shared:set-gpm-host", "shared:set-gpu", "shared:test-gpm", "shared:set-stock-key", "shared:proxy-add", "shared:proxy-profiles", "shared:profile-update", "shared:proxy-apply-profile", "shared:proxy-alert-set", "shared:proxy-alerts", "shared:proxy-remove", "shared:proxy-check", "shared:proxy-set-expiry", "shared:proxy-apply-channel"],
   },
   {
     name: "assistant",

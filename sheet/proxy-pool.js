@@ -185,3 +185,44 @@ export function buildOverview(poolList, channels, now = new Date()) {
   for (const p of proxies) summary[p.status]++;
   return { proxies, others, summary };
 }
+
+/**
+ * Đếm proxy cần để ý (để báo trên menu và lúc mở app): sắp hết hạn, đã hết hạn, kiểm tra thấy chết.
+ * Tính cả proxy trong kho lẫn proxy đang dùng ở các kênh mà kho chưa có.
+ * @param {{proxies?:object[], others?:object[]}} overview kết quả buildOverview
+ */
+export function alertCounts(overview) {
+  const c = { soon: 0, expired: 0, dead: 0, total: 0 };
+  for (const p of [...((overview && overview.proxies) || []), ...((overview && overview.others) || [])]) {
+    if (p && (p.status === "soon" || p.status === "expired" || p.status === "dead")) { c[p.status]++; c.total++; }
+  }
+  return c;
+}
+
+/**
+ * Bảng "Profile GPM đang dùng proxy nào": ghép danh sách profile với kho và với các kênh.
+ * @param {{id:string, name:string, rawProxy?:string}[]} profiles  listGpmProfilesFull()
+ * @param {{proxies?:object[], others?:object[]}} overview  buildOverview()
+ * @param {{name:string, gpmProfileId?:string}[]} channels
+ * @param {(raw:string)=>string} addrOfRaw  đổi proxy thô của GPM thành "host:port" ("" nếu không đọc được)
+ * @returns {{id, name, addr, channel, poolId, status, daysLeft, expiresAt}[]} profile có vấn đề (hết hạn, chết, sắp hết) xếp trước
+ */
+export function buildProfileRows(profiles, overview, channels, addrOfRaw) {
+  const byAddr = new Map();
+  for (const p of (overview && overview.proxies) || []) byAddr.set(p.addr, p);
+  for (const p of (overview && overview.others) || []) if (!byAddr.has(p.addr)) byAddr.set(p.addr, p);
+  const chanOf = new Map();
+  for (const c of channels || []) if (c && c.gpmProfileId) chanOf.set(String(c.gpmProfileId), c.name);
+  const rank = { expired: 0, dead: 1, soon: 2, unknown: 3, live: 4, none: 5 };
+  const rows = (profiles || []).map((pf) => {
+    let addr = ""; try { addr = pf.rawProxy ? String(addrOfRaw(pf.rawProxy) || "") : ""; } catch { addr = ""; }
+    // Kho và kênh ghi địa chỉ dạng host:port; proxy của GPM có thể kèm giao thức (socks5://host:port) nên bỏ giao thức khi so.
+    const hit = addr ? byAddr.get(addr.replace(/^[a-z0-9]+:\/\//i, "")) : null;
+    return {
+      id: String(pf.id), name: String(pf.name || pf.id), addr, channel: chanOf.get(String(pf.id)) || "",
+      poolId: hit && hit.id ? hit.id : "", status: !addr ? "none" : hit ? hit.status : "unknown",
+      daysLeft: hit && hit.daysLeft != null ? hit.daysLeft : null, expiresAt: (hit && hit.expiresAt) || "",
+    };
+  });
+  return rows.sort((a, b) => (rank[a.status] - rank[b.status]) || a.name.localeCompare(b.name, "vi"));
+}

@@ -5,13 +5,14 @@
 
 import * as shared from "../sheet/shared-settings.js";
 import * as trendApi from "../sheet/trend-api.js";
-import { testGpmConnection } from "../sheet/gpm-client.js";
+import { testGpmConnection, listGpmProfilesFull, updateGpmProfileProxy, updateGpmProfile, listGpmGroups } from "../sheet/gpm-client.js";
 import { searchPhotos } from "../sheet/channel-art.js";
 import { safeStorage } from "electron";
-import { createProxyPool, buildOverview } from "../sheet/proxy-pool.js";
+import { createProxyPool, buildOverview, buildProfileRows, alertCounts } from "../sheet/proxy-pool.js";
+import { addrOfProxy } from "../sheet/proxy-sync.js";
 import { createManualStore, applyManualProxy } from "../sheet/channel-manual.js";
 import path from "path";
-import { checkProxy } from "../sheet/proxy-tools.js";
+import { checkProxy, toGpmProxy } from "../sheet/proxy-tools.js";
 
 export function register(ctx) {
   const { ipcMain, gpmHostOf, loadSheetSettings, saveSheetSettings, webConfigured, webStore, getConfigDir, applyProxyToChannel } = ctx;
@@ -37,8 +38,10 @@ export function register(ctx) {
     chanCache = { at: Date.now(), list };
     return list;
   }
-  const state = async () => { const chans = await channelProxies(); return { ...buildOverview(pool.publicList(), chans), channels: chans.map((c) => ({ id: c.id, name: c.name, hasGpm: !!c.gpmProfileId })), ...rest() }; };
-  const rest = () => ({ canEncrypt: pool.canEncrypt(), youtube: shared.publicState(), stock: shared.publicStockState(), gpmHost: gpmHostOf(loadSheetSettings().gpmHost) });
+  // Báo proxy sắp hết hạn / hết hạn / chết: mặc định BẬT, người dùng tắt được ở trang Kho proxy (lưu cùng cài đặt của máy này).
+  const alertOn = () => loadSheetSettings().proxyAlert !== false;
+  const state = async () => { const chans = await channelProxies(); const ov = buildOverview(pool.publicList(), chans); return { ...ov, alerts: alertCounts(ov), proxyAlert: alertOn(), channels: chans.map((c) => ({ id: c.id, name: c.name, hasGpm: !!c.gpmProfileId, gpmProfileId: c.gpmProfileId || "" })), ...rest() }; };
+  const rest = () => ({ canEncrypt: pool.canEncrypt(), youtube: shared.publicState(), stock: shared.publicStockState(), gpmHost: gpmHostOf(loadSheetSettings().gpmHost), useGpu: !!loadSheetSettings().useGPU, gpuCodec: String(loadSheetSettings().gpuVideoCodec || "") });
 
   ipcMain.handle("shared:get", async () => { try { return { ok: true, ...(await state()) }; } catch (err) { return fail(err); } });
 
@@ -74,12 +77,8 @@ export function register(ctx) {
 
   // ---- Kho proxy dùng chung
   // Nạp proxy trong kho vào một kênh ở tab Kênh. proxyId rỗng = app tự chọn một proxy còn trống (ưu tiên cái đã kiểm tra là sống).
-  ipcMain.handle("shared:proxy-apply-channel", async (_e, { channelId, proxyId } = {}) => {
-    try {
-      if (!webConfigured()) return { ok: false, error: "Chưa đăng nhập tài khoản app." };
-      chanCache = { at: 0, list: [] };
-      const ch = (await channelProxies()).find((c) => String(c.id) === String(channelId));
-      if (!ch) return { ok: false, error: "Không tìm thấy kênh này trong tab Kênh." };
+  async function applyChannel(ch, proxyId) {
+    {
       const owner = ownerOfChannel(ch.name);
       const before = pool.publicList().find((p) => p.assignedTo === owner.toLowerCase());
       const url = pool.assignTo(owner, proxyId || "");
@@ -93,7 +92,93 @@ export function register(ctx) {
       }
       chanCache = { at: 0, list: [] };
       return { ok: true, applied: { channel: ch.name, addr: r.addr, gpm: r.gpm, webError: r.webError }, ...(await state()) };
+    }
+  }
+  ipcMain.handle("shared:proxy-apply-channel", async (_e, { channelId, proxyId } = {}) => {
+    try {
+      if (!webConfigured()) return { ok: false, error: "Chưa đăng nhập tài khoản app." };
+      chanCache = { at: 0, list: [] };
+      const ch = (await channelProxies()).find((c) => String(c.id) === String(channelId));
+      if (!ch) return { ok: false, error: "Không tìm thấy kênh này trong tab Kênh." };
+      return await applyChannel(ch, proxyId);
     } catch (err) { return fail(err); }
+  });
+
+  // Bảng "Profile GPM đang dùng proxy nào". GPM chưa mở thì trả danh sách rỗng kèm lý do, trang vẫn hiện kho.
+  ipcMain.handle("shared:proxy-profiles", async () => {
+    try {
+      const chans = await channelProxies(), ov = buildOverview(pool.publicList(), chans);
+      const host = gpmHostOf(loadSheetSettings().gpmHost);
+      let profiles = [], gpmError = "", groups = [];
+      try { profiles = await listGpmProfilesFull(host); groups = await listGpmGroups(host); }
+      catch (e) { gpmError = String(e?.message || e).split("\n")[0]; }
+      // Thêm nhóm, ghi chú, bản Chrome cho trang Quản lý profile (buildProfileRows chỉ lo phần proxy).
+      const extra = new Map(profiles.map((p) => [String(p.id), p]));
+      const rows = buildProfileRows(profiles, ov, chans, addrOfProxy).map((r) => { const p = extra.get(r.id) || {}; return { ...r, groupId: p.groupId == null ? "" : String(p.groupId), note: p.note || "", browserVersion: p.browserVersion || "" }; });
+      return { ok: true, gpmError, groups: groups.map((g) => ({ id: String(g.id), name: String(g.name || g.id) })), profiles: rows, ...(await state()) };
+    } catch (err) { return fail(err); }
+  });
+
+  // Thay proxy cho MỘT profile GPM bằng proxy trong kho (proxyId rỗng = app tự chọn cái còn trống).
+  // Profile đang gắn với một kênh ở tab Kênh thì đi đúng đường của kênh, để proxy tải và địa chỉ trên web cùng đổi theo.
+  ipcMain.handle("shared:proxy-apply-profile", async (_e, { profileId, proxyId } = {}) => {
+    try {
+      const pid = String(profileId || "").trim();
+      if (!pid) return { ok: false, error: "Chưa chọn profile." };
+      chanCache = { at: 0, list: [] };
+      const ch = (await channelProxies()).find((c) => String(c.gpmProfileId || "") === pid);
+      if (ch) return await applyChannel(ch, proxyId);
+      const host = gpmHostOf(loadSheetSettings().gpmHost);
+      let profile;
+      try { profile = (await listGpmProfilesFull(host)).find((p) => String(p.id) === pid); }
+      catch (e) { return { ok: false, error: "Không đọc được danh sách profile từ GPM Login: " + String(e?.message || e).split("\n")[0] }; }
+      if (!profile) return { ok: false, error: "Không tìm thấy profile này trong GPM Login." };
+      const owner = "profile " + profile.name;
+      const before = pool.publicList().find((p) => p.assignedTo === owner.toLowerCase());
+      const url = pool.assignTo(owner, proxyId || "");
+      if (!url) return { ok: false, error: proxyId ? "Proxy này không dùng được (đã gắn cho chỗ khác, hết hạn hoặc chết)." : "Kho không còn proxy trống nào dùng được." };
+      try { await updateGpmProfileProxy(host, pid, toGpmProxy(url)); }
+      catch (e) {
+        pool.release(owner); if (before) pool.assignTo(owner, before.id); // chưa đổi được gì: trả kho về như trước
+        return { ok: false, error: "Chưa đổi được proxy của profile: " + String(e?.message || e).split("\n")[0] };
+      }
+      return { ok: true, applied: { profile: profile.name, addr: addrOfProxy(url), gpm: true }, ...(await state()) };
+    } catch (err) { return fail(err); }
+  });
+
+  // Đổi tên / nhóm / ghi chú của một profile: ghi thẳng vào GPM Login (có đọc lại để chắc là đã đổi).
+  ipcMain.handle("shared:profile-update", async (_e, { profileId, name, groupId, note } = {}) => {
+    try {
+      const pid = String(profileId || "").trim();
+      if (!pid) return { ok: false, error: "Chưa chọn profile." };
+      const host = gpmHostOf(loadSheetSettings().gpmHost);
+      let before;
+      try { before = (await listGpmProfilesFull(host)).find((p) => String(p.id) === pid); }
+      catch (e) { return { ok: false, error: "Không đọc được danh sách profile từ GPM Login: " + String(e?.message || e).split("\n")[0] }; }
+      if (!before) return { ok: false, error: "Không tìm thấy profile này trong GPM Login." };
+      const patch = {};
+      if (typeof name === "string" && name.trim() !== before.name) patch.name = name.trim().slice(0, 120);
+      if (groupId !== undefined && groupId !== null && String(groupId) !== "" && String(groupId) !== String(before.groupId ?? "")) patch.groupId = groupId;
+      if (typeof note === "string" && note !== (before.note || "")) patch.note = note.slice(0, 500);
+      if (!Object.keys(patch).length) return { ok: true, unchanged: true };
+      let after;
+      try { after = await updateGpmProfile(host, pid, patch); }
+      catch (e) { return { ok: false, error: "Chưa đổi được profile: " + String(e?.message || e).split("\n")[0] }; }
+      // Kho proxy nhớ profile theo tên: đổi tên thì chuyển proxy đang gắn sang tên mới.
+      if (patch.name) {
+        const oldOwner = ("profile " + before.name).toLowerCase(), mine = pool.publicList().find((p) => p.assignedTo === oldOwner);
+        if (mine) { pool.release(oldOwner); pool.assignTo("profile " + after.name, mine.id); }
+      }
+      return { ok: true, changed: Object.keys(patch), profile: { id: pid, name: after.name } };
+    } catch (err) { return fail(err); }
+  });
+
+  ipcMain.handle("shared:proxy-alert-set", async (_e, { on } = {}) => {
+    try { saveSheetSettings({ ...loadSheetSettings(), proxyAlert: on !== false }); return { ok: true, ...(await state()) }; } catch (err) { return fail(err); }
+  });
+  // Gọn nhẹ cho lúc mở app: chỉ trả số proxy cần để ý và công tắc báo.
+  ipcMain.handle("shared:proxy-alerts", async () => {
+    try { const s = await state(); return { ok: true, on: s.proxyAlert, alerts: s.alerts }; } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("shared:proxy-set-expiry", async (_e, { ids, date } = {}) => {
@@ -115,6 +200,17 @@ export function register(ctx) {
       for (let i = 0; i < want.length; i += 5) {
         await Promise.all(want.slice(i, i + 5).map(async (id) => { const url = pool.urlOf(id); if (url) pool.setCheck(id, await checkProxy(url)); }));
       }
+      return { ok: true, ...(await state()) };
+    } catch (err) { return fail(err); }
+  });
+
+  // Dùng GPU khi dựng video: MỘT công tắc cho Render, Cắt video nền và việc dựng hằng ngày của các kênh.
+  // Giao diện đã dò bộ mã hóa (detect-gpu-codec) trước khi bật; ở đây chỉ nhận tên bộ mã hóa hợp lệ.
+  ipcMain.handle("shared:set-gpu", async (_e, { on, codec } = {}) => {
+    try {
+      const cur = loadSheetSettings(), c = String(codec || "").trim();
+      if (on && c && !/^[a-z0-9_]{3,32}$/.test(c)) return { ok: false, error: "Tên bộ mã hóa GPU không hợp lệ." };
+      saveSheetSettings({ ...cur, useGPU: !!on, ...(on && c ? { gpuVideoCodec: c } : {}) });
       return { ok: true, ...(await state()) };
     } catch (err) { return fail(err); }
   });

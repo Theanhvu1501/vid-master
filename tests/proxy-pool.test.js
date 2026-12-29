@@ -133,3 +133,71 @@ test("assignTo: nạp đúng proxy được chọn cho kênh, trả proxy cũ c�
   assert.equal(pool.assignTo("kênh B", ""), pool.urlOf(a.id));          // tự chọn: lấy cái còn trống dùng được
   assert.equal(pool.assignTo("kênh C", ""), ""); assert.equal(pool.assignTo("", a.id), ""); assert.equal(pool.assignTo("kênh C", "không-có"), "");
 }));
+
+// ---- Báo hạn và bảng profile (trang Kho proxy)
+{
+  const { alertCounts, buildProfileRows } = await import("../sheet/proxy-pool.js");
+  const { test: t2 } = await import("node:test");
+  const a2 = (await import("node:assert/strict")).default;
+  const ov = {
+    proxies: [{ id: "a", addr: "1.1.1.1:80", status: "live", daysLeft: 20, expiresAt: "2027-02-01" }, { id: "b", addr: "2.2.2.2:80", status: "expired", daysLeft: -2, expiresAt: "2026-12-01" }, { id: "c", addr: "3.3.3.3:80", status: "dead" }],
+    others: [{ addr: "4.4.4.4:80", status: "soon", daysLeft: 3, expiresAt: "2027-01-01" }, { addr: "5.5.5.5:80", status: "unknown" }],
+  };
+  t2("alertCounts: đếm sắp hết hạn, hết hạn, chết ở cả kho lẫn proxy của kênh", () => {
+    a2.deepEqual(alertCounts(ov), { soon: 1, expired: 1, dead: 1, total: 3 });
+    a2.deepEqual(alertCounts(null), { soon: 0, expired: 0, dead: 0, total: 0 });
+  });
+  t2("buildProfileRows: ghép profile với kho và kênh, profile có vấn đề xếp trước", () => {
+    const addr = (raw) => String(raw).split(":").slice(0, 2).join(":");
+    const rows = buildProfileRows(
+      [{ id: "p1", name: "Zed", rawProxy: "1.1.1.1:80:u:p" }, { id: "p2", name: "Anna", rawProxy: "2.2.2.2:80" }, { id: "p3", name: "Bo", rawProxy: "" }, { id: "p4", name: "Cat", rawProxy: "9.9.9.9:1" }, { id: "p5", name: "Dan", rawProxy: "4.4.4.4:80" }],
+      ov, [{ name: "Kênh A", gpmProfileId: "p2" }], addr);
+    a2.deepEqual(rows.map((r) => r.name), ["Anna", "Dan", "Cat", "Zed", "Bo"]);
+    a2.deepEqual(rows[0], { id: "p2", name: "Anna", addr: "2.2.2.2:80", channel: "Kênh A", poolId: "b", status: "expired", daysLeft: -2, expiresAt: "2026-12-01" });
+    a2.equal(rows[1].poolId, ""); a2.equal(rows[1].status, "soon");
+    a2.equal(rows[2].status, "unknown"); a2.equal(rows[4].status, "none");
+  });
+  t2("buildProfileRows: proxy thô đọc không được thì coi như không có proxy, không ném lỗi", () => {
+    const rows = buildProfileRows([{ id: "x", name: "X", rawProxy: "???" }], ov, [], () => { throw new Error("sai"); });
+    a2.equal(rows[0].status, "none"); a2.equal(rows[0].addr, "");
+  });
+  t2("buildProfileRows: proxy socks5 của profile vẫn khớp với kho ghi host:port", () => {
+    const rows = buildProfileRows([{ id: "s", name: "S", rawProxy: "socks5://2.2.2.2:80" }], ov, [], (raw) => raw);
+    a2.equal(rows[0].poolId, "b"); a2.equal(rows[0].status, "expired"); a2.equal(rows[0].addr, "socks5://2.2.2.2:80");
+  });
+}
+
+// ---- Sửa profile ngay trong GPM (trang Quản lý profile)
+{
+  const { updateGpmProfile, resetGpmVersionCache } = await import("../sheet/gpm-client.js");
+  const { test: t3 } = await import("node:test");
+  const a3 = (await import("node:assert/strict")).default;
+  // GPM giả bản v3: nhớ profile, nhận POST update; `ignore` = trả success nhưng không đổi gì.
+  const fakeGpm = (ignore) => {
+    const prof = { id: "p1", name: "Cu", group_id: 1, note: "", raw_proxy: "" }; const calls = [];
+    const json = (o) => ({ ok: true, status: 200, json: async () => o });
+    const fetch = async (url, opt) => {
+      if (opt && opt.method === "POST") { const b = JSON.parse(opt.body); calls.push(b); if (!ignore) { if (b.profile_name) prof.name = b.profile_name; if (b.group_id !== undefined) prof.group_id = b.group_id; if (b.note !== undefined) prof.note = b.note; } return json({ success: true }); }
+      if (/\/profiles\/p1$/.test(url)) return json({ success: true, data: prof });
+      if (/\/api\/v3\/profiles/.test(url)) return json({ success: true, data: [prof] });
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    return { fetch, calls, prof };
+  };
+  t3("updateGpmProfile: chỉ gửi trường được đổi và đọc lại để xác nhận", async () => {
+    resetGpmVersionCache(); const g = fakeGpm(false);
+    const after = await updateGpmProfile("h:1", "p1", { name: " Moi ", note: "ghi chu" }, { fetch: g.fetch });
+    a3.deepEqual(g.calls, [{ profile_name: "Moi", note: "ghi chu" }]);
+    a3.equal(after.name, "Moi"); a3.equal(after.note, "ghi chu");
+  });
+  t3("updateGpmProfile: GPM báo thành công mà không đổi thì báo lỗi, không coi là xong", async () => {
+    resetGpmVersionCache(); const g = fakeGpm(true);
+    await a3.rejects(() => updateGpmProfile("h:1", "p1", { name: "Moi", groupId: 2 }, { fetch: g.fetch }), /chưa đổi tên, nhóm/);
+  });
+  t3("updateGpmProfile: tên trống hoặc không có gì để đổi thì từ chối trước khi gọi GPM", async () => {
+    resetGpmVersionCache(); const g = fakeGpm(false);
+    await a3.rejects(() => updateGpmProfile("h:1", "p1", { name: "  " }, { fetch: g.fetch }), /để trống/);
+    await a3.rejects(() => updateGpmProfile("h:1", "p1", {}, { fetch: g.fetch }), /Không có gì/);
+    a3.equal(g.calls.length, 0);
+  });
+}

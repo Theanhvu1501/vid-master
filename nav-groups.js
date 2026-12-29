@@ -81,13 +81,18 @@
     const next = g.id + "|" + activeKey + "|" + items.map((x) => keyOfBtn(x.b)).join(",");
     if (next === sig) return; // không vẽ lại khi không đổi (bộ theo dõi DOM gọi rất nhiều lần)
     sig = next;
-    const rich = items.some((x) => x.it.desc) && !!g.lead; // nhóm có lời "khi nào dùng": tab con dạng thẻ 2 dòng
-    bar.className = "nav-subbar" + (rich ? " nav-subbar-rich" : "");
+    // Nhóm nhiều trang (Video): chỉ trang đang mở hiện mô tả, để cả danh sách vừa một màn hình.
+    bar.className = "nav-subbar" + (items.length > 8 ? " nav-subbar-dense" : "");
     bar.setAttribute("aria-label", g.label);
     const kids = [el("div", "nav-sub-title", g.label)];
     if (g.lead) kids.push(el("span", "nav-sub-lead", g.lead));
     const list = el("div", "nav-sub-list");
-    for (const { it, b } of items) {
+    let pendingSection = "";
+    for (const { it, b } of g.items.map((it) => ({ it, b: byKey.get(P.keyOf(it.tab, it.sub)) }))) {
+      // Tiêu đề phần gắn với trang đầu của phần; trang đó bị ẩn theo quyền thì tiêu đề chuyển sang trang kế tiếp còn dùng được.
+      if (it.section) pendingSection = it.section;
+      if (!usable(b)) continue;
+      if (pendingSection) { list.append(el("div", "nav-sub-section", pendingSection)); pendingSection = ""; }
       const on = keyOfBtn(b) === activeKey;
       const s = el("button", "nav-sub" + (on ? " active" : "")); s.type = "button";
       if (on) s.setAttribute("aria-current", "page");

@@ -108,11 +108,11 @@
     const card = el("div", { class: "card-section aic-card" }, el("h3", { class: "cv-sec-title", text: "Proxy để tải (không bắt buộc)" }));
     card.append(el("label", { class: "form-group twi-src" }, el("span", { text: "Lấy proxy từ" }),
       el("select", { disabled: busy, onchange: (e) => saveSettings({ proxySource: e.target.value }) },
-        [["pool", "kho proxy ở Cài đặt chung (" + poolCount + " cái)"], ["own", "danh sách riêng của tab này (" + list.length + " cái)"], ["none", "không dùng proxy"]]
+        [["pool", "kho proxy chung (" + poolCount + " cái)"], ["own", "danh sách riêng của tab này (" + list.length + " cái)"], ["none", "không dùng proxy"]]
           .map(([v, t]) => el("option", { value: v, text: t, selected: src === v })))));
     if (src === "pool") {
       card.append(el("p", { class: "aic-status " + (poolCount ? "ok" : "warn"), text: poolCount ? "Xoay vòng " + poolCount + " proxy trong kho chung, mỗi video một proxy." : "Kho proxy chung đang trống: app tải thẳng bằng mạng của máy." }),
-        el("div", { class: "aic-inline" }, btn("Mở kho proxy (Cài đặt chung)", "btn btn-secondary", { onclick: () => { if (typeof window.openSharedSettings === "function") window.openSharedSettings(); } })));
+        el("div", { class: "aic-inline" }, btn("Mở Kho proxy", "btn btn-secondary", { onclick: () => { if (typeof window.openProxyPool === "function") window.openProxyPool(); else if (typeof window.openSharedSettings === "function") window.openSharedSettings(); } })));
       card.append(el("p", { class: "hint", text: "Một video tải hỏng thì app thử lại với proxy kế tiếp, tối đa 3 lần. Tải nền ở Tạo kênh tự động cũng dùng nguồn này. Bước quét danh sách live vẫn đi thẳng, không qua proxy." }));
       return card;
     }
