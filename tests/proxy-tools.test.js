@@ -69,10 +69,10 @@ test("checkProxy: chuỗi proxy sai -> ok:false, không gọi curl", async () =>
   assert.equal(calls.length, 0);
 });
 
-test("toGpmProxy: chuẩn hoá về scheme://host:port:user:pass", () => {
+test("toGpmProxy: HTTP không kèm scheme, loại khác giữ scheme", () => {
   assert.equal(toGpmProxy("socks5://1.2.3.4:80:u:p"), "socks5://1.2.3.4:80:u:p");
-  assert.equal(toGpmProxy("1.2.3.4:80:u:p"), "http://1.2.3.4:80:u:p");
-  assert.equal(toGpmProxy("http://u:p@1.2.3.4:80"), "http://1.2.3.4:80:u:p");
+  assert.equal(toGpmProxy("1.2.3.4:80:u:p"), "1.2.3.4:80:u:p");
+  assert.equal(toGpmProxy("http://u:p@1.2.3.4:80"), "1.2.3.4:80:u:p");
   assert.equal(toGpmProxy(""), "");
   assert.throws(() => toGpmProxy("rác"), /không hợp lệ/);
 });

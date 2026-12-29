@@ -334,7 +334,7 @@ describe("trend-store: giờ quét cố định", () => {
   beforeEach(() => { if (fs.existsSync(testDir)) for (const f of fs.readdirSync(testDir)) fs.unlinkSync(path.join(testDir, f)); });
 
   it("addProfile/updateProfile chuẩn hóa scanHours và scanTz (rác bị loại, trùng gộp, tăng dần)", () => {
-    trendStore.addProfile({ id: "sh1", name: "P", country: "VN", apiKey: "k", scanHours: [20, 8, 8, 99, "x"], scanTz: "bậy" });
+    trendStore.addProfile({ id: "sh1", name: "P", country: "VN", apiKey: "k", autoScan: true, scanHours: [20, 8, 8, 99, "x"], scanTz: "bậy" });
     let p = trendStore.getProfile("sh1");
     assert.deepEqual(p.scanHours, [8, 20]);
     assert.equal(p.scanTz, "local");
@@ -345,13 +345,13 @@ describe("trend-store: giờ quét cố định", () => {
   });
 
   it("updateProfile không đụng scanHours nếu cập nhật không nhắc tới", () => {
-    trendStore.addProfile({ id: "sh2", name: "P", country: "VN", apiKey: "k", scanHours: [8] });
+    trendStore.addProfile({ id: "sh2", name: "P", country: "VN", apiKey: "k", autoScan: true, scanHours: [8] });
     trendStore.updateProfile("sh2", { name: "Q" });
     assert.deepEqual(trendStore.getProfile("sh2").scanHours, [8]);
   });
 
   it("bỏ chọn hết giờ (mảng rỗng) thì quay về quét cách đều: getNextScanTime theo scansPerDay", () => {
-    trendStore.addProfile({ id: "sh3", name: "P", country: "VN", apiKey: "k", scansPerDay: 4, scanHours: [8] });
+    trendStore.addProfile({ id: "sh3", name: "P", country: "VN", apiKey: "k", autoScan: true, scansPerDay: 4, scanHours: [8] });
     trendStore.updateProfile("sh3", { scanHours: [] });
     const lastRun = new Date(Date.now() - 2 * 3600e3).toISOString();
     trendStore.saveSchedule({ lastRun: { sh3: lastRun }, nextRun: {} });
@@ -360,7 +360,7 @@ describe("trend-store: giờ quét cố định", () => {
   });
 
   it("có giờ cố định: getNextScanTime là mốc giờ kế tiếp (không phải lần cuối + 24/n)", () => {
-    trendStore.addProfile({ id: "sh4", name: "P", country: "VN", apiKey: "k", scansPerDay: 1, scanHours: [8], scanTz: "market" });
+    trendStore.addProfile({ id: "sh4", name: "P", country: "VN", apiKey: "k", autoScan: true, scansPerDay: 1, scanHours: [8], scanTz: "market" });
     trendStore.saveSchedule({ lastRun: { sh4: new Date().toISOString() }, nextRun: {} });
     const next = trendStore.getNextScanTime("sh4");
     const hourVN = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Ho_Chi_Minh", hour: "numeric", hourCycle: "h23" }).format(next));

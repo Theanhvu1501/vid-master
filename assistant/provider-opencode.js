@@ -67,24 +67,31 @@ export function opencodeConfig({ url, token, system }) {
   };
 }
 
-export function buildArgs({ model, sessionId, userText }) {
+export function buildArgs({ model, sessionId, userText, files }) {
   const args = ["run", "--standalone", "--format", "json", "--agent", AGENT];
   if (model && model !== "default") args.push("--model", model);
   if (sessionId) args.push("--session", sessionId);
+  for (const f of files || []) args.push("--file", f); // ảnh đính kèm
   args.push(userText);
   return args;
 }
 
 export function createSession() { return { sessionId: "" }; }
 
-export async function runTurn({ session, config, system, tools, userText, emit, signal, workDir }) {
+export async function runTurn({ session, config, system, tools, userText, images, emit, signal, workDir }) {
   const bin = findCli();
   if (!bin) { const e = new Error("cli-missing"); e.code = "ENOENT"; throw e; }
   const { url, token } = await mcp.ensure(tools);
   const dir = path.join(workDir, "assistant-opencode");
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "opencode.json"), JSON.stringify(opencodeConfig({ url, token, system })), "utf8");
-  const args = buildArgs({ model: config.model, sessionId: session.sessionId, userText });
+  // Ảnh đính kèm: OpenCode nhận theo đường dẫn file, nên ghi tạm ra thư mục làm việc (ghi đè mỗi lượt).
+  const files = (images || []).map((im, i) => {
+    const f = path.join(dir, "anh-" + (i + 1) + "." + (im.mediaType.split("/")[1] || "png").replace("jpeg", "jpg"));
+    fs.writeFileSync(f, Buffer.from(im.data, "base64"));
+    return f;
+  });
+  const args = buildArgs({ model: config.model, sessionId: session.sessionId, userText, files });
 
   mcp.setOnCall(emit);
   await new Promise((resolve, reject) => {

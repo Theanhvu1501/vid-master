@@ -29,12 +29,16 @@ export function maskProxy(raw) {
   catch { return "(không đọc được)"; }
 }
 
-// Đổi mọi dạng proxy sang dạng GPM lưu: scheme://host:port[:user:pass]. Rỗng -> "".
+// Đổi mọi dạng proxy sang dạng GPM lưu. Rỗng -> "".
+//  - HTTP: host:port[:user:pass], KHÔNG có "http://". Đã gặp thật trên GPM 19995: gửi "http://host:port:user:pass"
+//    thì GPM vẫn lưu nhưng trình duyệt mở lên báo ERR_NO_SUPPORTED_PROXIES.
+//  - Loại khác (socks5...): scheme://host:port[:user:pass].
 export function toGpmProxy(raw) {
   const t = String(raw ?? "").trim();
   if (!t) return "";
   const p = parseProxy(t); // ném lỗi nếu sai
-  return `${p.scheme}://${p.host}:${p.port}${p.user ? `:${p.user}:${p.pass}` : ""}`;
+  const rest = `${p.host}:${p.port}${p.user ? `:${p.user}:${p.pass}` : ""}`;
+  return p.scheme === "http" ? rest : `${p.scheme}://${rest}`;
 }
 
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;

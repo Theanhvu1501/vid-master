@@ -9,6 +9,7 @@ import { create as createYoutubeDl } from "youtube-dl-exec";
 import { loadYtdlpSettings, parseExtractorArgs } from "./sheet/ytdlp-config.js";
 import { createCookiePool } from "./sheet/cookie-pool.js";
 import { downloadWithRetry } from "./sheet/download-retry.js";
+import { describeSpawnFailure } from "./sheet/download-error.js";
 import { chunkIntoBatches } from "./sheet/download-batch.js";
 import { getBgutilPaths, getNodeExecutable, jsRuntimeArg } from "./sheet/download-options.js";
 
@@ -350,7 +351,8 @@ const downloadVideosFromList = async (urls, savePath) => {
         return { status: "fulfilled", url: url };
       } catch (error) {
         // Lấy thông tin lỗi chi tiết hơn
-        let reason = error.message || "Unknown error";
+        // Không có chữ nào (yt-dlp.exe không chạy được / chết im lặng): lấy mã lỗi thật thay cho "Unknown error".
+        let reason = error.message || describeSpawnFailure(error) || "Unknown error";
         if (error.stderr) {
           reason = error.stderr.toString();
         } else if (error.stdout) {

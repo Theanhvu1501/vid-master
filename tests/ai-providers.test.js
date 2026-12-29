@@ -140,3 +140,26 @@ test("OpenAI-compat: listModels đọc được cả dạng { data } lẫn tiề
   assert.deepEqual(await openai.listModels(cfg, fetchFn), ["a", "b"]);
   assert.deepEqual(await openai.listModels({ ...cfg, apiKey: "" }, fetchFn), []);
 });
+
+test("gửi ảnh: Claude CLI nộp JSON stream-json qua stdin, OpenCode đính kèm --file, API gửi image_url", async () => {
+  const img = { mediaType: "image/jpeg", data: "QUJD" };
+  // Claude CLI
+  assert.equal(claude.buildArgs({ system: "S", cfgFile: "f", model: "default", sessionId: "" }).includes("--input-format"), false, "không ảnh thì giữ nguyên cách cũ");
+  const a = claude.buildArgs({ system: "S", cfgFile: "f", model: "default", sessionId: "", images: [img] });
+  assert.equal(a[a.indexOf("--input-format") + 1], "stream-json");
+  assert.equal(claude.stdinPayload("hỏi", []), "hỏi");
+  const line = claude.stdinPayload("hỏi", [img]);
+  assert.ok(line.endsWith("\n") && line.indexOf("\n") === line.length - 1, "đúng một dòng");
+  assert.deepEqual(JSON.parse(line), { type: "user", message: { role: "user", content: [
+    { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "QUJD" } }, { type: "text", text: "hỏi" }] } });
+  // OpenCode
+  const o = opencode.buildArgs({ model: "default", userText: "hỏi", files: ["C:/a/anh-1.jpg", "C:/a/anh-2.png"] });
+  assert.deepEqual(o.slice(-5), ["--file", "C:/a/anh-1.jpg", "--file", "C:/a/anh-2.png", "hỏi"]);
+  // API tương thích OpenAI
+  const sent = [];
+  const fetchFn = async (url, init) => { sent.push(JSON.parse(init.body)); return sse([{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }, "[DONE]"]); };
+  await openai.runTurn({ session: openai.createSession(), config: cfg, system: "S", tools: [], userText: "hỏi", images: [img], emit: () => {}, fetchFn });
+  assert.deepEqual(sent[0].messages[1], { role: "user", content: [{ type: "text", text: "hỏi" }, { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJD" } }] });
+  await openai.runTurn({ session: openai.createSession(), config: cfg, system: "S", tools: [], userText: "hỏi", images: [], emit: () => {}, fetchFn });
+  assert.equal(sent[1].messages[1].content, "hỏi");
+});

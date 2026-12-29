@@ -33,6 +33,11 @@ import { runCreate, runNurtureSession, finalize, RetryLater } from "../sheet/onb
 import { getAssistantService } from "../assistant/service.js";
 import { createManualStore } from "../sheet/channel-manual.js";
 import { ensureChannelFolders } from "../sheet/channel-folders.js";
+import * as twitchApi from "../sheet/twitch-api.js";
+import { createProxyPool } from "../sheet/proxy-pool.js";
+import * as twitchStore from "../sheet/twitch-store.js";
+import { downloadVodRotating } from "../sheet/twitch-download.js";
+import { fillBackgrounds, backgroundsNeeded, countBackgrounds } from "../sheet/twitch-backgrounds.js";
 import path from "path";
 
 const nodeRequire = createRequire(import.meta.url);
@@ -45,7 +50,7 @@ const TICK_MS = 15000;
 const MAX_LOG = 400;
 
 export function register(ctx) {
-  const { ipcMain, getConfigDir, gpmHostOf, loadSheetSettings, webConfigured, webStore } = ctx;
+  const { ipcMain, getConfigDir, gpmHostOf, loadSheetSettings, webConfigured, webStore, YTDLP_PATH } = ctx;
   const svc = getAssistantService(ctx);
   const box = {
     available: () => safeStorage.isEncryptionAvailable(),
@@ -56,6 +61,10 @@ export function register(ctx) {
   const fail = (err) => ({ ok: false, error: String(err?.message || err) });
 
   let state = store.loadState();
+
+  // Tắt app giữa lúc tải nền thì việc đó mất: bỏ cờ "đang tải" để người dùng bấm Tải nền chạy tiếp.
+
+  for (const j of state.jobs) if (j.bgBusy) { j.bgBusy = false; j.bgNote = "tải nền bị ngắt khi tắt app, bấm Tải nền để tải tiếp"; }
   // App tắt giữa chừng: việc đang chạy dở quay lại hàng đợi, làm tiếp từ bước đã lưu.
   for (const j of state.jobs) if (j.status === STATUS.RUNNING) j.status = STATUS.QUEUED;
   let current = null;        // { jobId, kind: "create" | "nurture" } việc đang chạy
@@ -195,6 +204,45 @@ export function register(ctx) {
     } finally { nurtureAbort = null; }
   }
 
+  // ---------------------------------------------------------------- nền từ Twitch
+  // Tải nền mất hàng giờ nên chạy RIÊNG, lần lượt từng kênh, không chặn việc tạo/nuôi các tài khoản khác.
+  let bgChain = Promise.resolve();
+  let bgAbort = null;
+  const proxyPool = createProxyPool(box);
+  const twitchProxies = () => twitchStore.proxiesFor(twitchStore.sharedState().settings.proxySource, { pool: proxyPool, own: twitchStore.loadProxies(box) });
+  const nextTwitchProxy = twitchStore.createProxyRotor(twitchProxies);
+
+  async function runBackgrounds(job) {
+    const tag = `[${job.email}]`, s = state.settings;
+    if (!job.channelDir) throw new Error("kênh chưa có thư mục trên máy (đặt thư mục gốc các kênh ở tab Kênh rồi bấm Tải nền)");
+    const dir = path.join(job.channelDir, "backgrounds");
+    const need = backgroundsNeeded({ videosPerDay: job.videosPerDay, days: s.bgDays, videosPerBackground: s.bgVideosPer, maxFiles: s.bgMaxFiles, existing: countBackgrounds(dir) });
+    if (!need.missing) { log(`${tag} nền: đã đủ ${need.target} file`); return ""; }
+    log(`${tag} nền: cần ${need.target} file (${job.videosPerDay} video/ngày × ${s.bgDays} ngày ÷ ${s.bgVideosPer}), còn thiếu ${need.missing}. Tải từ Twitch…`);
+    const tw = twitchStore.sharedState();
+    bgAbort = new AbortController();
+    const signal = bgAbort.signal;
+    const paths = { ytdlpPath: YTDLP_PATH, ffmpegPath: resolveFfmpegPaths().ffmpegPath };
+    const r = await fillBackgrounds({
+      dir, missing: need.missing, settings: tw.settings, state: tw, save: () => twitchStore.saveState(tw), api: twitchApi, signal, log: (m) => log(`${tag} ${m}`),
+      download: (o) => downloadVodRotating({ ...o, paths, signal, nextProxy: nextTwitchProxy }),
+    });
+    log(`${tag} nền: ${r.missing ? "⚠️" : "✅"} thêm ${r.added} file` + (r.missing ? `, còn thiếu ${r.missing}` : ""));
+    return r.missing ? `chưa đủ nền: còn thiếu ${r.missing}/${need.target} file` : "";
+  }
+  /** Xếp một kênh vào hàng tải nền. Hỏng thì ghi chú vào dòng tài khoản, bấm "Tải nền" để thử lại. */
+  function queueBackgrounds(job) {
+    if (job.bgBusy) return;
+    job.bgBusy = true; job.bgNote = "đang chờ tải nền…";
+    bgChain = bgChain.then(async () => {
+      if (!state.jobs.includes(job)) return;
+      job.bgNote = "đang tải nền từ Twitch…"; changed();
+      try { job.bgNote = await runBackgrounds(job); }
+      catch (e) { job.bgNote = "chưa tải được nền: " + String(e?.message || e).split("\n")[0]; log(`[${job.email}] ⚠️ ${job.bgNote}`); }
+      finally { job.bgBusy = false; bgAbort = null; changed(); }
+    });
+  }
+
   /** Ghi chú của kênh mới: chủ đề do AI viết + làm theo kênh đối thủ nào. */
   function channelNote(job) {
     const h = String(job.competitorHandle || "").replace(/^@/, "");
@@ -236,6 +284,9 @@ export function register(ctx) {
     const tag = `[${job.email}]`;
     const fo = ensureChannelFolders(loadSheetSettings().channelsRoot, name);
     if (fo.ok) log(`${tag} thư mục kênh: ${fo.dir}`); else log(`${tag} ⚠️ chưa tạo được thư mục kênh: ${fo.error}`);
+    job.videosPerDay = Number(tpl.videosPerDay) || 1;
+    job.channelDir = fo.ok ? fo.dir : "";
+    if (settings.autoBackgrounds) queueBackgrounds(job);
     try {
       const note = channelNote(job);
       const r = created && created.id ? createManualStore(path.join(getConfigDir(), ".channel-manual.json")).set(created.id, { note }) : { ok: false, error: "server không trả ID kênh" };
@@ -308,11 +359,12 @@ export function register(ctx) {
   // Kiểm tra trước khi chạy: thiếu thứ gì thì báo ngay ở đầu tab, khỏi đợi tới lúc tài khoản đầu tiên hỏng.
   ipcMain.handle("onboard:check", async () => {
     try {
+      const poolStats = proxyPool.stats();
       const yt = resolveYoutubeApiKey();
       let ai; try { const rd = svc.ready(); ai = rd.ok ? { ok: true, name: svc.config.getPublic().name } : { ok: false, error: rd.error }; } catch (e) { ai = { ok: false, error: String(e?.message || e) }; }
       let gpm; try { const list = await testGpmConnection(gpmHost()); gpm = { ok: true, count: list.length, host: gpmHost() }; } catch (e) { gpm = { ok: false, host: gpmHost(), error: String(e?.message || e).split("\n")[0] }; }
       const sk = resolveStockKeys();
-      return { ok: true, checks: { youtube: { ok: !!yt.key, label: yt.label }, ai, gpm, art: { ok: !!(sk.pexels || sk.pixabay), wanted: !!state.settings.channelArt }, crypto: { ok: box.available() }, account: { ok: !!webConfigured() } } };
+      return { ok: true, checks: { youtube: { ok: !!yt.key, label: yt.label }, ai, gpm, art: { ok: !!(sk.pexels || sk.pixabay), wanted: !!state.settings.channelArt }, pool: poolStats, crypto: { ok: box.available() }, account: { ok: !!webConfigured() } } };
     } catch (err) { return fail(err); }
   });
 
@@ -322,7 +374,18 @@ export function register(ctx) {
       const good = parsed.rows.filter((r) => r.ok);
       if (!good.length) return { ok: false, error: parsed.rows.length ? "Không dòng nào hợp lệ." : "Chưa nhập dòng nào.", rows: parsed.rows.map(({ data, ...r }) => ({ ...r, email: data.email })) };
       const now = Date.now();
-      for (const r of good) state.jobs.push(store.newJob(box, r.data, now));
+      // Dòng không ghi proxy: nếu bật thì nhận RIÊNG một proxy chưa gắn cho ai trong kho chung.
+      let fromPool = 0, noProxy = 0;
+      for (const r of good) {
+        if (!r.data.proxy && state.settings.poolProxy) {
+          const url = proxyPool.assign(r.data.email);
+          if (url) { r.data.proxy = url; fromPool++; }
+          else noProxy++;
+        }
+        state.jobs.push(store.newJob(box, r.data, now));
+      }
+      if (fromPool) log(`Đã giao ${fromPool} proxy từ kho chung cho các tài khoản không ghi proxy.`);
+      if (noProxy) log(`⚠️ ${noProxy} tài khoản không có proxy vì kho chung đã hết proxy trống: profile sẽ dùng mạng của máy này.`);
       changed();
       return { ok: true, added: good.length, rows: parsed.rows.map(({ data, ...r }) => ({ ...r, email: data.email })), state: publicState() };
     } catch (err) { return fail(err); }
@@ -363,6 +426,13 @@ export function register(ctx) {
       const j = jobById(id);
       if (!j) return { ok: false, error: "Không tìm thấy tài khoản này." };
       if (j.status !== STATUS.ERROR) return { ok: false, error: "Tài khoản này không ở trạng thái lỗi." };
+      // Profile đã bị xóa trong GPM (vào thùng rác) trước khi đăng nhập xong: bỏ ID cũ để lần chạy lại tạo profile mới.
+      if (j.gpmProfileId && !j.done?.login) {
+        try {
+          const all = await listGpmProfilesFull(gpmHost());
+          if (!all.some((p) => String(p.id) === String(j.gpmProfileId))) { j.gpmProfileId = ""; if (j.done) j.done.profile = false; log(`${j.email}: profile GPM cũ không còn, sẽ tạo profile mới.`); }
+        } catch { /* GPM chưa mở: để nguyên, bước sau tự báo lỗi */ }
+      }
       j.status = STATUS.QUEUED; j.error = ""; j.note = "";
       changed(); kick();
       return { ok: true, state: publicState() };
@@ -374,14 +444,30 @@ export function register(ctx) {
     try {
       if (isCurrent(id)) return { ok: false, error: "Tài khoản này đang chạy. Tạm dừng và đợi nó xong bước hiện tại rồi xóa." };
       const before = state.jobs.length;
+      const gone = state.jobs.find((j) => j.id === String(id));
       state.jobs = state.jobs.filter((j) => j.id !== String(id));
       if (state.jobs.length === before) return { ok: false, error: "Không tìm thấy tài khoản này." };
+      // Chưa tạo profile GPM thì proxy lấy từ kho chung chưa dính vào đâu: trả lại kho. Đã tạo profile thì giữ, vì profile đang dùng nó.
+      if (gone && !gone.gpmProfileId) { try { proxyPool.release(gone.email); } catch { /* không trả được cũng không sao */ } }
       changed();
       return { ok: true, state: publicState() };
     } catch (err) { return fail(err); }
   });
 
   // Thêm tay vào Kênh cho tài khoản đã xong (chưa tick tự thêm, hoặc lần tự thêm bị lỗi).
+  ipcMain.handle("onboard:fill-backgrounds", async (_e, { id } = {}) => {
+    try {
+      const j = jobById(id);
+      if (!j) return { ok: false, error: "Không tìm thấy tài khoản này." };
+      if (!j.appChannelName) return { ok: false, error: "Tài khoản này chưa được thêm vào Kênh nên chưa có thư mục nền." };
+      if (j.bgBusy) return { ok: false, error: "Kênh này đang tải nền." };
+      if (!j.channelDir) { const fo = ensureChannelFolders(loadSheetSettings().channelsRoot, j.appChannelName); if (!fo.ok) return { ok: false, error: fo.error }; j.channelDir = fo.dir; }
+      queueBackgrounds(j); changed();
+      return { ok: true, state: publicState() };
+    } catch (err) { return fail(err); }
+  });
+  ipcMain.handle("onboard:stop-backgrounds", async () => { try { if (bgAbort) bgAbort.abort(); return { ok: true }; } catch (err) { return fail(err); } });
+
   ipcMain.handle("onboard:add-to-channels", async (_e, { id } = {}) => {
     try {
       const j = jobById(id);

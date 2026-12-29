@@ -38,3 +38,26 @@ test("rút gọn khoảng trắng và cắt độ dài", () => {
   assert.ok(out.length <= 300);
   assert.ok(!out.includes("\n"));
 });
+
+test("yt-dlp.exe không chạy được: lỗi rỗng của youtube-dl-exec được đổi thành lý do thật, không còn 'Unknown error'", async () => {
+  const { describeSpawnFailure } = await import("../sheet/download-error.js");
+  const { create } = (await import("youtube-dl-exec")).default;
+  // Tái hiện đúng lỗi ngoài thực tế: file yt-dlp.exe không còn -> thư viện ném Error("") kèm code ENOENT.
+  let err = null;
+  try { await create("C:/khong-co/yt-dlp.exe")("https://www.youtube.com/watch?v=x", { skipDownload: true }); } catch (e) { err = e; }
+  assert.ok(err, "phải ném lỗi");
+  assert.equal(err.message, "", "thư viện nuốt mất nội dung lỗi (nguồn gốc của 'Unknown error')");
+  assert.match(describeSpawnFailure(err), /Không tìm thấy yt-dlp\.exe.*\[ENOENT\]/);
+  assert.match(describeDownloadError(err), /\[ENOENT\]/);
+
+  assert.match(describeSpawnFailure({ code: "EPERM", syscall: "spawn" }), /antivirus.*\[EPERM\]/);
+  assert.match(describeSpawnFailure({ code: "UNKNOWN", syscall: "spawn" }), /bị hỏng.*\[UNKNOWN\]/);
+  assert.match(describeSpawnFailure({ code: "EMFILE", syscall: "spawn yt-dlp.exe" }), /\[EMFILE\]/);
+  assert.match(describeSpawnFailure({ exitCode: 3221225781, stderr: "", stdout: "" }), /0xC0000135.*Visual C\+\+/);
+  assert.match(describeSpawnFailure({ exitCode: 1, stderr: "" }), /mã 1 \(0x1\) mà không báo gì\.$/);
+  assert.match(describeSpawnFailure({ exitCode: null, signalCode: "SIGTERM" }), /bị tắt giữa chừng/);
+  assert.equal(describeSpawnFailure({ exitCode: 0 }), "");
+  assert.equal(describeSpawnFailure(null), "");
+  // Có stderr thật thì vẫn ưu tiên lời của yt-dlp
+  assert.equal(describeDownloadError({ message: "", stderr: "ERROR: Video unavailable", exitCode: 1 }), "Video unavailable");
+});

@@ -790,7 +790,7 @@
       name: p ? p.name : "", country: p ? p.country : "US", apiKey: "", gpmProfileId: p ? (p.gpmProfileId || "") : "",
       proxy: p ? (p.proxy || "") : "", scansPerDay: p ? (p.scansPerDay || 4) : 4,
       scanHours: p && Array.isArray(p.scanHours) ? p.scanHours.slice() : [], scanTz: p && p.scanTz === "market" ? "market" : "local",
-      autoScan: p ? p.autoScan !== false : true, autoDeepRounds: p && p.autoDeepRounds != null ? p.autoDeepRounds : 2,
+      autoScan: p ? p.autoScan === true : false, autoDeepRounds: p && p.autoDeepRounds != null ? p.autoDeepRounds : 2,
       categories: p ? (p.categories || []) : [],
     });
 
@@ -845,14 +845,14 @@
 
   // Mô tả lịch quét của profile để hiện trên thẻ/tiêu đề
   function scheduleText(p) {
-    if (p.autoScan === false) return "Tắt tự quét";
+    if (p.autoScan !== true) return "Tắt tự quét";
     const hs = (Array.isArray(p.scanHours) ? p.scanHours : []).filter((h) => Number.isInteger(h) && h >= 0 && h <= 23).sort((a, b) => a - b);
     return hs.length ? hs.map((h) => h + "h").join(", ") + (p.scanTz === "market" ? " (giờ thị trường)" : "") : (p.scansPerDay || 1) + " lần/ngày";
   }
 
   // Cấu hình quét TỰ ĐỘNG: bật/tắt, và mỗi lần tự quét thì quét sâu trang chủ mấy vòng (cần GPM profile)
   function autoSection(d) {
-    const on = el("input", { type: "checkbox", id: "tr-auto-on" }); on.checked = d.autoScan !== false;
+    const on = el("input", { type: "checkbox", id: "tr-auto-on" }); on.checked = d.autoScan === true;
     const rounds = el("select", { id: "tr-auto-rounds", "aria-label": "Số vòng quét sâu mỗi lần tự quét" },
       [0, 1, 2, 3, 4, 5, 6].map((n) => el("option", { value: String(n), text: n === 0 ? "Không quét sâu (chỉ quét nhanh)" : n + " vòng" + (n === 2 ? " (mặc định)" : "") })));
     rounds.value = String(Number.isFinite(Number(d.autoDeepRounds)) ? d.autoDeepRounds : 2);

@@ -151,7 +151,9 @@ export async function createChannelOne(page, plan, log, wait = randomDelay) {
   log("tuỳ chỉnh kênh (tên, handle, mô tả)");
   await page.click("#menu-paper-icon-item-7", { timeout: T });                         // Tuỳ chỉnh kênh
   await wait(4000, 6000);
-  const nameInput = page.locator(xp("//input[@placeholder='Enter channel name']"));
+  // Tìm theo thẻ bao chứ không theo chữ gợi ý trong ô: Studio của tài khoản mới hiện theo ngôn ngữ của proxy
+  // (đã gặp thật: tiếng Việt, ô ghi "Nhập tên kênh" nên tìm 'Enter channel name' là hết giờ).
+  const nameInput = page.locator("ytcp-channel-editing-channel-name input").first();
   await nameInput.click({ timeout: T });
   await nameInput.fill(plan.title, { timeout: T });
   await wait(1000, 2000);
@@ -177,13 +179,13 @@ export async function createChannelOne(page, plan, log, wait = randomDelay) {
   return { message: "đã tạo channel", channelId, handle: usedHandle };
 }
 
-// Ô chọn file ảnh trong trang Tuỳ chỉnh kênh của Studio. CHƯA KIỂM CHỨNG trên tài khoản thật: tên các thẻ là
-// phỏng đoán theo giao diện Studio, thử lần lượt từ cụ thể tới chung.
+// Ô chọn file ảnh trong trang Tuỳ chỉnh kênh của Studio. Đã xem trên tài khoản thật: ytcp-banner-upload và
+// ytcp-profile-image-upload; các tên phía sau là dự phòng.
 const ART_HOSTS = {
   avatar: ["ytcp-profile-image-upload", "#profile-image-upload", '[id*="profile-image"]', '[id*="avatar"]'],
   banner: ["ytcp-banner-upload", "#banner-upload", '[id*="banner"]'],
 };
-const ART_DONE_BUTTONS = ["ytcp-image-crop-dialog #done-button", "tp-yt-paper-dialog #done-button", "#done-button"];
+const ART_DONE_BUTTONS = ["#editor-dialog #done-button", "ytcp-image-crop-dialog #done-button", "tp-yt-paper-dialog #done-button"];
 
 /** Đưa một file ảnh vào ô chọn file của một mục (ảnh đại diện / banner) rồi bấm Xong ở hộp cắt ảnh. */
 async function setArtImage(page, kind, file, wait) {
@@ -194,11 +196,13 @@ async function setArtImage(page, kind, file, wait) {
   }
   if (!input) throw new Error(`không tìm thấy ô tải ${kind === "avatar" ? "ảnh đại diện" : "banner"} trong Studio`);
   await input.setInputFiles(file, { timeout: T });
-  await wait(3000, 5000);
-  for (const selector of ART_DONE_BUTTONS) {
-    const btn = page.locator(selector).first();
-    if (await btn.isVisible().catch(() => false)) { await btn.click({ timeout: T }); break; }
-  }
+  // Hộp "Tùy chỉnh ảnh" chỉ hiện sau khi ảnh tải lên xong (banner 2560x1440 qua proxy có thể mất hàng chục giây).
+  // Phải chờ nó hiện, bấm Xong, rồi chờ nó đóng: còn hộp này thì nút Xuất bản bị che và không bấm được.
+  const doneBtn = page.locator(ART_DONE_BUTTONS.join(", ")).filter({ visible: true }).first();
+  await doneBtn.waitFor({ state: "visible", timeout: 90000 });
+  await wait(1500, 2500);
+  await doneBtn.click({ timeout: T });
+  await page.locator("#editor-dialog #done-button, ytcp-image-crop-dialog #done-button").filter({ visible: true }).first().waitFor({ state: "hidden", timeout: T }).catch(() => {});
   await wait(2000, 3000);
 }
 

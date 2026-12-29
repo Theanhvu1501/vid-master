@@ -69,7 +69,7 @@ describe("trend-scheduler", () => {
     });
 
     it("never scanned -> due immediately", () => {
-      const profile = { id: "p1", name: "Test", scansPerDay: 4, apiKey: "valid-key" };
+      const profile = { id: "p1", name: "Test", scansPerDay: 4, apiKey: "valid-key", autoScan: true };
       const lastRun = null;
       const now = Date.now();
 
@@ -79,7 +79,7 @@ describe("trend-scheduler", () => {
     it("scansPerDay=4 and last scan 5h ago -> NOT due (interval=6h)", () => {
       // scansPerDay=4 means interval = 24/4 = 6 hours
       // 5h ago < 6h interval, so NOT due yet
-      const profile = { id: "p1", name: "Test", scansPerDay: 4, apiKey: "valid-key" };
+      const profile = { id: "p1", name: "Test", scansPerDay: 4, apiKey: "valid-key", autoScan: true };
       const now = Date.now();
       const fiveHoursAgo = new Date(now - 5 * hour).toISOString();
 
@@ -89,7 +89,7 @@ describe("trend-scheduler", () => {
     it("scansPerDay=4 and last scan 7h ago -> due (interval=6h)", () => {
       // scansPerDay=4 means interval = 24/4 = 6 hours
       // 7h ago > 6h interval, so due
-      const profile = { id: "p1", name: "Test", scansPerDay: 4, apiKey: "valid-key" };
+      const profile = { id: "p1", name: "Test", scansPerDay: 4, apiKey: "valid-key", autoScan: true };
       const now = Date.now();
       const sevenHoursAgo = new Date(now - 7 * hour).toISOString();
 
@@ -98,7 +98,7 @@ describe("trend-scheduler", () => {
 
     it("scansPerDay=2 (12h interval) and 5h ago -> not due", () => {
       // scansPerDay=2 means interval = 24/2 = 12 hours
-      const profile = { id: "p1", name: "Test", scansPerDay: 2, apiKey: "valid-key" };
+      const profile = { id: "p1", name: "Test", scansPerDay: 2, apiKey: "valid-key", autoScan: true };
       const now = Date.now();
       const fiveHoursAgo = new Date(now - 5 * hour).toISOString();
 
@@ -106,7 +106,7 @@ describe("trend-scheduler", () => {
     });
 
     it("scansPerDay=2 (12h interval) and 13h ago -> due", () => {
-      const profile = { id: "p1", name: "Test", scansPerDay: 2, apiKey: "valid-key" };
+      const profile = { id: "p1", name: "Test", scansPerDay: 2, apiKey: "valid-key", autoScan: true };
       const now = Date.now();
       const thirteenHoursAgo = new Date(now - 13 * hour).toISOString();
 
@@ -114,7 +114,7 @@ describe("trend-scheduler", () => {
     });
 
     it("missing scansPerDay falls back to 1 (24h interval)", () => {
-      const profile = { id: "p1", name: "Test", apiKey: "valid-key" }; // No scansPerDay
+      const profile = { id: "p1", name: "Test", apiKey: "valid-key", autoScan: true }; // No scansPerDay
       const now = Date.now();
 
       // 23h ago -> not due
@@ -127,7 +127,7 @@ describe("trend-scheduler", () => {
     });
 
     it("scansPerDay=0 falls back to 1 (24h interval)", () => {
-      const profile = { id: "p1", name: "Test", scansPerDay: 0, apiKey: "valid-key" };
+      const profile = { id: "p1", name: "Test", scansPerDay: 0, apiKey: "valid-key", autoScan: true };
       const now = Date.now();
 
       const twentyThreeHoursAgo = new Date(now - 23 * hour).toISOString();
@@ -138,7 +138,7 @@ describe("trend-scheduler", () => {
     });
 
     it("scansPerDay=NaN falls back to 1", () => {
-      const profile = { id: "p1", name: "Test", scansPerDay: NaN, apiKey: "valid-key" };
+      const profile = { id: "p1", name: "Test", scansPerDay: NaN, apiKey: "valid-key", autoScan: true };
       const now = Date.now();
 
       const twentyFiveHoursAgo = new Date(now - 25 * hour).toISOString();
@@ -146,7 +146,7 @@ describe("trend-scheduler", () => {
     });
 
     it("invalid lastRun date -> treated as never scanned (due)", () => {
-      const profile = { id: "p1", name: "Test", scansPerDay: 1, apiKey: "valid-key" };
+      const profile = { id: "p1", name: "Test", scansPerDay: 1, apiKey: "valid-key", autoScan: true };
       const now = Date.now();
 
       assert.strictEqual(isDue(profile, "invalid-date", now), true);
@@ -165,9 +165,9 @@ describe("trend-scheduler", () => {
       const now = Date.now();
 
       // Create profiles with apiKey
-      trendStore.addProfile({ id: "p1", name: "Profile 1", apiKey: "key1", scansPerDay: 4 }); // 6h interval
-      trendStore.addProfile({ id: "p2", name: "Profile 2", apiKey: "key2", scansPerDay: 1 }); // 24h interval
-      trendStore.addProfile({ id: "p3", name: "Profile 3", apiKey: "key3", scansPerDay: 2 }); // 12h interval
+      trendStore.addProfile({ id: "p1", name: "Profile 1", apiKey: "key1", autoScan: true, scansPerDay: 4 }); // 6h interval
+      trendStore.addProfile({ id: "p2", name: "Profile 2", apiKey: "key2", autoScan: true, scansPerDay: 1 }); // 24h interval
+      trendStore.addProfile({ id: "p3", name: "Profile 3", apiKey: "key3", autoScan: true, scansPerDay: 2 }); // 12h interval
       trendStore.addProfile({ id: "p4", name: "Profile 4" }); // No apiKey - should never be due
 
       // Set last scans via schedule
@@ -189,7 +189,7 @@ describe("trend-scheduler", () => {
     });
 
     it("never scanned profile with apiKey is due", () => {
-      trendStore.addProfile({ id: "new-profile", name: "New Profile", apiKey: "valid-key", scansPerDay: 1 });
+      trendStore.addProfile({ id: "new-profile", name: "New Profile", apiKey: "valid-key", autoScan: true, scansPerDay: 1 });
 
       const due = getProfilesDueForScan();
 
@@ -203,7 +203,7 @@ describe("trend-scheduler", () => {
       // so the profile won't retry every 5 minutes
 
       // Create a profile
-      trendStore.addProfile({ id: "fail-test", name: "Fail Test", apiKey: "key", scansPerDay: 1 });
+      trendStore.addProfile({ id: "fail-test", name: "Fail Test", apiKey: "key", autoScan: true, scansPerDay: 1 });
 
       // First, it should be due (never scanned)
       let due = getProfilesDueForScan();
@@ -257,7 +257,7 @@ describe("trend-scheduler", () => {
   describe("per-profile lock (concurrent scan prevention)", () => {
     it("second runScan call for same profile throws ProfileAlreadyScanningError", async () => {
       // Create a profile
-      trendStore.addProfile({ id: "lock-test", name: "Lock Test", apiKey: "key", scansPerDay: 1 });
+      trendStore.addProfile({ id: "lock-test", name: "Lock Test", apiKey: "key", autoScan: true, scansPerDay: 1 });
 
       // Start a scan that never resolves
       let resolveFirstScan;
@@ -291,7 +291,7 @@ describe("trend-scheduler", () => {
 
     it("lock is released after scan throws", async () => {
       // Create profile
-      trendStore.addProfile({ id: "lock-release-test", name: "Lock Release", apiKey: "key", scansPerDay: 1 });
+      trendStore.addProfile({ id: "lock-release-test", name: "Lock Release", apiKey: "key", autoScan: true, scansPerDay: 1 });
 
       // We can't run actual runScan (needs GPM), but we can verify the error handling pattern
       // This test documents the expected behavior
@@ -304,8 +304,8 @@ describe("trend-scheduler", () => {
   describe("timeout handling", () => {
     it("scan timeout records attempt and continues to next profile", async () => {
       // Create two profiles
-      trendStore.addProfile({ id: "timeout-p1", name: "Timeout P1", apiKey: "key1", scansPerDay: 24 }); // very frequent
-      trendStore.addProfile({ id: "timeout-p2", name: "Timeout P2", apiKey: "key2", scansPerDay: 24 });
+      trendStore.addProfile({ id: "timeout-p1", name: "Timeout P1", apiKey: "key1", autoScan: true, scansPerDay: 24 }); // very frequent
+      trendStore.addProfile({ id: "timeout-p2", name: "Timeout P2", apiKey: "key2", autoScan: true, scansPerDay: 24 });
 
       const logs = [];
       const log = (msg) => logs.push(msg);
@@ -346,7 +346,7 @@ describe("trend-scheduler", () => {
     });
 
     it("timeout does not leak timers (clearTimeout always called)", async () => {
-      trendStore.addProfile({ id: "no-leak", name: "No Leak", apiKey: "key", scansPerDay: 24 });
+      trendStore.addProfile({ id: "no-leak", name: "No Leak", apiKey: "key", autoScan: true, scansPerDay: 24 });
 
       // Mock runScan that completes quickly
       const mockRunScan = async () => ({ totalVideos: 1, bySource: {} });
@@ -366,7 +366,7 @@ describe("trend-scheduler", () => {
 
   describe("re-entrancy guard", () => {
     it("second tick while first is running does nothing", async () => {
-      trendStore.addProfile({ id: "reentrant", name: "Reentrant", apiKey: "key", scansPerDay: 24 });
+      trendStore.addProfile({ id: "reentrant", name: "Reentrant", apiKey: "key", autoScan: true, scansPerDay: 24 });
 
       const logs = [];
       const log = (msg) => logs.push(msg);
@@ -418,7 +418,7 @@ describe("trend-scheduler", () => {
 
   describe("ProfileAlreadyScanningError handling in scheduler", () => {
     it("scheduler skips profile without recording attempt when already scanning", async () => {
-      trendStore.addProfile({ id: "already-scanning", name: "Already Scanning", apiKey: "key", scansPerDay: 24 });
+      trendStore.addProfile({ id: "already-scanning", name: "Already Scanning", apiKey: "key", autoScan: true, scansPerDay: 24 });
 
       const logs = [];
       const log = (msg) => logs.push(msg);
@@ -449,7 +449,7 @@ describe("trend-scheduler", () => {
 });
 
 describe("isDue với giờ cố định (scanHours)", () => {
-  const withHours = (extra = {}) => ({ id: "p1", name: "T", apiKey: "k", scansPerDay: 1, scanHours: [8, 20], scanTz: "market", country: "VN", ...extra });
+  const withHours = (extra = {}) => ({ id: "p1", name: "T", apiKey: "k", autoScan: true, scansPerDay: 1, scanHours: [8, 20], scanTz: "market", country: "VN", ...extra });
   // VN = UTC+7: 8h VN = 01:00Z, 20h VN = 13:00Z
   it("không có apiKey thì không bao giờ đến hạn, kể cả có giờ cố định", () => {
     assert.strictEqual(isDue(withHours({ apiKey: "" }), null, Date.parse("2026-11-28T04:00:00Z")), false);

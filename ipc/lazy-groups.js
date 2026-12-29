@@ -33,18 +33,23 @@ export const IPC_GROUPS = [
     file: "./onboard.js",
     channels: [
       "onboard:get-state", "onboard:check", "onboard:add", "onboard:save-settings", "onboard:start", "onboard:pause",
-      "onboard:skip-wait", "onboard:retry", "onboard:remove", "onboard:add-to-channels", "onboard:finish-now",
+      "onboard:skip-wait", "onboard:retry", "onboard:remove", "onboard:add-to-channels", "onboard:finish-now", "onboard:fill-backgrounds", "onboard:stop-backgrounds",
     ],
+  },
+  {
+    name: "twitch",
+    file: "./twitch.js",
+    channels: ["twitch:get-state", "twitch:save-settings", "twitch:scan", "twitch:download", "twitch:run-all", "twitch:stop", "twitch:open-folder", "twitch:set-proxies"],
   },
   {
     name: "shared",
     file: "./shared.js",
-    channels: ["shared:get", "shared:set-youtube-key", "shared:adopt-youtube-key", "shared:set-gpm-host", "shared:test-gpm", "shared:set-stock-key"],
+    channels: ["shared:get", "shared:set-youtube-key", "shared:adopt-youtube-key", "shared:set-gpm-host", "shared:test-gpm", "shared:set-stock-key", "shared:proxy-add", "shared:proxy-remove", "shared:proxy-check", "shared:proxy-set-expiry", "shared:proxy-apply-channel"],
   },
   {
     name: "assistant",
     file: "./assistant.js",
-    channels: ["assistant:get-config", "assistant:set-config", "assistant:generate-plans", "assistant:stop"],
+    channels: ["assistant:get-config", "assistant:set-config", "assistant:generate-plans", "assistant:stop", "assistant:chat-send", "assistant:chat-confirm", "assistant:chat-reset"],
   },
   {
     name: "trend",

@@ -63,6 +63,21 @@ let xlsxLib = null;
 const xlsx = () => (xlsxLib ||= require("xlsx"));
 const { autoUpdater } = require("electron-updater");
 
+// Ghi lại mọi handler IPC đăng ký từ đây trở xuống, để Trợ lý AI (assistant/chat-tools.js) gọi lại đúng các kênh
+// mà giao diện đang dùng thay vì có đường riêng vào dữ liệu. Chỉ tiến trình chính dùng; không mở thêm gì ra ngoài.
+const ipcHandlers = new Map();
+{
+  const realHandle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, fn) => { ipcHandlers.set(channel, fn); return realHandle(channel, fn); };
+}
+/** Gọi một kênh IPC từ trong tiến trình chính như thể cửa sổ chính gọi (sự kiện tiến độ vẫn về cửa sổ chính). */
+function callIpc(channel, arg) {
+  const fn = ipcHandlers.get(channel);
+  if (!fn) throw new Error(`Không có kênh IPC "${channel}"`);
+  if (!mainWindow || mainWindow.isDestroyed()) throw new Error("Cửa sổ chính chưa sẵn sàng");
+  return Promise.resolve(fn({ sender: mainWindow.webContents }, arg));
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -1268,74 +1283,49 @@ ipcMain.handle("set-current-project", async (event, projectName) => {
 });
 
 // Helper function để tải file với redirect handling
+// Tải ra file TẠM, kiểm tra xong mới thay file thật. Trước đây ghi thẳng lên yt-dlp.exe: mạng rớt giữa chừng hay
+// GitHub trả lỗi là máy mất luôn yt-dlp.exe (hoặc còn nửa file) -> mọi lượt tải sau đó báo "Unknown error".
 function downloadFile(url, filePath) {
+  const tmp = filePath + ".tai-moi";
+  const drop = () => { try { fs.rmSync(tmp, { force: true }); } catch { /* không sao */ } };
   return new Promise((resolve, reject) => {
-    const download = (currentUrl) => {
-      const file = fs.createWriteStream(filePath);
-
+    const fail = (error) => { drop(); reject({ success: false, error }); };
+    const download = (currentUrl, hops) => {
       https
         .get(currentUrl, (response) => {
-          // Xử lý redirect
-          if (
-            response.statusCode === 301 ||
-            response.statusCode === 302 ||
-            response.statusCode === 307 ||
-            response.statusCode === 308
-          ) {
-            file.close();
-            fs.unlinkSync(filePath);
+          if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
+            response.resume();
             const redirectUrl = response.headers.location;
-            if (!redirectUrl) {
-              reject({ success: false, error: "Redirect URL không hợp lệ" });
-              return;
-            }
-            // Follow redirect
-            download(redirectUrl);
-            return;
+            if (!redirectUrl || hops >= 8) return fail("Redirect URL không hợp lệ");
+            return download(new URL(redirectUrl, currentUrl).toString(), hops + 1);
           }
+          if (response.statusCode !== 200) { response.resume(); return fail(`Lỗi HTTP: ${response.statusCode} ${response.statusMessage}`); }
 
-          // Kiểm tra status code
-          if (response.statusCode !== 200) {
-            file.close();
-            if (fs.existsSync(filePath)) {
-              fs.unlinkSync(filePath);
-            }
-            reject({
-              success: false,
-              error: `Lỗi HTTP: ${response.statusCode} ${response.statusMessage}`,
-            });
-            return;
-          }
-
-          // Lấy content length để hiển thị progress (optional)
           const totalSize = parseInt(response.headers["content-length"], 10);
           let downloadedSize = 0;
-
-          response.on("data", (chunk) => {
-            downloadedSize += chunk.length;
-          });
-
+          const file = fs.createWriteStream(tmp);
+          response.on("data", (chunk) => { downloadedSize += chunk.length; });
+          response.on("aborted", () => file.destroy(new Error("mất kết nối giữa chừng")));
+          response.on("error", (err) => file.destroy(err));
+          file.on("error", (err) => fail(`Lỗi khi tải: ${err.message}. Bản yt-dlp cũ vẫn được giữ nguyên.`));
           response.pipe(file);
-
-          file.on("finish", () => {
-            file.close();
-            resolve({
-              success: true,
-              message: `Đã tải yt-dlp mới nhất thành công!`,
-              size: downloadedSize,
-            });
-          });
+          file.on("finish", () => file.close(() => {
+            try {
+              if (totalSize && downloadedSize !== totalSize) throw new Error(`tải thiếu (${downloadedSize}/${totalSize} byte)`);
+              if (downloadedSize < 1024 * 1024) throw new Error("file tải về quá nhỏ, không phải yt-dlp");
+              const head = Buffer.alloc(2), fd = fs.openSync(tmp, "r");
+              try { fs.readSync(fd, head, 0, 2, 0); } finally { fs.closeSync(fd); }
+              if (head.toString("latin1") !== "MZ") throw new Error("file tải về không phải chương trình Windows");
+              fs.renameSync(tmp, filePath); // thay trong một bước: không có lúc nào máy thiếu yt-dlp.exe
+            } catch (err) {
+              return fail(`Không cập nhật được yt-dlp: ${err.message}. Bản yt-dlp cũ vẫn được giữ nguyên.`);
+            }
+            resolve({ success: true, message: `Đã tải yt-dlp mới nhất thành công!`, size: downloadedSize });
+          }));
         })
-        .on("error", (err) => {
-          file.close();
-          if (fs.existsSync(filePath)) {
-            fs.unlinkSync(filePath);
-          }
-          reject({ success: false, error: `Lỗi kết nối: ${err.message}` });
-        });
+        .on("error", (err) => fail(`Lỗi kết nối: ${err.message}`));
     };
-
-    download(url);
+    download(url, 0);
   });
 }
 
@@ -2585,6 +2575,30 @@ ipcMain.handle("gpm:set-profile-proxy", async (e, { profileId, rawProxy } = {}) 
   } catch (err) { return { ok: false, error: String(err?.message || err) }; }
 });
 
+/**
+ * Nạp một proxy đầy đủ (có user/mật khẩu) vào MỘT kênh, đủ cả ba chỗ kênh dùng proxy:
+ *   1) GPM profile của kênh (trình duyệt đăng video)  2) proxy tải riêng của kênh (lưu mã hóa trên máy)
+ *   3) địa chỉ scheme://host:port trên web (để tra hạn).
+ * GPM là bước dễ hỏng nhất (GPM chưa mở) nên làm TRƯỚC: hỏng ở đó thì chưa có gì bị đổi.
+ * @returns {Promise<{ addr:string, gpm:boolean, webError:string }>}
+ */
+async function applyProxyToChannel(channel, rawProxy) {
+  const addr = addrOfProxy(rawProxy);
+  if (!addr) throw new Error("Proxy không đọc được");
+  const pid = String(channel.gpmProfileId || "").trim();
+  if (pid) {
+    await updateGpmProfileProxy(gpmHostOf(loadSheetSettings().gpmHost), pid, toGpmProxy(rawProxy));
+    gpmProxyCache = { at: 0, host: "", map: null };
+  }
+  const saved = downloadProxies.set(channel.name, rawProxy);
+  if (!saved.ok) throw new Error(saved.error);
+  let webError = "";
+  try { await webStore().updateChannelConfig(channel.id, { proxy: addr, version: channel.version }); }
+  catch (e) { webError = String(e?.message || e).split("\n")[0]; }   // lần đồng bộ proxy kế tiếp sẽ gửi lại địa chỉ
+  try { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("channels:changed"); } catch {}
+  return { addr, gpm: !!pid, webError };
+}
+
 // Kiểm tra kết nối tới web: lấy cấu hình kênh của máy này.
 ipcMain.handle("sheet:test-connection", async () => {
   try {
@@ -2860,7 +2874,7 @@ trendApi.setQuotaTracker(ytQuota);
 // có thể bị gán lại nên cấp qua getter, nhóm luôn đọc được giá trị hiện tại.
 // ============================================================================
 const buildIpcContext = () => ({
-  YTDLP_PATH, channelKeys, fileLog, getAppPath, getConfigDir, getCookiePool, getCurrentProjectName, getProjectsDir,
+  YTDLP_PATH, applyProxyToChannel, callIpc, channelKeys, fileLog, getAppPath, getConfigDir, getCookiePool, getCurrentProjectName, getProjectsDir,
   getTrendGpmHost, gpmHostOf, loadSheetSettings, saveSheetSettings, monitorAgent, potOptions, potServerReady, taskTracker, thumbPool,
   webChannels, webConfigured, webStore, ytQuota,
   get mainWindow() { return mainWindow; },

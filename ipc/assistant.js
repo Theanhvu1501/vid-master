@@ -6,7 +6,9 @@
 // Nhóm này chỉ SOẠN. Không có đường nào từ đây chạm vào YouTube: việc điền Studio nằm ở automation:create-channel-plan,
 // chỉ chạy khi người dùng bấm nút ở giao diện.
 
+import { app } from "electron";
 import { getAssistantService } from "../assistant/service.js";
+import { createChat } from "../assistant/chat.js";
 
 export function register(ctx) {
   const { ipcMain } = ctx;
@@ -31,6 +33,19 @@ export function register(ctx) {
   });
 
   ipcMain.handle("assistant:stop", async () => { svc.stop(); return { ok: true }; });
+
+  // ===== Trợ lý dạng chat (tab Trợ lý AI) =====
+  // Công cụ của trợ lý gọi lại đúng các kênh IPC của giao diện qua ctx.callIpc; việc thay đổi dữ liệu phải được
+  // người dùng bấm Đồng ý trong khung chat (assistant:chat-confirm). Sự kiện về giao diện: assistant:chat-event.
+  const toUi = (channel, payload) => { try { const w = ctx.mainWindow; if (w && !w.isDestroyed()) w.webContents.send(channel, payload); } catch { /* cửa sổ đã đóng */ } };
+  const chat = createChat({
+    svc, call: (channel, arg) => ctx.callIpc(channel, arg), workDir: () => app.getPath("userData"),
+    openTab: (tab) => toUi("assistant:open-tab", { tab }),
+    emit: (ev) => toUi("assistant:chat-event", ev),
+  });
+  ipcMain.handle("assistant:chat-send", async (_e, { id, text, images } = {}) => { try { return chat.send({ id, text, images }); } catch (err) { return { ok: false, error: String(err?.message || err) }; } });
+  ipcMain.handle("assistant:chat-confirm", async (_e, { cid, ok } = {}) => { try { return chat.answer({ cid, ok }); } catch (err) { return { ok: false, error: String(err?.message || err) }; } });
+  ipcMain.handle("assistant:chat-reset", async () => { try { if (chat.isBusy()) svc.stop(); return chat.reset(); } catch (err) { return { ok: false, error: String(err?.message || err) }; } });
 
   /**
    * Soạn nội dung cho từng nhóm, lần lượt. Nhóm hỏng không làm hỏng nhóm khác.

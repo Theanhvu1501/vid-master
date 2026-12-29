@@ -14,10 +14,11 @@ test("parseAccount: đủ 4 phần, và chỉ cần gmail|mật khẩu", () => {
   assert.throws(() => parseAccount("a@gmail.com"), /mật khẩu/);
 });
 
-test("toGpmProxy: chuẩn hoá về scheme://host:port:user:pass", () => {
+test("toGpmProxy: HTTP không kèm scheme (GPM không chạy được http://...), loại khác giữ scheme", () => {
   assert.equal(toGpmProxy("socks5://1.2.3.4:80:u:p"), "socks5://1.2.3.4:80:u:p");
-  assert.equal(toGpmProxy("1.2.3.4:80:u:p"), "http://1.2.3.4:80:u:p");
-  assert.equal(toGpmProxy("http://u:p@1.2.3.4:80"), "http://1.2.3.4:80:u:p");
+  assert.equal(toGpmProxy("1.2.3.4:80:u:p"), "1.2.3.4:80:u:p");
+  assert.equal(toGpmProxy("http://1.2.3.4:80"), "1.2.3.4:80");
+  assert.equal(toGpmProxy("http://u:p@1.2.3.4:80"), "1.2.3.4:80:u:p");
   assert.equal(toGpmProxy(""), "");
   assert.throws(() => toGpmProxy("rác"), /không hợp lệ/);
 });

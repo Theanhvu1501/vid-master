@@ -96,7 +96,7 @@ const MODULES = [
   "electron-main.js",
   "ipc/lazy-groups.js", "ipc/veo3.js", "ipc/automation.js", "ipc/trend.js", "ipc/competitor.js", "ipc/nurture.js", "ipc/assistant.js", "ipc/shared.js", "ipc/onboard.js",
   "assistant/config.js", "assistant/mcp-local.js", "assistant/generate.js", "assistant/provider-cli.js", "assistant/provider-opencode.js", "assistant/provider-openai.js", "assistant/service.js",
-  "sheet/shared-settings.js", "sheet/onboard-store.js", "sheet/onboard-runner.js", "sheet/channel-art.js", "sheet/channel-folders.js",
+  "sheet/shared-settings.js", "sheet/onboard-store.js", "sheet/onboard-runner.js", "sheet/channel-art.js", "sheet/channel-folders.js", "sheet/twitch-api.js", "sheet/twitch-store.js", "sheet/twitch-download.js", "sheet/twitch-backgrounds.js", "sheet/proxy-pool.js", "ipc/twitch.js",
   "sheet/youtube-automation.js", "sheet/create-channel.js", "sheet/channel-sheet.js", "sheet/excel-import.js",
   "sheet/add-channel.js", "sheet/proxy-tools.js", "sheet/distribute.js", "sheet/gpm-client.js",
   "sheet/sheets-service.js", "sheet/schedule-slots.js",

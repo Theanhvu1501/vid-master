@@ -16,6 +16,11 @@
     addToChannels: false,   // nuôi xong thì thêm vào danh sách Kênh và bật đăng hàng ngày
     templateChannelId: "",  // kênh mẫu để sao cấu hình khi thêm vào Kênh
     channelArt: true,       // tự tải ảnh đại diện + banner từ kho ảnh miễn phí rồi gắn lên kênh
+    poolProxy: false,       // dòng không ghi proxy thì nhận một proxy chưa dùng trong kho proxy ở Cài đặt chung
+    autoBackgrounds: false, // thêm vào Kênh xong thì tự tải video Twitch làm nền cho kênh
+    bgDays: 30,             // muốn đủ nền cho bao nhiêu ngày đăng
+    bgVideosPer: 10,        // một file nền dùng cho khoảng bao nhiêu video
+    bgMaxFiles: 10,         // trần số file nền mỗi kênh (mỗi file ~1 GB ở 720p)
     artSource: "ai",        // tìm ảnh theo: "ai" (từ khóa AI đề xuất) | "title" (tên kênh mới) | "custom" (từ khóa tự nhập)
     artKeyword: "",         // từ khóa tự nhập, dùng khi artSource = "custom"; nhiều từ khóa cách nhau bằng dấu phẩy
   });
@@ -47,6 +52,11 @@
       addToChannels: !!s.addToChannels,
       templateChannelId: s.templateChannelId == null ? "" : String(s.templateChannelId),
       channelArt: s.channelArt === undefined ? DEFAULT_SETTINGS.channelArt : !!s.channelArt,
+      poolProxy: !!s.poolProxy,
+      autoBackgrounds: !!s.autoBackgrounds,
+      bgDays: int(s.bgDays, DEFAULT_SETTINGS.bgDays, 1, 365),
+      bgVideosPer: int(s.bgVideosPer, DEFAULT_SETTINGS.bgVideosPer, 1, 1000),
+      bgMaxFiles: int(s.bgMaxFiles, DEFAULT_SETTINGS.bgMaxFiles, 1, 200),
       artSource: ["ai", "title", "custom"].indexOf(s.artSource) >= 0 ? s.artSource : DEFAULT_SETTINGS.artSource,
       artKeyword: String(s.artKeyword == null ? "" : s.artKeyword).replace(/\s+/g, " ").trim().slice(0, 200),
     };
@@ -185,7 +195,7 @@
       gpmProfileId: j.gpmProfileId || "", profileName: j.profileName || "",
       title: (j.plan && j.plan.title) || "", handle: j.handle || "", channelId: j.channelId || "",
       nurtureDone: j.nurtureDone || 0, nurtureTotal: j.nurtureTotal || 0, nextNurtureAt: j.nextNurtureAt || 0,
-      appChannelName: j.appChannelName || "", addError: j.addError || "", artNote: j.artNote || "", artDone: !!(j.done && j.done.art),
+      appChannelName: j.appChannelName || "", addError: j.addError || "", artNote: j.artNote || "", artDone: !!(j.done && j.done.art), bgNote: j.bgNote || "", bgBusy: !!j.bgBusy,
       createdAt: j.createdAt || 0, startedAt: j.startedAt || 0, finishedAt: j.finishedAt || 0,
     };
   }

@@ -38,18 +38,27 @@ export function mcpConfig({ url, token }) {
 }
 
 /** Tham số dòng lệnh. `--tools ""` tắt mọi công cụ sẵn có; `--strict-mcp-config` bỏ qua MCP người dùng tự cấu hình. */
-export function buildArgs({ system, cfgFile, model, sessionId }) {
+export function buildArgs({ system, cfgFile, model, sessionId, images }) {
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--system-prompt", system, "--tools", "", "--mcp-config", cfgFile, "--strict-mcp-config",
     "--allowedTools", "mcp__vidmaster"];
   if (model && model !== "default") args.push("--model", model);
   if (sessionId) args.push("--resume", sessionId);
+  if (images && images.length) args.push("--input-format", "stream-json"); // có ảnh: nộp tin nhắn dạng JSON qua stdin
   return args;
+}
+
+/** Nội dung ghi vào stdin. Không ảnh: chữ thường. Có ảnh: một dòng JSON kiểu stream-json, ảnh đi kèm dạng base64. */
+export function stdinPayload(userText, images) {
+  if (!images || !images.length) return userText;
+  const content = images.map((im) => ({ type: "image", source: { type: "base64", media_type: im.mediaType, data: im.data } }));
+  content.push({ type: "text", text: userText });
+  return JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n";
 }
 
 export function createSession() { return { sessionId: "" }; }
 
-export async function runTurn({ session, config, system, tools, userText, emit, signal, workDir }) {
+export async function runTurn({ session, config, system, tools, userText, images, emit, signal, workDir }) {
   const bin = findCli();
   if (!bin) { const e = new Error("cli-missing"); e.code = "ENOENT"; throw e; }
   const { url, token } = await mcp.ensure(tools);
@@ -57,7 +66,7 @@ export async function runTurn({ session, config, system, tools, userText, emit, 
   fs.mkdirSync(dir, { recursive: true });
   const cfgFile = path.join(dir, "mcp.json");
   fs.writeFileSync(cfgFile, JSON.stringify(mcpConfig({ url, token })), "utf8");
-  const args = buildArgs({ system, cfgFile, model: config.model, sessionId: session.sessionId });
+  const args = buildArgs({ system, cfgFile, model: config.model, sessionId: session.sessionId, images });
 
   mcp.setOnCall(emit);
   await new Promise((resolve, reject) => {
@@ -96,7 +105,8 @@ export async function runTurn({ session, config, system, tools, userText, emit, 
       const detail = (result && (result.result || (result.errors || []).join("; ") || result.subtype)) || errBuf.trim() || ("mã thoát " + code);
       const e = new Error(String(detail).slice(0, 600)); e.cli = true; reject(e);
     });
-    child.stdin.end(userText, "utf8");
+    child.stdin.on("error", () => { /* CLI thoát sớm: lỗi thật được báo ở sự kiện close */ });
+    child.stdin.end(stdinPayload(userText, images), "utf8");
   });
 }
 

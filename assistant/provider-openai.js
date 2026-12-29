@@ -83,13 +83,17 @@ async function streamOnce({ config, messages, tools, emit, signal, fetchFn }) {
  * `shouldStop()` (tùy chọn): trả true thì dừng vòng lặp ngay sau khi chạy xong các công cụ của lượt này
  * (bên soạn nội dung dùng khi bản nộp đã hợp lệ, khỏi tốn thêm một lượt gọi mô hình).
  */
-export async function runTurn({ session, config, system, tools, userText, emit, signal, shouldStop, fetchFn = fetch }) {
+export async function runTurn({ session, config, system, tools, userText, images, emit, signal, shouldStop, fetchFn = fetch }) {
   if (!config.baseUrl) throw new ApiError(-1, "no-base-url");
   if (!config.apiKey) throw new ApiError(401, "no-key");
   if (!config.model) throw new ApiError(-2, "no-model");
   const byName = new Map(tools.map((t) => [t.name, t]));
   const history = session.history, mark = history.length;
-  history.push({ role: "user", content: userText });
+  // Có ảnh: nội dung dạng mảng (chữ + image_url data URL) — mô hình phải hỗ trợ ảnh, không thì máy chủ sẽ báo lỗi.
+  const content = images && images.length
+    ? [{ type: "text", text: userText }].concat(images.map((im) => ({ type: "image_url", image_url: { url: "data:" + im.mediaType + ";base64," + im.data } })))
+    : userText;
+  history.push({ role: "user", content });
   const usage = { input: 0, output: 0, cacheRead: 0 };
   try {
     for (let step = 0; step < MAX_STEPS; step++) {

@@ -14,7 +14,7 @@ const sc = await import("../sheet/trend-schedule.js");
 const { withGpmProfileLock, isGpmProfileBusy } = await import("../sheet/gpm-lock.js");
 
 const clean = () => { if (fs.existsSync(testDir)) for (const f of fs.readdirSync(testDir)) fs.unlinkSync(path.join(testDir, f)); };
-const mkProfile = (o = {}) => store.addProfile({ id: "p1", name: "P", country: "US", apiKey: "k", gpmProfileId: "gpm-1", scansPerDay: 4, ...o });
+const mkProfile = (o = {}) => store.addProfile({ id: "p1", name: "P", country: "US", apiKey: "k", gpmProfileId: "gpm-1", scansPerDay: 4, autoScan: true, ...o });
 
 // Dựng bộ giả cho runAutoScan: ghi lại thứ tự gọi
 function fakeDeps(over = {}) {
@@ -30,9 +30,10 @@ function fakeDeps(over = {}) {
 }
 
 describe("schedule config: autoScan / autoDeepRounds", () => {
-  it("mặc định bật, 2 vòng; giá trị lạ được kẹp về khoảng hợp lệ", () => {
-    assert.equal(sc.autoScanEnabled({}), true);
-    assert.equal(sc.autoScanEnabled(null), true);
+  it("mặc định TẮT (chỉ chạy khi người dùng bật), 2 vòng; giá trị lạ được kẹp về khoảng hợp lệ", () => {
+    assert.equal(sc.autoScanEnabled({}), false);
+    assert.equal(sc.autoScanEnabled(null), false);
+    assert.equal(sc.autoScanEnabled({ autoScan: true }), true);
     assert.equal(sc.autoScanEnabled({ autoScan: false }), false);
     assert.equal(sc.autoDeepRounds({}), 2);
     assert.equal(sc.autoDeepRounds({ autoDeepRounds: 0 }), 0);
@@ -44,8 +45,9 @@ describe("schedule config: autoScan / autoDeepRounds", () => {
   });
   it("normalizeScheduleFields chuẩn hóa autoScan/autoDeepRounds khi có mặt, bỏ qua khi không", () => {
     assert.equal(sc.normalizeScheduleFields({ autoScan: false }).autoScan, false);
-    // Chỉ đúng false mới tắt. Giá trị lạ (0, rỗng, null, "false") KHÔNG được vô tình tắt lịch quét của người dùng
-    for (const v of [0, "", null, "false", undefined, true, 1]) assert.equal(sc.normalizeScheduleFields({ autoScan: v }).autoScan, true, JSON.stringify(v));
+    // Chỉ đúng true mới bật. Giá trị lạ (1, "true", rỗng, null) KHÔNG được vô tình bật tự quét
+    assert.equal(sc.normalizeScheduleFields({ autoScan: true }).autoScan, true);
+    for (const v of [0, "", null, "false", "true", undefined, 1]) assert.equal(sc.normalizeScheduleFields({ autoScan: v }).autoScan, false, JSON.stringify(v));
     assert.equal(sc.normalizeScheduleFields({ autoDeepRounds: 50 }).autoDeepRounds, 6);
     assert.equal("autoScan" in sc.normalizeScheduleFields({ name: "x" }), false);
   });
@@ -58,6 +60,8 @@ describe("autoScan=false: không bao giờ đến hạn", () => {
     assert.equal(sched.isDue(p, null, Date.now()), false);
     assert.equal(sched.isDue(p, new Date(Date.now() - 48 * 3600e3).toISOString(), Date.now()), false);
     assert.equal(sched.isDue({ ...p, autoScan: true }, null, Date.now()), true);
+    // Profile cũ chưa từng đặt autoScan: coi như tắt
+    assert.equal(sched.isDue({ id: "p", apiKey: "k", scansPerDay: 4 }, null, Date.now()), false);
   });
   it("giờ cố định cũng bị tắt theo; getNextScanTime trả null", () => {
     assert.equal(sched.isDue({ id: "p", apiKey: "k", autoScan: false, scanHours: [8] }, null, Date.now()), false);

@@ -166,6 +166,23 @@
     if (s.channelArt && s.artSource === "custom") card.append(el("p", { class: s.artKeyword ? "hint" : "aic-status warn",
       text: s.artKeyword ? "Nhiều từ khóa thì cách nhau bằng dấu phẩy, mỗi kênh lấy ngẫu nhiên một cái. Nên viết tiếng Anh để ra nhiều ảnh." : "Chưa nhập từ khóa: app sẽ tạm dùng từ khóa AI đề xuất." }));
     if (s.channelArt && s.artSource === "title") card.append(el("p", { class: "hint", text: "Tên kênh không ra ảnh (hay gặp với tên tiếng Nhật, tên riêng) thì app tự chuyển sang từ khóa AI đề xuất." }));
+    const pool = (st.checks && st.checks.pool) || { total: 0, free: 0 };
+    card.append(el("div", { class: "onb-addrow" },
+      el("label", { class: "onb-check" },
+        el("input", { type: "checkbox", checked: s.poolProxy, onchange: (e) => saveSettings({ poolProxy: e.target.checked }) }),
+        el("span", { text: "Dòng không ghi proxy thì lấy một proxy còn trống trong kho proxy chung (còn " + pool.free + "/" + pool.total + ")" })),
+      btn("Mở kho proxy", "btn btn-secondary aic-mini", { onclick: openShared })));
+    if (s.poolProxy && !pool.free) card.append(el("p", { class: "aic-status warn", text: "Kho proxy chung không còn proxy trống: tài khoản không ghi proxy sẽ dùng mạng của máy này." }));
+    const bgNum = (label, key, hint) => el("label", { class: "form-group onb-bgnum", title: hint || "" }, el("span", { text: label }),
+      el("input", { type: "number", min: "1", value: s[key], disabled: !s.autoBackgrounds, onchange: (e) => saveSettings({ [key]: e.target.value }) }));
+    card.append(el("div", { class: "onb-addrow" },
+      el("label", { class: "onb-check" },
+        el("input", { type: "checkbox", checked: s.autoBackgrounds, onchange: (e) => saveSettings({ autoBackgrounds: e.target.checked }) }),
+        el("span", { text: "Thêm vào Kênh xong thì tự tải video Twitch làm nền (backgrounds)" })),
+      bgNum("Đủ dùng trong (ngày)", "bgDays"),
+      bgNum("Một nền dùng cho (video)", "bgVideosPer", "App bốc ngẫu nhiên một file nền cho mỗi video. Số càng nhỏ thì cần càng nhiều file nền, video càng ít trùng nền."),
+      bgNum("Tối đa mỗi kênh (file)", "bgMaxFiles", "Mỗi file là một đoạn 1 tiếng, khoảng 1 đến 1,5 GB ở 720p.")));
+    if (s.autoBackgrounds) card.append(el("p", { class: "hint", text: "Số file nền = (video mỗi ngày của kênh mẫu × " + s.bgDays + " ngày) ÷ " + s.bgVideosPer + ", không quá " + s.bgMaxFiles + ". Ví dụ kênh 3 video/ngày cần " + Math.min(s.bgMaxFiles, Math.max(1, Math.ceil(3 * s.bgDays / s.bgVideosPer))) + " file. Điều kiện chọn kênh Twitch (danh mục, ngôn ngữ, có YouTube hay không), độ phân giải và proxy lấy ở tab Twitch. Mỗi kênh lấy streamer khác nhau; tải nền chạy riêng, không làm chậm việc tạo kênh." }));
     const tplSel = el("select", { disabled: !s.addToChannels, onchange: (e) => saveSettings({ templateChannelId: e.target.value }) },
       el("option", { value: "", text: "— chọn kênh mẫu —" }),
       st.channels.map((c) => el("option", { value: String(c.id), selected: String(c.id) === String(s.templateChannelId), text: c.name })));
@@ -191,6 +208,7 @@
     kids.push(el("span", { class: cls, text }));
     if (j.status === "nurturing") kids.push(el("div", { class: "cv-muted", text: "đã nuôi " + j.nurtureDone + "/" + j.nurtureTotal + (j.nextNurtureAt ? " · phiên kế " + fmtWhen(j.nextNurtureAt) : "") }));
     if (j.error) kids.push(el("div", { class: "cv-error onb-err", text: j.error }));
+    if (j.bgNote) kids.push(el("div", { class: "cv-muted" + (j.bgBusy ? "" : " onb-err"), text: "nền: " + j.bgNote }));
     if (j.artNote) kids.push(el("div", { class: "cv-muted onb-err", text: "ảnh kênh: " + j.artNote }));
     else if (j.artDone) kids.push(el("div", { class: "cv-muted", text: "đã thay ảnh đại diện và banner" }));
     if (j.note && !j.error) kids.push(el("div", { class: "cv-muted", text: j.note }));
@@ -249,6 +267,8 @@
         const isCur = !!(s.current && s.current.jobId === j.id);
         if (j.status === "error") a.push(btn("Thử lại", "btn btn-secondary aic-mini", { disabled: st.busy, title: "Làm tiếp từ bước bị lỗi", onclick: () => act(() => API().onboard.retry(j.id)) }));
         if (j.status === "nurturing" && !isCur) a.push(btn("Bỏ qua nuôi", "btn btn-secondary aic-mini", { disabled: st.busy, title: "Coi như xong ngay, không nuôi nữa", onclick: () => act(() => API().onboard.finishNow(j.id)) }));
+        if (j.appChannelName && !j.bgBusy) a.push(btn("Tải nền", "btn btn-secondary aic-mini", { disabled: st.busy, title: "Tải video Twitch vào thư mục backgrounds của kênh này cho đủ số file đã đặt ở bước 2", onclick: () => act(() => API().onboard.fillBackgrounds(j.id)) }));
+        if (j.bgBusy) a.push(btn("Dừng tải nền", "btn btn-secondary aic-mini", { onclick: () => act(() => API().onboard.stopBackgrounds()) }));
         if (j.status === "done" && !j.appChannelName) a.push(btn("Thêm vào Kênh", "btn btn-primary aic-mini", { disabled: st.busy, title: "Sao cấu hình từ kênh mẫu ở bước 2 và bật đăng hàng ngày", onclick: () => act(() => API().onboard.addToChannels(j.id), "Đã thêm vào Kênh.") }));
         if (!isCur) a.push(btn("Xóa", "btn btn-secondary aic-mini", { disabled: st.busy, onclick: () => removeJob(j) }));
         tbody.append(el("tr", null,

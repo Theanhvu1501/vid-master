@@ -38,7 +38,7 @@ test("parseInput: bỏ dòng trống và dòng #, chặn email trùng trong ô n
 
 test("normalizeSettings: kẹp về khoảng hợp lệ, max không nhỏ hơn min", () => {
   const s = P.normalizeSettings({ gapMinMin: 50, gapMaxMin: 10, maxPerDay: 0, nurtureDays: 99, addToChannels: 1, templateChannelId: 7 });
-  assert.deepEqual(s, { gapMinMin: 50, gapMaxMin: 50, maxPerDay: 1, nurtureDays: 30, addToChannels: true, templateChannelId: "7", channelArt: true, artSource: "ai", artKeyword: "" });
+  assert.deepEqual(s, { gapMinMin: 50, gapMaxMin: 50, maxPerDay: 1, nurtureDays: 30, addToChannels: true, templateChannelId: "7", channelArt: true, poolProxy: false, autoBackgrounds: false, bgDays: 30, bgVideosPer: 10, bgMaxFiles: 10, artSource: "ai", artKeyword: "" });
   assert.deepEqual([P.normalizeSettings({ artSource: "x" }).artSource, P.normalizeSettings({ artSource: "custom", artKeyword: "  cute   cat " }).artKeyword], ["ai", "cute cat"]);
   assert.equal(P.normalizeSettings({ channelArt: false }).channelArt, false);
   assert.deepEqual(P.normalizeSettings(null), { ...P.DEFAULT_SETTINGS });

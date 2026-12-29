@@ -38,6 +38,7 @@
     cfg: null, cfgError: "", cfgBusy: false,
     gpmHost: "", gpmDraft: "", gpmBusy: false, gpmNote: "", gpmOk: null,
     stock: null, stockDraft: { pexels: "", pixabay: "" }, stockBusy: "", stockError: "",
+    proxies: [], others: [], channels: [], summary: null, canEncrypt: true, proxyDraft: "", proxyExpDraft: "", proxyFilter: "all", proxyBusy: "", proxyError: "",
   };
 
   /** Các ô địa chỉ GPM cũ ở tab khác: chép giá trị chung vào để chúng không lệch nhau. */
@@ -55,7 +56,7 @@
       a.shared.get().catch((e) => ({ ok: false, error: cleanError(e) })),
       a.assistant.getConfig().catch((e) => ({ ok: false, error: cleanError(e) })),
     ]);
-    if (sh && sh.ok) { st.stock = sh.stock || null; st.youtube = sh.youtube; st.gpmHost = sh.gpmHost; st.gpmDraft = sh.gpmHost; st.error = ""; syncGpmInputs(sh.gpmHost); }
+    if (sh && sh.ok) { st.proxies = sh.proxies || []; st.others = sh.others || []; st.channels = sh.channels || []; st.summary = sh.summary || null; st.canEncrypt = sh.canEncrypt !== false; st.stock = sh.stock || null; st.youtube = sh.youtube; st.gpmHost = sh.gpmHost; st.gpmDraft = sh.gpmHost; st.error = ""; syncGpmInputs(sh.gpmHost); }
     else st.error = (sh && sh.error) || "Không đọc được cài đặt chung";
     if (cfg && cfg.ok) { st.cfg = cfg.config; st.cfgError = ""; } else st.cfgError = (cfg && cfg.error) || "Không đọc được cấu hình AI";
     st.loading = false; render();
@@ -200,6 +201,130 @@
     return box;
   }
 
+  // ------------------------------------------------------------------ 5. Kho proxy
+  async function proxyAct(kind, fn, okMsg) {
+    if (st.proxyBusy) return;
+    st.proxyBusy = kind; st.proxyError = ""; render();
+    const r = await fn().catch((e) => ({ ok: false, error: cleanError(e) }));
+    st.proxyBusy = "";
+    if (r && r.ok) { st.proxies = r.proxies || []; st.others = r.others || []; st.channels = r.channels || st.channels; st.summary = r.summary || null; const m = okMsg && okMsg(r); if (m) toast(m); }
+    else st.proxyError = (r && r.error) || "Không làm được";
+    render();
+    return r;
+  }
+  async function addProxies() {
+    if (!st.proxyDraft.trim()) return;
+    const r = await proxyAct("add", () => API().shared.proxyAdd(st.proxyDraft, st.proxyExpDraft),
+      (x) => "Đã thêm " + x.added + " proxy" + (x.duplicates ? ", bỏ " + x.duplicates + " cái trùng" : "") + (x.errors && x.errors.length ? ", " + x.errors.length + " dòng không đọc được" : "") + ".");
+    if (r && r.ok) { st.proxyDraft = ""; render(); }
+  }
+  const STATUS = {
+    live: ["Live", "ok"], soon: ["Sắp hết hạn", "warn"], expired: ["Hết hạn", "bad"], dead: ["Chết", "bad"], unknown: ["Chưa rõ", ""],
+  };
+  const fmtDate = (v) => { const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? v + "T00:00:00" : v); return Number.isFinite(d.getTime()) ? d.toLocaleDateString("vi-VN") : ""; };
+  const toYmd = (v) => { if (/^\d{4}-\d{2}-\d{2}$/.test(v || "")) return v; const d = new Date(v); return Number.isFinite(d.getTime()) ? d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") : ""; };
+  /** Chữ ở cột Hạn: "31/1/2027 · còn 12 ngày". */
+  function expiryText(p) {
+    if (!p.expiresAt) return "";
+    const n = p.daysLeft;
+    return fmtDate(p.expiresAt) + " · " + (n < 0 ? "quá hạn " + (-n) + " ngày" : n === 0 ? "hết hạn hôm nay" : "còn " + n + " ngày");
+  }
+  function statusCell(p) {
+    const [label, cls] = STATUS[p.status] || STATUS.unknown;
+    const kids = [el("span", { class: "pxm-badge " + cls, text: label })];
+    const c = p.check;
+    if (c && c.ok) kids.push(el("div", { class: "cv-muted", text: "IP " + c.ip + " · " + c.ms + " ms" }));
+    else if (c && c.ok === false) kids.push(el("div", { class: "cv-muted onb-err", text: c.error }));
+    else if (p.id) kids.push(el("div", { class: "cv-muted", text: "chưa kiểm tra kết nối" }));
+    return kids;
+  }
+  /** Nạp một proxy trong kho vào kênh (proxyId rỗng = app tự chọn cái còn trống). Hỏi lại trước vì nó đổi proxy của GPM profile. */
+  async function applyToChannel(channelId, proxyId, label) {
+    const ch = (st.channels || []).find((c) => String(c.id) === String(channelId));
+    if (!ch) return;
+    const q = "Nạp " + (label || "một proxy còn trống trong kho") + " vào kênh " + ch.name + "?\n\n"
+      + (ch.hasGpm ? "App sẽ đổi proxy trong GPM profile của kênh (trình duyệt đăng video), " : "Kênh này chưa gắn GPM profile nên app chỉ ")
+      + "đặt làm proxy tải của kênh và cập nhật địa chỉ trên web. Proxy cũ của kênh bị thay.";
+    if (typeof window.appConfirm === "function" && !(await window.appConfirm(q))) return;
+    proxyAct("apply", () => API().shared.proxyApplyChannel(ch.id, proxyId || ""), (r) => {
+      const a = r.applied || {};
+      return "Đã nạp " + a.addr + " vào kênh " + a.channel + (a.gpm ? " (đã đổi cả GPM profile)" : "") + (a.webError ? ". Chưa cập nhật được địa chỉ lên web: " + a.webError : ".");
+    });
+  }
+
+  function renderProxies() {
+    const list = st.proxies || [], busy = !!st.proxyBusy, sum = st.summary || { live: 0, soon: 0, expired: 0, dead: 0, unknown: 0 };
+    const box = el("div", { class: "card-section aic-card" }, el("h3", { class: "cv-sec-title", text: "5. Quản lý proxy (" + list.length + " cái trong kho)" }));
+    box.append(el("p", { class: "hint", text: "Nhập proxy một lần ở đây, các tab khác lấy ra dùng: tab Twitch xoay vòng cả kho khi tải video; Tạo kênh tự động giao riêng mỗi tài khoản một proxy còn trống. Proxy hết hạn hoặc kiểm tra thấy chết sẽ không được đem ra dùng. Kho được mã hóa trên máy, lưu xong chỉ còn hiện địa chỉ." }));
+    if (!st.canEncrypt) box.append(el("p", { class: "cv-error", text: "Máy này không mã hóa được dữ liệu nên app không lưu proxy." }));
+
+    // Thêm proxy
+    box.append(el("textarea", { class: "twi-proxies", rows: "4", spellcheck: "false", disabled: busy, placeholder: "Mỗi dòng một proxy:\nip:port:user:pass\nhttp://user:pass@ip:port\nsocks5://ip:port",
+      oninput: (e) => { st.proxyDraft = e.target.value; } }, st.proxyDraft));
+    box.append(el("div", { class: "aic-inline pxm-addrow" },
+      el("label", { class: "pxm-exp" }, el("span", { text: "Hạn của lô này (không bắt buộc)" }), el("input", { type: "date", value: st.proxyExpDraft, disabled: busy, onchange: (e) => { st.proxyExpDraft = e.target.value; } })),
+      btn(st.proxyBusy === "add" ? "Đang thêm…" : "Thêm vào kho", "btn btn-primary", { disabled: busy, onclick: addProxies }),
+      list.length ? btn(st.proxyBusy === "check" ? "Đang kiểm tra…" : "Kiểm tra tất cả", "btn btn-secondary", { disabled: busy, title: "Gọi thử một trang báo IP qua từng proxy", onclick: () => proxyAct("check", () => API().shared.proxyCheck([]), (r) => { const bad = (r.proxies || []).filter((p) => p.check && p.check.ok === false).length; return bad ? bad + " proxy không kết nối được." : "Mọi proxy đều kết nối được."; }) }) : null));
+    if (st.proxyError) box.append(el("p", { class: "cv-error", text: st.proxyError }));
+
+    if (list.length) {
+      // Tổng quan + lọc: bấm vào một ô để chỉ xem nhóm đó
+      const chip = (key, label, n, cls) => el("button", { type: "button", class: "pxm-chip " + (cls || "") + (st.proxyFilter === key ? " on" : ""), "aria-pressed": String(st.proxyFilter === key),
+        onclick: () => { st.proxyFilter = st.proxyFilter === key ? "all" : key; render(); } }, el("b", { text: String(n) }), " " + label);
+      box.append(el("div", { class: "pxm-chips" },
+        chip("all", "Tất cả", list.length), chip("live", "Live", sum.live, "ok"), chip("soon", "Sắp hết hạn (≤ 7 ngày)", sum.soon, "warn"),
+        chip("expired", "Hết hạn", sum.expired, "bad"), chip("dead", "Chết", sum.dead, "bad"), chip("unknown", "Chưa rõ", sum.unknown)));
+      const shown = list.filter((p) => st.proxyFilter === "all" || p.status === st.proxyFilter);
+      const rows = shown.map((p) => {
+        const usedBy = [...new Map([p.assignedTo, ...(p.channels || []).map((c) => "kênh " + c)].filter(Boolean).map((u) => [u.toLowerCase(), u])).values()];
+        const canApply = (p.status === "live" || p.status === "soon" || p.status === "unknown") && (st.channels || []).length;
+        const pickCh = canApply ? el("select", { class: "pxm-pick", disabled: busy, "aria-label": "Nạp " + p.addr + " vào kênh",
+          onchange: (e) => { const id = e.target.value; e.target.value = ""; if (id) applyToChannel(id, p.id, "proxy " + p.addr); } },
+          el("option", { value: "", text: "Nạp vào kênh…" }), st.channels.map((c) => el("option", { value: c.id, text: c.name }))) : null;
+        return el("tr", { class: "pxm-" + p.status },
+          el("td", {}, el("div", { class: "onb-main", text: p.addr }), el("div", { class: "cv-muted", text: p.scheme + (p.hasAuth ? " · có tài khoản" : "") })),
+          el("td", {}, statusCell(p)),
+          el("td", {},
+            el("input", { type: "date", class: "pxm-date", value: toYmd(p.expiresAt), disabled: busy, "aria-label": "Hạn của " + p.addr, title: "Sửa hạn (nhập tay). Xóa trắng để bỏ hạn nhập tay.",
+              onchange: (e) => proxyAct("expiry", () => API().shared.proxySetExpiry([p.id], e.target.value)) }),
+            p.expiresAt ? el("div", { class: "cv-muted", text: expiryText(p).split(" · ")[1] + (p.expirySource ? " · " + p.expirySource : "") }) : el("div", { class: "cv-muted", text: "chưa có hạn" })),
+          el("td", {}, usedBy.length ? usedBy.map((u) => el("div", { text: u })) : el("span", { class: "cv-muted", text: "trống" })),
+          el("td", {}, el("div", { class: "onb-acts" },
+            pickCh,
+            btn("Kiểm tra", "btn btn-secondary aic-mini", { disabled: busy, onclick: () => proxyAct("check", () => API().shared.proxyCheck([p.id])) }),
+            btn("Xóa", "btn btn-secondary aic-mini", { disabled: busy, onclick: async () => {
+              const q = "Xóa proxy " + p.addr + " khỏi kho?" + (p.assignedTo ? " Proxy này đang gắn cho " + p.assignedTo + "; profile đã tạo vẫn giữ proxy, chỉ là kho không còn theo dõi nó." : "");
+              if (typeof window.appConfirm === "function" && !(await window.appConfirm(q))) return;
+              proxyAct("remove", () => API().shared.proxyRemove(p.id));
+            } }))));
+      });
+      box.append(el("div", { class: "cv-table-wrap" }, el("table", { class: "cv-table onb-table" },
+        el("thead", {}, el("tr", {}, el("th", { text: "Proxy" }), el("th", { text: "Tình trạng" }), el("th", { text: "Hạn" }), el("th", { text: "Đang dùng cho" }), el("th", {}))),
+        el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: "5", class: "cv-muted", text: "Không có proxy nào ở nhóm này." }))))));
+      box.append(el("p", { class: "hint", text: "Live/Chết là kết quả lần bấm Kiểm tra gần nhất (app không tự kiểm tra định kỳ). Hạn lấy từ ngày bạn nhập; proxy trùng địa chỉ với proxy của một kênh thì mượn hạn web đã tra được cho kênh đó." }));
+    }
+
+    // Proxy của các kênh mà kho chưa có: chỉ xem, để một chỗ thấy hết hạn của mọi proxy
+    const freeCount = list.filter((p) => !p.assignedTo && p.status !== "expired" && p.status !== "dead").length;
+    const others = (st.others || []).slice().sort((a, b) => (a.daysLeft == null ? 9999 : a.daysLeft) - (b.daysLeft == null ? 9999 : b.daysLeft));
+    if (others.length) {
+      box.append(el("h4", { class: "pxm-sub", text: "Proxy đang dùng ở các kênh, chưa có trong kho (" + others.length + ")" }));
+      box.append(el("div", { class: "cv-table-wrap" }, el("table", { class: "cv-table onb-table" },
+        el("thead", {}, el("tr", {}, el("th", { text: "Proxy" }), el("th", { text: "Tình trạng" }), el("th", { text: "Hạn" }), el("th", { text: "Kênh" }), el("th", {}))),
+        el("tbody", {}, others.map((p) => el("tr", { class: "pxm-" + p.status },
+          el("td", {}, el("div", { class: "onb-main", text: p.addr })),
+          el("td", {}, el("span", { class: "pxm-badge " + (STATUS[p.status] || STATUS.unknown)[1], text: p.status === "unknown" ? (p.expiresAt ? "Còn hạn" : "Chưa rõ hạn") : (STATUS[p.status] || STATUS.unknown)[0] })),
+          el("td", {}, p.expiresAt ? [el("div", { text: expiryText(p) }), el("div", { class: "cv-muted", text: p.expirySource })] : el("span", { class: "cv-muted", text: "chưa tra được" })),
+          el("td", { text: p.channels.join(", ") }),
+          el("td", {}, el("div", { class: "onb-acts" }, p.channels.map((name) => {
+            const ch = (st.channels || []).find((c) => c.name === name);
+            return ch ? btn(p.channels.length > 1 ? "Thay cho " + name : "Thay bằng proxy trong kho", "btn btn-secondary aic-mini", { disabled: busy || !freeCount, title: freeCount ? "Lấy một proxy còn trống trong kho nạp vào kênh này" : "Kho không còn proxy trống", onclick: () => applyToChannel(ch.id, "", "") }) : null;
+          })))))))));
+      box.append(el("p", { class: "hint", text: "Các proxy này nằm trong GPM profile hoặc cấu hình của kênh; app chỉ biết địa chỉ nên không kiểm tra kết nối được từ đây. Sửa hạn nhập tay của chúng trong form kênh, mục Theo dõi nhập tay. Bấm “Thay bằng proxy trong kho” để app lấy một proxy còn trống nạp vào kênh." }));
+    }
+    return box;
+  }
+
   function render() {
     const root = st.root; if (!root) return;
     const wrap = el("div", { class: "cv-wrap aic-wrap" });
@@ -209,7 +334,7 @@
     if (st.loading) wrap.append(el("div", { class: "cv-empty" }, el("span", { class: "spinner large" }), el("p", { text: "Đang tải…" })));
     else {
       if (st.error) wrap.append(el("p", { class: "cv-error", text: st.error }));
-      wrap.append(renderYoutube(), renderAi(), renderGpm(), renderStock());
+      wrap.append(renderYoutube(), renderAi(), renderGpm(), renderStock(), renderProxies());
     }
     root.replaceChildren(wrap);
   }

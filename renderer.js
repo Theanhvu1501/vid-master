@@ -1865,6 +1865,28 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!sharedSettingsView) sharedSettingsView = window.SharedSettingsUI.mount(root);
     else sharedSettingsView.reload();
   }
+  // Tab "Twitch": dựng một lần, các lần sau reload
+  let twitchView = null;
+  function openTwitch() {
+    const root = document.getElementById("twitch-root");
+    if (!root || !window.TwitchUI) return;
+    if (!twitchView) twitchView = window.TwitchUI.mount(root);
+    else twitchView.reload();
+  }
+
+  // Trợ lý AI dạng nổi ở góc phải dưới: dựng một lần, cuộc trò chuyện giữ nguyên khi chuyển tab
+  if (window.AssistantChatUI && window.electronAPI && window.electronAPI.assistant) window.AssistantChatUI.mountFloat();
+  // Trợ lý nhờ mở một tab (công cụ open_tab): bấm đúng nút tab đó, mở nhóm nếu đang thu gọn.
+  if (window.electronAPI && window.electronAPI.assistant && window.electronAPI.assistant.onOpenTab) {
+    window.electronAPI.assistant.onOpenTab((d) => {
+      const b = document.querySelector('.tab-button[data-tab="' + String((d && d.tab) || "").replace(/[^a-z0-9-]/g, "") + '"]');
+      if (!b) return;
+      const group = b.closest(".tab-group"), title = group && group.querySelector(".tab-group-title");
+      if (title && title.getAttribute("aria-expanded") === "false") title.click();
+      b.click();
+    });
+  }
+
   let onboardView = null;
   function openOnboard() {
     const root = document.getElementById("onboard-root");
@@ -1987,6 +2009,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (tabId === "ai-channel") openAiChannel();
       if (tabId === "shared-settings") openSharedSettingsTab();
       if (tabId === "onboard") openOnboard();
+      if (tabId === "twitch") openTwitch();
     });
   });
 
