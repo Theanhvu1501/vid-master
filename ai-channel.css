@@ -199,6 +199,8 @@
 .asc-panel .asc-composer { padding: 10px 12px 0; }
 .asc-panel .asc-foot { margin: 6px 12px 10px; font-size: 11px; }
 @media (prefers-reduced-motion: reduce) { .asc-panel { animation: none; } .asc-fab { transition: none; } }
+/* Đang mở khung cấu hình kênh: nhấc nút trợ lý lên trên hàng nút Lưu / Đóng để không che nút "Lưu thay đổi" */
+body:has(#sheet-watch.active .ccu-inline .ccu-foot) .asc-fab { bottom: 112px; }
 
 /* Ảnh đính kèm trong khung chat trợ lý */
 .asc-attach { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px 0; }

@@ -57,6 +57,12 @@
     raw.concatThumbDuration = String(c.concatThumbDuration || 3);
     return raw;
   }
+  // Lời giải thích dự phòng cho các ô mà máy chủ để trống phần "help". Máy chủ có gửi thì dùng của máy chủ.
+  const HELP_FALLBACK = Object.freeze({
+    videosPerDay: "Số video app làm và đăng cho kênh này mỗi ngày. Nên khớp với số khung giờ ở ô Giờ đăng.",
+    sourceHandle: "@handle của kênh YouTube mà app lấy video về cho kênh này, ví dụ @tenkenh. Chỉ dùng khi Nguồn video là “Tải về từ kênh nguồn”.",
+  });
+
   function control(f, value, withDefault) {
     const id = `ccu-${f.key}`;
     const common = { id, "data-k": f.key };
@@ -133,9 +139,21 @@
     const fieldByKey = (k) => schema.fields.find((f) => f.key === k);
     // Giải thích của từng ô nằm trong dấu (?) cạnh tên ô (rê chuột để xem), không chiếm một dòng dưới ô nữa.
     const tip = (text) => text ? el("span", { class: "ccu-tip", tabindex: "0", title: text, "aria-label": text, text: "?" }) : null;
+    // Ô nào máy chủ chưa gửi lời giải thích thì dùng lời giải thích có sẵn trong app (HELP_FALLBACK).
+    const helpOf = (f) => f.help || HELP_FALLBACK[f.key] || "";
+    // Ngoài dấu (?), lời giải thích còn tự hiện ngay dưới ô KHI ĐANG NHẬP ô đó (ccu-fhelp, hiện bằng :focus-within):
+    // người mới không biết rê chuột vào (?) vẫn đọc được, còn form lúc không nhập vẫn gọn như cũ.
     const group = (f, withDefault) => {
-      const g = el("div", { class: "ccu-group" }, el("label", { for: `ccu-${f.key}` }, f.label, tip(f.help)));
-      g.append(control(f, raw[f.key], withDefault));
+      const help = helpOf(f);
+      const g = el("div", { class: "ccu-group" }, el("label", { for: `ccu-${f.key}` }, f.label, tip(help)));
+      const ctl = control(f, raw[f.key], withDefault);
+      g.append(ctl);
+      if (help) {
+        const hid = `ccu-${f.key}-fhelp`;
+        g.append(el("div", { class: "ccu-fhelp", id: hid, text: help }));
+        const target = ctl.matches && ctl.matches("input,select,textarea") ? ctl : ctl.querySelector && ctl.querySelector("input,select,textarea");
+        if (target && !target.getAttribute("aria-describedby")) target.setAttribute("aria-describedby", hid);
+      }
       return g;
     };
 
@@ -567,7 +585,7 @@
     const msg = el("div", { class: "ccu-msg", role: "alert", "aria-live": "polite" });
     const save = el("button", { class: "btn btn-primary", type: "button", id: "ccu-save", text: creating ? "Tạo kênh" : "Lưu thay đổi", onclick: () => form.requestSubmit() });
     const delBtn = !creating && !st.offline ? el("button", { class: "btn btn-secondary", type: "button", id: "ccu-delete", text: "Xóa kênh", onclick: async () => { const r = await removeChannel(c); if (r && !r.ok && !r.canceled) { msg.className = "ccu-msg err"; msg.textContent = r.error || "Không xóa được"; } } }) : null;
-    const cloneBtn = !creating && !st.offline ? el("button", { class: "btn btn-secondary", type: "button", id: "ccu-clone", text: "Clone", title: "Tạo ngay bản sao y hệt (tên <tên>_clone), rồi mở ra để sửa", onclick: () => openClone(c, cloneBtn, msg) }) : null;
+    const cloneBtn = !creating && !st.offline ? el("button", { class: "btn btn-secondary", type: "button", id: "ccu-clone", text: "Nhân bản", title: "Tạo ngay bản sao y hệt (tên <tên>_clone), rồi mở ra để sửa", onclick: () => openClone(c, cloneBtn, msg) }) : null;
     if (st.offline) { save.disabled = true; save.title = "Mất kết nối tới máy chủ"; }
     foot.append(msg, ...(delBtn ? [delBtn] : []), ...(cloneBtn ? [cloneBtn] : []), el("button", { class: "btn btn-secondary", type: "button", onclick: close, text: "Đóng" }), save);
     m.firstChild.append(foot);
@@ -876,6 +894,8 @@
   window.ChannelConfigUI = {
     open, load, close, mount, openCreate, openImport, openTemplates,
     get: (name) => st.byName.get(name) || null,
+    // Tên dễ đọc của một kiểu render (theo danh sách máy chủ gửi); chưa nạp được thì trả chuỗi rỗng.
+    modeLabel: (id) => { const m = ((st.data && st.data.schema && st.data.schema.modes) || []).find((x) => x.id === id); return m ? m.label : ""; },
     isOffline: () => st.offline,
     onChange(cb) { listeners.add(cb); return () => listeners.delete(cb); },
     // Nơi khác (Bảng kênh) vừa lưu cấu hình: báo cho các màn hình đang nghe để nạp lại, giống khi lưu ở hộp thoại.

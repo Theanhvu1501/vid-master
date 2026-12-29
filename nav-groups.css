@@ -1,0 +1,67 @@
+/* Menu trái gộp theo việc (nav-groups.js) + thanh tab con ở đầu trang. Dùng biến màu chung nên chạy cả giao diện sáng lẫn tối. */
+
+/* Vùng bên phải menu: thanh tab con ở trên, nội dung trang ở dưới và tự cuộn như cũ */
+.content-col { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.content-col > .content { flex: 1; min-height: 0; }
+
+/* ---------- menu ---------- */
+.tabs.nav-merged .nav-group { margin: 0; }
+/* Trang con của nhóm vẫn nằm trong DOM (để chuyển trang, phân quyền) nhưng không hiện trên menu */
+.tabs.nav-merged .nav-group > .tab-button { display: none; }
+.nav-hub {
+  display: flex; align-items: center; gap: var(--space-sm); width: 100%; padding: 10px var(--space-md); margin-bottom: 3px;
+  background: none; border: none; border-radius: var(--radius-md); color: var(--text-secondary);
+  font: inherit; font-size: 13px; font-weight: 450; text-align: left; cursor: pointer; position: relative; transition: var(--transition-smooth);
+}
+.nav-hub .ico, .nav-hub svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--text-muted); }
+.nav-hub .tab-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-hub:hover { background: var(--bg-hover); color: var(--text-primary); }
+.nav-hub.active { background: var(--bg-tertiary); color: var(--text-primary); font-weight: 500; box-shadow: var(--shadow-sm); }
+.nav-hub.active svg { color: var(--accent-brand); }
+.nav-hub.active::before { content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 3px; height: 18px; background: var(--gradient-primary); border-radius: 0 3px 3px 0; }
+.nav-hub:focus-visible, .nav-sub:focus-visible { outline: 2px solid var(--accent-brand); outline-offset: 2px; }
+.nav-group[hidden] { display: none; }
+
+html[data-theme="light"] .nav-hub {
+  margin: 0 8px 1px; width: calc(100% - 16px); height: 36px; padding: 0 10px; gap: 12px; border-radius: 6px;
+  font-size: 14px; font-weight: 400; color: rgba(255, 255, 255, 0.78); box-shadow: none;
+}
+html[data-theme="light"] .nav-hub svg { width: 18px; height: 18px; color: rgba(255, 255, 255, 0.70); }
+html[data-theme="light"] .nav-hub:hover { background: rgba(255, 255, 255, 0.10); color: #fff; }
+html[data-theme="light"] .nav-hub.active { background: rgba(255, 255, 255, 0.15); color: #fff; font-weight: 500; }
+html[data-theme="light"] .nav-hub.active svg { color: #fff; }
+html[data-theme="light"] .nav-hub.active::before { left: -8px; width: 3px; height: 20px; background: #60A5FA; }
+html[data-theme="light"] .nav-hub:focus-visible { outline-color: #60A5FA; }
+html[data-theme="light"] .tabs.nav-merged { padding-top: 12px; }
+
+/* ---------- thanh tab con ---------- */
+.nav-subbar {
+  flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 8px var(--space-2xl) 0;
+  background: var(--bg-primary); border-bottom: 1px solid var(--border-default);
+}
+.nav-subbar[hidden] { display: none; }
+html[data-theme="light"] .nav-subbar { padding: 8px 20px 0; background: #fff; }
+.nav-sub-list { display: flex; gap: 4px; min-width: 0; flex-wrap: wrap; }
+.nav-sub {
+  padding: 8px 14px 9px; font: inherit; font-size: 13.5px; color: var(--text-secondary); cursor: pointer; white-space: nowrap;
+  background: none; border: none; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; margin-bottom: -1px;
+}
+.nav-sub:hover { color: var(--text-primary); background: var(--bg-hover); }
+.nav-sub.active { color: var(--text-primary); font-weight: 600; border-bottom-color: var(--accent-brand); cursor: default; }
+.nav-sub.active:hover { background: none; }
+
+/* Nhóm cần giải thích "khi nào dùng" (Tạo kênh): mỗi lựa chọn là một thẻ có tên + mô tả, đặt cạnh nhau để so sánh */
+.nav-subbar-rich { flex-direction: column; align-items: stretch; gap: 8px; padding-top: 12px; padding-bottom: 12px; }
+.nav-sub-lead { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+.nav-subbar-rich .nav-sub-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.nav-subbar-rich .nav-sub {
+  display: flex; flex-direction: column; gap: 3px; text-align: left; white-space: normal; padding: 10px 12px; margin: 0;
+  border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-secondary);
+}
+.nav-subbar-rich .nav-sub:hover { border-color: var(--accent-brand); background: var(--bg-hover); }
+.nav-subbar-rich .nav-sub.active { border-color: var(--accent-brand); box-shadow: inset 0 0 0 1px var(--accent-brand); background: var(--bg-tertiary); }
+.nav-sub-label { font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+.nav-sub-aka { margin-left: 8px; font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
+.nav-sub-desc { font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
+html[data-theme="light"] .nav-subbar-rich .nav-sub { background: #fff; }
+html[data-theme="light"] .nav-subbar-rich .nav-sub.active { background: #F0F6FF; }

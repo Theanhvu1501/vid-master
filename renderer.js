@@ -5646,7 +5646,9 @@ async function runConcat() {
     c.row.bkt.style.display = wc?.monetized ? "" : "none";
     if (selectedName === c.name) tr.setAttribute("aria-current", "true"); else tr.removeAttribute("aria-current");
     const act = activityText(c);
-    sub.textContent = (wc?.renderMode ? (wc.renderMode + " · ") : "") + (act.busy || act.err ? act.text : (wc?.uploadEnabled === false ? "chỉ render" : "tự upload"));
+    // Tên kiểu render lấy từ danh sách do máy chủ gửi ("Overlay trong suốt"), không hiện mã kỹ thuật ("topTransparent")
+    const modeLabel = wc?.renderMode ? (window.ChannelConfigUI?.modeLabel?.(wc.renderMode) || wc.renderMode) : "";
+    sub.textContent = (modeLabel ? (modeLabel + " · ") : "") + (act.busy || act.err ? act.text : (wc?.uploadEnabled === false ? "chỉ render" : "tự upload"));
     sub.style.color = act.err ? "var(--accent-danger)" : "";
     const chNote = String(wc?.manual?.note || "");
     if (c.row.noteLine) { c.row.noteLine.textContent = chNote ? "📝 " + chNote : ""; c.row.noteLine.title = chNote; c.row.noteLine.style.display = chNote ? "" : "none"; }
@@ -6617,17 +6619,17 @@ async function downloadExcelSample(kind) {
 
 // Mỗi mục sidebar = một chức năng. `sub` trùng id khối tuỳ chọn (#automation-sub-<sub>).
 const AUTOMATION_TASKS = {
-  login:         { title: "Auto Login", api: "login", btn: "▶ Đăng nhập", excel: "login",
+  login:         { title: "Tự đăng nhập", api: "login", btn: "▶ Đăng nhập", excel: "login",
     desc: "Mở từng profile GPM đã chọn và đăng nhập Gmail vào YouTube Studio (hỗ trợ 2FA và mail khôi phục). Tài khoản lấy từ file Excel." },
-  thumb:         { title: "Auto đổi Thumbnail", api: "changeThumb", btn: "▶ Đổi thumbnail", preview: "run",
+  thumb:         { title: "Đổi thumbnail", api: "changeThumb", btn: "▶ Đổi thumbnail", preview: "run",
     desc: "Với mỗi profile: vào Content, lọc video Scheduled, đổi thumbnail theo ảnh trùng tên video, rồi gắn end screen ngẫu nhiên." },
-  schedule:      { title: "Auto Lên lịch", api: "schedule", btn: "▶ Lên lịch", preview: "run",
+  schedule:      { title: "Lên lịch", api: "schedule", btn: "▶ Lên lịch", preview: "run",
     desc: "Với mỗi profile: lọc video Draft và đặt lịch lần lượt theo giờ đăng, mỗi ngày một lượt, tính từ ngày kế tiếp." },
   distribute:    { title: "Rải video cho kênh", api: "distribute", btn: "▶ Rải và đăng", preview: "distribute",
     desc: "Chia video trong một thư mục cho các profile đã chọn, tải lên và đặt lịch theo giờ đăng. Nên bấm Xem trước để kiểm tra cách chia." },
   proxycheck:    { title: "Kiểm tra proxy", api: "proxyCheck", btn: "▶ Kiểm tra proxy", noPreview: true, concurrencyLabel: "Số proxy kiểm tra cùng lúc",
     desc: "Kiểm tra proxy đang gán trong từng profile GPM: sống hay chết và IP thoát ra. Mật khẩu proxy không bao giờ hiện." },
-  createchannel: { title: "Tạo channel", api: "createChannel", btn: "▶ Tạo channel", excel: "plan",
+  createchannel: { title: "Tạo kênh từ file Excel", api: "createChannel", btn: "▶ Tạo kênh", excel: "plan",
     desc: "Với mỗi profile: cài đặt kênh (tag, mặc định tải lên) rồi tuỳ chỉnh kênh (tên, handle, mô tả) và xuất bản. Thông tin lấy từ file Excel." },
   changega:      { title: "Đổi GA", noProfile: true, noPreview: true,
     desc: "Chuyển kênh YouTube sang Google Account khác. Nhập Channel ID và cookies, tool sẽ tạo link xác thực để đổi GA." },
