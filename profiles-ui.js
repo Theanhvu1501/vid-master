@@ -181,15 +181,42 @@
       el("td", {}, ytCell(p)),
       el("td", {}, proxyCell(p)),
       el("td", {}, p.note ? el("span", { class: "pfm-note", text: p.note, title: p.note }) : el("span", { class: "cv-muted", text: "—" })),
-      el("td", {}, el("div", { class: "onb-acts" },
-        btn("Sửa", "btn btn-secondary aic-mini", { disabled: busy, "aria-label": "Sửa profile " + p.name, onclick: () => startEdit(p) }),
-        p.yt && p.yt.status === "has" && !p.channel ? btn("Thêm vào Kênh", "btn btn-primary aic-mini", { disabled: busy, title: "Đưa kênh này vào tab Kênh để app tự tải, render và đăng", "aria-label": "Thêm kênh của profile " + p.name + " vào tab Kênh", onclick: () => startAdd(p) }) : null,
-        btn(p.yt ? "Kiểm lại kênh" : "Kiểm kênh", "btn btn-secondary aic-mini", { disabled: busy || st.check.running, "aria-label": "Kiểm kênh YouTube của profile " + p.name, onclick: () => runCheck([p], "") }),
-        el("select", { class: "pxm-pick pxm-pick-wide", disabled: busy || !free.length, "aria-label": "Thay proxy cho profile " + p.name, title: free.length ? "" : "Kho không còn proxy trống. Thêm proxy ở menu Proxy.",
-          onchange: (e) => { const v = e.target.value; e.target.value = ""; if (!v) return; const hit = free.find((x) => x.id === v); changeProxy(p, v === "auto" ? "" : v, hit ? "proxy " + hit.addr : ""); } },
-          el("option", { value: "", text: free.length ? "Thay proxy…" : "Kho hết proxy trống" }),
-          free.length ? el("option", { value: "auto", text: "App tự chọn proxy còn trống" }) : null,
-          free.map((x) => el("option", { value: x.id, text: x.addr + (x.expiresAt ? " · " + leftText(x.daysLeft) : "") + (x.check && x.check.ok ? " · live" : "") }))))));
+      el("td", { class: "pfm-actcell" }, btn("⋯", "btn btn-secondary pfm-more", { disabled: busy, "aria-label": "Thao tác cho profile " + p.name, "aria-haspopup": "menu", title: "Thao tác",
+        onclick: (e) => { e.stopPropagation(); openMenu(p, free, e.currentTarget); } })));
+  }
+
+  // ---- Menu thao tác của một dòng (nút ⋯). Gắn vào body và đặt theo vị trí nút, để không bị khung bảng cắt mất.
+  let menuEl = null;
+  function closeMenu() {
+    if (!menuEl) return;
+    menuEl.remove(); menuEl = null;
+    document.removeEventListener("click", onDocClick, true); document.removeEventListener("keydown", onMenuKey, true);
+    window.removeEventListener("scroll", closeMenu, true); window.removeEventListener("resize", closeMenu);
+  }
+  function onDocClick(e) { if (menuEl && !menuEl.contains(e.target)) closeMenu(); }
+  function onMenuKey(e) { if (e.key === "Escape") closeMenu(); }
+  function openMenu(p, free, anchor) {
+    const same = menuEl && menuEl.dataset.id === p.id;
+    closeMenu(); if (same) return;
+    const item = (label, fn, opts) => btn(label, "pfm-menu-item" + (opts && opts.primary ? " primary" : ""), { role: "menuitem", disabled: !!(opts && opts.disabled), title: (opts && opts.title) || "", onclick: () => { closeMenu(); fn(); } });
+    const m = el("div", { class: "pfm-menu", role: "menu", "aria-label": "Thao tác cho profile " + p.name });
+    m.dataset.id = p.id;
+    m.append(el("div", { class: "pfm-menu-head", text: p.name }));
+    if (p.yt && p.yt.status === "has" && !p.channel) m.append(item("Thêm vào Kênh", () => startAdd(p), { primary: true, title: "Đưa kênh này vào tab Kênh để app tự tải, render và đăng" }));
+    m.append(item("Sửa tên, nhóm, ghi chú", () => startEdit(p)));
+    m.append(item(p.yt ? "Kiểm lại kênh YouTube" : "Kiểm kênh YouTube", () => runCheck([p], ""), { disabled: st.check.running, title: st.check.running ? "Đang có một lượt kiểm kênh chạy." : "" }));
+    m.append(el("div", { class: "pfm-menu-sep" }), el("div", { class: "pfm-menu-label", text: free.length ? "Thay proxy" : "Thay proxy: kho không còn proxy trống" }));
+    if (free.length) m.append(el("select", { class: "pfm-menu-select", "aria-label": "Thay proxy cho profile " + p.name,
+      onchange: (e) => { const v = e.target.value; if (!v) return; const hit = free.find((x) => x.id === v); closeMenu(); changeProxy(p, v === "auto" ? "" : v, hit ? "proxy " + hit.addr : ""); } },
+      el("option", { value: "", text: "Chọn proxy…" }), el("option", { value: "auto", text: "App tự chọn proxy còn trống" }),
+      free.map((x) => el("option", { value: x.id, text: x.addr + (x.expiresAt ? " · " + leftText(x.daysLeft) : "") + (x.check && x.check.ok ? " · live" : "") }))));
+    document.body.append(m); menuEl = m;
+    const r = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)) + "px";
+    m.style.top = (r.bottom + h + 8 > window.innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + "px";
+    document.addEventListener("click", onDocClick, true); document.addEventListener("keydown", onMenuKey, true);
+    window.addEventListener("scroll", closeMenu, true); window.addEventListener("resize", closeMenu);
+    const first = m.querySelector("button:not([disabled])"); if (first) first.focus();
   }
   function rowEdit(p) {
     const d = st.draft, saving = st.busy === "save";
@@ -213,6 +240,7 @@
 
   function render() {
     const root = st.root; if (!root) return;
+    closeMenu();
     const wrap = el("div", { class: "cv-wrap aic-wrap" });
     wrap.append(el("div", { class: "tab-header cv-toolbar" },
       el("div", { class: "cv-title" }, el("div", null, el("h2", { text: "Quản lý profile" }), el("p", { class: "cv-sub", text: "Mọi profile GPM ở một chỗ. Sửa tên, nhóm, ghi chú hay proxy ở đây là đổi luôn trong GPM Login." }))),
@@ -261,12 +289,11 @@
          btn("Dừng", "btn btn-danger aic-mini", { onclick: () => API().shared.channelCheckStop() })]
       : [btn("Kiểm kênh YouTube cho " + todo.length + " profile chưa kiểm", todo.length ? "btn btn-primary" : "btn btn-secondary", { disabled: !todo.length || busy, onclick: () => runCheck(todo, "chưa kiểm") }),
          btn("Kiểm lại " + shown.length + " profile đang hiện", "btn btn-secondary", { disabled: !shown.length || busy, onclick: () => runCheck(shown, "đang hiện") }),
-         el("span", { class: "cv-muted", text: "Cột Kênh YouTube là kết quả lượt kiểm gần nhất, không tự cập nhật." })]));
-    box.append(el("div", { class: "aic-inline pfm-chkbar" },
-      el("label", { class: "pxm-toggle" }, el("input", { type: "checkbox", checked: st.auto.on, onchange: (e) => setAuto(e.target.checked, st.auto.hour) }), el("span", { text: "Tự kiểm kênh mỗi ngày lúc" })),
-      el("select", { class: "pfm-inp pfm-hour", "aria-label": "Giờ tự kiểm kênh", onchange: (e) => setAuto(st.auto.on, e.target.value) },
-        Array.from({ length: 24 }, (_, h) => el("option", { value: String(h), text: h + " giờ", selected: h === st.auto.hour }))),
-      el("span", { class: "cv-muted", text: "Chỉ kiểm profile chưa ghi Có kênh. Chọn giờ bạn không dùng GPM: profile đang mở tay sẽ bị đóng. App phải đang mở vào giờ đó; trễ quá 3 tiếng thì bỏ qua hôm ấy." })));
+         el("span", { class: "pfm-chksep" }),
+         el("label", { class: "pxm-toggle" }, el("input", { type: "checkbox", checked: st.auto.on, onchange: (e) => setAuto(e.target.checked, st.auto.hour) }), el("span", { text: "Tự kiểm mỗi ngày lúc" })),
+         el("select", { class: "pfm-hour", "aria-label": "Giờ tự kiểm kênh", onchange: (e) => setAuto(st.auto.on, e.target.value) },
+           Array.from({ length: 24 }, (_, h) => el("option", { value: String(h), text: h + " giờ", selected: h === st.auto.hour })))]));
+    box.append(el("p", { class: "hint pfm-chkhint", text: "Cột Kênh YouTube là kết quả lượt kiểm gần nhất. Tự kiểm chỉ mở profile chưa ghi Có kênh; chọn giờ bạn không dùng GPM vì profile đang mở tay sẽ bị đóng. App phải đang mở vào giờ đó, trễ quá 3 tiếng thì bỏ qua hôm ấy." }));
     const rows = shown.slice(0, 300).flatMap((p) => (st.editId === p.id ? [rowEdit(p)] : st.addId === p.id ? [rowView(p, free, busy), rowAdd(p)] : [rowView(p, free, busy)]));
     box.append(el("div", { class: "cv-table-wrap" }, el("table", { class: "cv-table onb-table pfm-table" },
       el("thead", {}, el("tr", {}, el("th", { text: "Profile" }), el("th", { text: "Nhóm" }), el("th", { text: "Kênh trong app" }), el("th", { text: "Kênh YouTube" }), el("th", { text: "Proxy" }), el("th", { text: "Ghi chú" }), el("th", { text: "Thao tác" }))),

@@ -285,3 +285,29 @@ html[data-theme="light"] .pfm-stat { background: #fff; }
 
 .pfm-chkbar { margin: 4px 0 12px; flex-wrap: wrap; }
 .pfm-addrow { flex-wrap: wrap; gap: 12px; padding: 6px 0; } .pfm-addlbl { display: inline-flex; align-items: center; gap: 8px; } .pfm-hour { width: auto; }
+
+/* Quản lý profile: thanh kiểm kênh gọn một hàng, cột Thao tác không để nút đè lên nhau */
+.pfm-chkbar { align-items: center; gap: 10px 12px; margin: 4px 0 6px; }
+.pfm-chkbar .btn { flex: 0 0 auto; white-space: nowrap; }
+.pfm-chksep { flex: 1 1 24px; }
+.aic-wrap select.pfm-hour { width: auto; min-width: 92px; flex: 0 0 auto; padding: 6px 9px; }
+.pfm-chkhint { margin: 0 0 14px; }
+.pfm-table .onb-acts { flex-wrap: nowrap; justify-content: flex-start; gap: 6px; }
+.pfm-table .onb-acts .btn { flex: 0 0 auto; white-space: nowrap; }
+.aic-wrap .pfm-table .onb-acts select.pxm-pick { width: 150px; max-width: 150px; flex: 0 0 150px; }
+.aic-wrap .pfm-addrow select.pfm-inp { width: auto; min-width: 260px; flex: 0 0 auto; }
+.pfm-addrow { align-items: center; }
+
+/* Quản lý profile: cột Thao tác chỉ còn nút ⋯, bấm mở menu */
+.pfm-table th:last-child, .pfm-table td.pfm-actcell { width: 56px; text-align: right; }
+.pfm-more { padding: 2px 10px; font-size: 18px; line-height: 1.2; letter-spacing: 1px; }
+.pfm-menu { position: fixed; z-index: 3000; min-width: 230px; max-width: 320px; padding: 6px; background: var(--bg-primary, #fff); border: 1px solid var(--border-default); border-radius: var(--radius-lg, 10px); box-shadow: 0 10px 30px rgba(15, 23, 42, .18); }
+.pfm-menu-head { padding: 6px 10px 8px; font-size: 12px; font-weight: 600; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pfm-menu-item { display: block; width: 100%; padding: 8px 10px; font: inherit; font-size: 13.5px; text-align: left; color: var(--text-primary); background: none; border: 0; border-radius: var(--radius-sm, 6px); cursor: pointer; }
+.pfm-menu-item:hover:not(:disabled), .pfm-menu-item:focus-visible { background: var(--bg-secondary); outline: none; }
+.pfm-menu-item:disabled { opacity: .5; cursor: not-allowed; }
+.pfm-menu-item.primary { font-weight: 600; color: var(--accent-primary, #2563eb); }
+.pfm-menu-sep { height: 1px; margin: 6px 4px; background: var(--border-default); }
+.pfm-menu-label { padding: 4px 10px; font-size: 12px; color: var(--text-secondary); }
+.pfm-menu-select { display: block; width: calc(100% - 12px); margin: 2px 6px 6px; padding: 6px 8px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm, 6px); }
+.pfm-menu .pfm-menu-item:focus { outline: none; box-shadow: none; border: 0; background: var(--bg-secondary); }
