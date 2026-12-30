@@ -211,3 +211,87 @@ export async function trySuggestionComment(page, adapter, rng = Math.random) {
     return { ok: false, message: String(err?.message || err) };
   }
 }
+
+// ── Bình luận do AI viết (sheet/nurture-comment.js soạn đề, assistant/comment.js gọi AI) ──────────────
+
+const COMMENT_BOX_SELECTORS = ["ytd-comments #simplebox-placeholder", "ytd-comments #placeholder-area", "#simplebox-placeholder"];
+const COMMENT_EDITOR_SELECTORS = ["ytd-commentbox #contenteditable-root", "#contenteditable-root"];
+const COMMENT_SUBMIT_SELECTORS = ["ytd-commentbox #submit-button button", "ytd-commentbox #submit-button", "#submit-button button"];
+
+/** Cuộn dần xuống tới khi ô bình luận hiện ra (YouTube chỉ nạp phần bình luận khi cuộn tới). */
+async function scrollToComments(page, sleepFn) {
+  for (let i = 0; i < 12; i++) {
+    const box = await findFirst(page, COMMENT_BOX_SELECTORS);
+    if (box) { try { await box.scrollIntoViewIfNeeded?.(); } catch { /* vẫn dùng được */ } return box; }
+    try { await page.mouse.wheel(0, 500 + Math.floor(Math.random() * 300)); } catch { try { await page.evaluate(() => window.scrollBy(0, 600)); } catch { /* bỏ qua */ } }
+    await sleepFn(700 + Math.floor(Math.random() * 500));
+  }
+  return null;
+}
+
+/**
+ * Đọc những gì người xem thấy trên trang video: tiêu đề, tên kênh, mô tả, vài bình luận đầu.
+ * Không ném lỗi; không đọc được tiêu đề thì trả title rỗng.
+ * @returns {Promise<{title:string, channel:string, description:string, comments:string[], commentsOff:boolean}>}
+ */
+export async function readVideoContext(page, sleepFn = sleep) {
+  const empty = { title: "", channel: "", description: "", comments: [], commentsOff: false };
+  try {
+    const box = await scrollToComments(page, sleepFn);
+    await sleepFn(1200);
+    const data = await page.evaluate(() => {
+      const txt = (sel) => { const n = document.querySelector(sel); return n ? (n.textContent || "").replace(/\s+/g, " ").trim() : ""; };
+      return {
+        title: txt("ytd-watch-metadata h1") || document.title.replace(/\s*-\s*YouTube\s*$/i, "").replace(/^\(\d+\)\s*/, "").trim(),
+        channel: txt("ytd-watch-metadata #channel-name a") || txt("#owner #channel-name"),
+        description: txt("#description-inline-expander").slice(0, 900),
+        comments: [...document.querySelectorAll("ytd-comment-thread-renderer #content-text")].slice(0, 6).map((n) => (n.textContent || "").replace(/\s+/g, " ").trim()).filter(Boolean),
+      };
+    });
+    return { ...empty, ...(data || {}), commentsOff: !box };
+  } catch {
+    return empty;
+  }
+}
+
+/**
+ * Gõ và gửi một bình luận trên trang video đang mở, theo nhịp của người thật (gõ từng ký tự, có lúc ngừng).
+ * Chỉ báo thành công khi ô soạn đóng lại sau khi bấm gửi. Không ném lỗi. `sleepFn` chỉ dùng cho test.
+ * @returns {Promise<{ok:boolean, message?:string}>}
+ */
+export async function postComment(page, text, rng = Math.random, sleepFn = sleep) {
+  try {
+    const body = String(text || "").trim();
+    if (!body) return { ok: false, message: "bình luận trống" };
+    const box = await scrollToComments(page, sleepFn);
+    if (!box) return { ok: false, message: "video tắt bình luận hoặc không thấy ô bình luận" };
+    await sleepFn(600 + Math.floor(rng() * 1200));
+    await box.click();
+    let editor = null;
+    for (let i = 0; i < 20 && !editor; i++) { editor = await findFirst(page, COMMENT_EDITOR_SELECTORS); if (!editor) await sleepFn(200); }
+    if (!editor) return { ok: false, message: "ô soạn bình luận không mở — có thể chưa đăng nhập hoặc chưa có kênh" };
+    await editor.click();
+    for (const ch of body) {
+      await page.keyboard.type(ch);
+      // người gõ không đều tay: đa số 50-170ms mỗi phím, thỉnh thoảng dừng nghĩ sau dấu cách hoặc dấu câu
+      let wait = 50 + Math.floor(rng() * 120);
+      if (/[\s,.!?]/.test(ch) && rng() < 0.18) wait += 300 + Math.floor(rng() * 900);
+      await sleepFn(wait);
+    }
+    await sleepFn(700 + Math.floor(rng() * 1500));
+    const send = await findFirst(page, COMMENT_SUBMIT_SELECTORS);
+    if (!send) return { ok: false, message: "không tìm thấy nút gửi bình luận" };
+    await send.click();
+    // Gửi xong thì YouTube đóng ô soạn. Ô vẫn còn = chưa gửi được (bị chặn, cần xác minh...).
+    for (let i = 0; i < 40; i++) {
+      await sleepFn(250);
+      const still = await findFirst(page, COMMENT_EDITOR_SELECTORS);
+      let visible = false;
+      try { visible = !!still && (await still.isVisible()); } catch { visible = false; }
+      if (!visible) { try { await page.evaluate(() => window.scrollTo({ top: 0, behavior: "smooth" })); } catch { /* bỏ qua */ } return { ok: true }; }
+    }
+    return { ok: false, message: "YouTube chưa nhận bình luận (ô soạn không đóng sau khi bấm gửi)" };
+  } catch (err) {
+    return { ok: false, message: String(err?.message || err) };
+  }
+}

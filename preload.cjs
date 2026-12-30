@@ -314,6 +314,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     removeProfile: (id) => ipcRenderer.invoke("nurture:remove-profile", { id }),
     run: (profileIds) => ipcRenderer.invoke("nurture:run", { profileIds }),
     stop: () => ipcRenderer.invoke("nurture:stop"),
+    tryComment: (video) => ipcRenderer.invoke("nurture:try-comment", { video }),
     onProgress: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("nurture:progress", h); return () => ipcRenderer.removeListener("nurture:progress", h); },
   },
 });

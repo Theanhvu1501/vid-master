@@ -499,6 +499,27 @@
     return pane;
   }
 
+  /** Viết thử: dán một tiêu đề video, xem AI sẽ bình luận thế nào. Không mở trình duyệt, không đăng gì. */
+  function renderTryComment() {
+    const t = st.tryC || (st.tryC = { title: "", busy: false, out: [], error: "" });
+    const inp = el("input", { type: "text", class: "nn-try-inp", value: t.title, placeholder: "Dán tiêu đề một video bất kỳ để xem AI viết thử", "aria-label": "Tiêu đề video để viết thử", oninput: (e) => { t.title = e.target.value; } });
+    const go = async () => {
+      if (t.busy || !t.title.trim()) return;
+      t.busy = true; t.error = ""; render();
+      try {
+        const r = await api().tryComment({ title: t.title.trim() });
+        if (r && r.ok) t.out.unshift(r.text); else t.error = (r && r.error) || "AI không viết được";
+        if (t.out.length > 5) t.out.length = 5;
+      } catch (e) { t.error = cleanError(e); }
+      t.busy = false; render();
+    };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    return el("div", { class: "nn-try" },
+      el("div", { class: "nn-try-row" }, inp, el("button", { class: "btn btn-secondary", type: "button", disabled: t.busy, text: t.busy ? "AI đang viết…" : t.out.length ? "Viết câu khác" : "Viết thử", onclick: go })),
+      t.error ? el("div", { class: "nn-muted nn-bad", text: t.error }) : null,
+      t.out.length ? el("ul", { class: "nn-try-out" }, t.out.map((x) => el("li", { text: x }))) : null);
+  }
+
   /** Cách chạy: áp dụng cho MỌI profile (không phải của riêng profile đang mở). Mặc định thu gọn. */
   function renderSettings() {
     const pane = el("div", { class: "nn-settings-body" });
@@ -562,8 +583,14 @@
     }, { min: 0, step: 1 });
     maxCommentsDayInp.style.width = "80px";
 
+    const aiChk = el("input", { type: "checkbox", checked: s.aiComment !== false, onchange: async () => { await saveSettings({ aiComment: aiChk.checked }); render(); } });
     const intSection = el("div", { class: "card-section nn-section" },
       el("div", { class: "card-section-title", text: "👍 Tương tác" }),
+      el("label", { class: "nn-chk nn-ai-chk" }, aiChk, " Để AI viết bình luận theo nội dung video"),
+      el("p", { class: "nn-muted nn-ai-note", text: s.aiComment !== false
+        ? "App đọc tiêu đề, mô tả và vài bình luận có sẵn của video, nhờ nguồn AI ở Cài đặt chung viết một câu bằng đúng ngôn ngữ của video, rồi gõ từng chữ như người thật. Mỗi câu một kiểu (phản ứng ngắn, câu hỏi, liên hệ bản thân…). Câu nào nghe máy móc hoặc khen chung chung thì app bỏ, không đăng. Có bình luận hay không là theo Tỉ lệ bình luận bên dưới."
+        : "Đang tắt: app chỉ bình luận nếu bạn bật Adapter bình luận ở dưới và điền selector." }),
+      s.aiComment !== false ? renderTryComment() : null,
       el("div", { class: "nn-row" },
         el("label", { class: "nn-field" }, "Tỉ lệ like", likeRateInp),
         el("label", { class: "nn-field" }, "Tỉ lệ dislike", dislikeRateInp),
@@ -588,7 +615,7 @@
 
     const caSection = el("div", { class: "card-section nn-section" },
       el("div", { class: "card-section-title" },
-        el("label", { class: "nn-chk" }, caEnabled, " Adapter bình luận")),
+        el("label", { class: "nn-chk" }, caEnabled, " Adapter bình luận (cách cũ: bấm câu gợi ý có sẵn, chỉ dùng khi tắt AI viết bình luận)")),
       el("div", { class: "form-group" },
         el("label", { text: "Open selector" }), openSel),
       el("div", { class: "form-group" },

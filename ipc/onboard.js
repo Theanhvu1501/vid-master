@@ -9,7 +9,8 @@
 //  - Mỗi lúc chỉ làm MỘT việc; mỗi profile GPM được giữ khóa dùng chung (sheet/gpm-lock.js) trong lúc mở.
 //  - Log của nhóm này KHÔNG ghi ra file log và không báo lên web giám sát (có email tài khoản).
 
-import { BrowserWindow, safeStorage } from "electron";
+import { BrowserWindow, safeStorage, app } from "electron";
+import { makeCommentWriter } from "../assistant/comment.js";
 import { createRequire } from "module";
 import { connectProfile, closeProfile, createGpmProfile, listGpmProfilesFull, testGpmConnection } from "../sheet/gpm-client.js";
 import { withGpmProfileLock } from "../sheet/gpm-lock.js";
@@ -27,7 +28,7 @@ import * as nurtureStore from "../sheet/nurture-store.js";
 import { runNurture } from "../sheet/nurture-runner.js";
 import { collectCandidates } from "../sheet/nurture-collect.js";
 import { watchVideo } from "../sheet/watch-session.js";
-import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment } from "../sheet/interactions.js";
+import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment, readVideoContext, postComment } from "../sheet/interactions.js";
 import * as store from "../sheet/onboard-store.js";
 import { runCreate, runNurtureSession, finalize, RetryLater } from "../sheet/onboard-runner.js";
 import { getAssistantService } from "../assistant/service.js";
@@ -52,6 +53,7 @@ const MAX_LOG = 400;
 export function register(ctx) {
   const { ipcMain, getConfigDir, gpmHostOf, loadSheetSettings, webConfigured, webStore, YTDLP_PATH } = ctx;
   const svc = getAssistantService(ctx);
+  const writeAiComment = makeCommentWriter(svc, () => app.getPath("userData"));
   const box = {
     available: () => safeStorage.isEncryptionAvailable(),
     encrypt: (t) => safeStorage.encryptString(t).toString("base64"),
@@ -190,6 +192,7 @@ export function register(ctx) {
         deps: {
           connectProfile, closeProfile, withProfileLock: withGpmProfileLock, collectCandidates, watchVideo,
           planInteractions, likeVideo, dislikeVideo, trySuggestionComment,
+          readVideoContext, postComment, writeAiComment,
           totalsForDay: nurtureStore.totalsForDay, loadRuns: () => nurtureStore.loadRuns(),
         },
         onProgress: (p) => { try { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("nurture:progress", p); } catch { /* bỏ qua */ } },

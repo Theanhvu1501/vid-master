@@ -36,6 +36,8 @@ export const DEFAULT_NURTURE_SETTINGS = {
   maxCommentsPerDay: 3,
   maxSuggestedPerRun: 1,
   keepBrowserOpen: false,
+  // Bình luận do AI viết theo nội dung video (nguồn AI ở Cài đặt chung). Tắt thì quay về cách bấm câu gợi ý (commentAdapter).
+  aiComment: true,
   gpmHost: "127.0.0.1:19995",
   commentAdapter: {
     enabled: false,
@@ -172,6 +174,7 @@ export function normalizeSettings(settings) {
     maxCommentsPerDay: numIn(s.maxCommentsPerDay, d.maxCommentsPerDay, { min: 0, integer: true }),
     maxSuggestedPerRun: numIn(s.maxSuggestedPerRun, d.maxSuggestedPerRun, { min: 0, integer: true }),
     keepBrowserOpen: s.keepBrowserOpen === true,
+    aiComment: s.aiComment !== false,
     gpmHost: typeof s.gpmHost === "string" && s.gpmHost.trim() ? s.gpmHost.trim() : d.gpmHost,
     commentAdapter: {
       enabled: ca.enabled === true,

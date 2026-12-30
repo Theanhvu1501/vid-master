@@ -3,17 +3,20 @@
 // import file này ở lần gọi đầu tiên tới một kênh của nhóm. `ctx` là những thứ dùng chung do
 // electron-main.js cấp (buildIpcContext); `ipcMain` trong ctx chỉ có handle().
 
-import { BrowserWindow } from "electron";
+import { BrowserWindow, app } from "electron";
+import { getAssistantService } from "../assistant/service.js";
+import { makeCommentWriter } from "../assistant/comment.js";
 import { connectProfile, closeProfile } from "../sheet/gpm-client.js";
 import * as nurtureStore from "../sheet/nurture-store.js";
 import { runNurture } from "../sheet/nurture-runner.js";
 import { collectCandidates } from "../sheet/nurture-collect.js";
 import { watchVideo } from "../sheet/watch-session.js";
-import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment } from "../sheet/interactions.js";
+import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment, readVideoContext, postComment } from "../sheet/interactions.js";
 import { withGpmProfileLock } from "../sheet/gpm-lock.js";
 
 export function register(ctx) {
   const { ipcMain } = ctx;
+  const writeAiComment = makeCommentWriter(getAssistantService(ctx), () => app.getPath("userData"));
 
   // ============================================================================
   // ==================== Nuôi kênh (nurture) IPC ===============================
@@ -51,6 +54,18 @@ export function register(ctx) {
     try {
       const saved = nurtureStore.saveSettings(settings);
       return { ok: true, settings: saved };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
+
+  // nurture:try-comment — viết THỬ một bình luận cho tiêu đề người dùng dán vào, để xem trước giọng văn. Không mở trình duyệt, không đăng gì.
+  ipcMain.handle("nurture:try-comment", async (_event, { video } = {}) => {
+    try {
+      const v = video && typeof video === "object" ? video : {};
+      const clean = (x, n) => String(x == null ? "" : x).slice(0, n);
+      const r = await writeAiComment({ title: clean(v.title, 300), channel: clean(v.channel, 120), description: clean(v.description, 900), comments: (Array.isArray(v.comments) ? v.comments : []).slice(0, 6).map((c) => clean(c, 200)) });
+      return r && r.ok ? { ok: true, text: r.text, style: r.style } : { ok: false, error: (r && r.message) || "AI không viết được" };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
     }
@@ -108,6 +123,7 @@ export function register(ctx) {
         likeVideo,
         dislikeVideo,
         trySuggestionComment,
+        readVideoContext, postComment, writeAiComment,
         totalsForDay: nurtureStore.totalsForDay,
         loadRuns: () => nurtureStore.loadRuns(),
       };

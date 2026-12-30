@@ -186,9 +186,30 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
           }
 
           if (plan.comment) {
-            emitStatus("commenting");
-            const r = await deps.trySuggestionComment(page, cfg.commentAdapter, Math.random);
-            if (r && r.ok) { result.commented++; runComments++; remainingCommentsToday--; }
+            emitStatus("commenting", { videoId });
+            let r;
+            try {
+              if (cfg.aiComment && typeof deps.writeAiComment === "function" && typeof deps.readVideoContext === "function" && typeof deps.postComment === "function") {
+                // AI viết theo nội dung video: đọc trang -> nhờ AI viết -> gõ và gửi. Bước nào hỏng thì bỏ bình luận này, không dừng lượt xem.
+                const vctx = await deps.readVideoContext(page);
+                if (!vctx || !vctx.title) r = { ok: false, message: "không đọc được nội dung video" };
+                else if (vctx.commentsOff) r = { ok: false, message: "video tắt bình luận" };
+                else {
+                  const w = await deps.writeAiComment(vctx, signal);
+                  if (!w || !w.ok) r = { ok: false, message: (w && w.message) || "AI không viết được bình luận" };
+                  else if (aborted()) r = { ok: false, message: "đã dừng" };
+                  else { r = await deps.postComment(page, w.text, Math.random); if (r && r.ok) r = { ...r, text: w.text }; }
+                }
+              } else {
+                r = await deps.trySuggestionComment(page, cfg.commentAdapter, Math.random);
+              }
+            } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
+            if (r && r.ok) {
+              result.commented++; runComments++; remainingCommentsToday--;
+              emitStatus("commented", { videoId, message: r.text ? "đã bình luận: " + r.text : "đã bình luận" });
+            } else if (cfg.aiComment || (cfg.commentAdapter && cfg.commentAdapter.enabled)) {
+              emitStatus("comment-skipped", { videoId, message: "bỏ bình luận: " + ((r && r.message) || "không rõ lý do") });
+            }
           }
         };
 

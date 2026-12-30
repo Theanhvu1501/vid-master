@@ -174,3 +174,10 @@ html[data-theme="light"] .nn-settings { background: #fff; }
 .nn-settings-body .nn-row .nn-field input { width: 150px !important; padding: 7px 10px; font-size: 13px; }
 .nn-settings-body .nn-row .nn-field input[type="text"] { width: 190px !important; }
 @media (max-width: 1300px) { .nn-body.has-panel { flex-direction: column; } .nn-body.has-panel .nn-editor { flex: none; width: 100%; position: static; max-height: none; } }
+.nn-ai-chk { font-weight: 600; } .nn-ai-note { margin: 4px 0 14px; max-width: 900px; line-height: 1.55; }
+
+.nn-try { max-width: 900px; margin: 0 0 16px; }
+.nn-try-row { display: flex; gap: 10px; }
+.nn-try-inp { flex: 1; min-width: 0; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
+.nn-try-out { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.nn-try-out li { padding: 8px 12px; font-size: 13.5px; background: var(--bg-tertiary); border-radius: 10px 10px 10px 2px; width: fit-content; max-width: 100%; }

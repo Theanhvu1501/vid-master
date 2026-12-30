@@ -77,7 +77,7 @@ export const IPC_GROUPS = [
     file: "./nurture.js",
     channels: [
       "nurture:get-state", "nurture:save-settings", "nurture:save-profile", "nurture:remove-profile",
-      "nurture:run", "nurture:stop",
+      "nurture:run", "nurture:stop", "nurture:try-comment",
     ],
   },
 ];
