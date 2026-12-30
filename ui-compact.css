@@ -332,3 +332,8 @@ html body .content .btn-secondary, html body .logd-act { color: #1E3A5F; backgro
 html body .content .btn-secondary:hover:not(:disabled) { background: #E8EEF5; border-color: #1E3A5F; }
 html body .content .btn-secondary:disabled { color: #94A3B8; border-color: #CBD5E1; opacity: 1; }
 .cd-seg { background: #fff; border-color: #1E3A5F; }
+/* Nút phụ (anh chọn 30/12): nền xám đậm vừa, không viền, chữ gần đen */
+html body .content .btn-secondary, html body .logd-act { color: #0F172A; background: #DDE3EA; border: 1px solid #DDE3EA; font-weight: 600; }
+html body .content .btn-secondary:hover:not(:disabled) { background: #CBD5E1; border-color: #CBD5E1; }
+html body .content .btn-secondary:disabled { color: #94A3B8; background: #EEF1F5; border-color: #EEF1F5; opacity: 1; }
+.cd-seg { background: #DDE3EA; border-color: #DDE3EA; }
