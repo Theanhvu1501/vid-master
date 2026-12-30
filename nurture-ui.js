@@ -267,7 +267,7 @@
     if ((ai.failStreak || 0) < 2) return box;
     return el("div", {}, box, el("div", { class: "nn-ai-alert", role: "alert" },
       el("b", { text: "Nguồn AI đang hỏng: " + ai.failStreak + " lần liên tiếp không viết được bình luận" + (ai.lastErrorAt ? " (gần nhất " + fmtDate(ai.lastErrorAt) + ")" : "") + ". " }),
-      "Các profile vẫn xem và like bình thường nhưng không bình luận. Lý do: " + (ai.lastError || "không rõ") + ". Kiểm tra nguồn AI ở Cài đặt chung, rồi bấm Viết thử trong Cách chạy để xác nhận đã ổn."));
+      "Các profile vẫn xem và like bình thường nhưng không bình luận. Lý do: " + String(ai.lastError || "không rõ").replace(/[.\s]+$/, "") + ". Kiểm tra nguồn AI ở Cài đặt chung, rồi bấm Viết thử trong Cách chạy để xác nhận đã ổn."));
   }
 
   /**
@@ -283,6 +283,7 @@
     for (const g of st.groups) {
       const gid = String(g.id || g), cur = gs[gid] || { channels: [], keywords: [] };
       const members = st.gpm.filter((p) => String(p.groupId) === gid);
+      if (!members.length && !gs[gid]) continue; // nhóm trống và chưa đặt nguồn: không hiện cho đỡ rối
       const using = members.filter((p) => rowInfo(String(p.profileId || p.id)).fromGroup).length, own = members.filter((p) => { const i = rowInfo(String(p.profileId || p.id)); return i.hasSource && !i.fromGroup; }).length;
       const e = edits[gid] || (edits[gid] = { channels: cur.channels.join("\n"), keywords: cur.keywords.join("\n"), busy: false });
       const chTa = el("textarea", { class: "nn-grp-ta", rows: "3", placeholder: "Mỗi dòng một kênh đối thủ: @handle hoặc link kênh", "aria-label": "Kênh đối thủ của nhóm " + toText(g.name || gid), oninput: (ev) => { e.channels = ev.target.value; } });
