@@ -92,7 +92,7 @@
       // Tiêu đề phần gắn với trang đầu của phần; trang đó bị ẩn theo quyền thì tiêu đề chuyển sang trang kế tiếp còn dùng được.
       if (it.section) pendingSection = it.section;
       if (!usable(b)) continue;
-      if (pendingSection) { list.append(el("div", "nav-sub-section", pendingSection)); pendingSection = ""; }
+      if (pendingSection) { list.append(el("div", "nav-sub-section", pendingSection.split(" — ")[0])); pendingSection = ""; }
       const on = keyOfBtn(b) === activeKey;
       const s = el("button", "nav-sub" + (on ? " active" : "")); s.type = "button";
       if (on) s.setAttribute("aria-current", "page");

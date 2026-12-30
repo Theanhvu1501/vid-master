@@ -165,3 +165,84 @@
 .nn-runbar .nn-run { order: -1; margin-left: 0; gap: 8px; }
 .nn-runbar .btn { height: 34px; padding: 0 14px; }
 .nn-wrap.cv-wrap, .nn-wrap { padding: 0; }
+
+/* ---------- 4. Lượt gọn thứ hai: ít khoảng trắng hơn, ô nhập đồng nhất, không hiệu ứng khi rê chuột, log vào ngăn kéo ---------- */
+:root, html[data-theme="light"] { --space-md: 8px; --space-lg: 10px; --space-xl: 12px; --space-2xl: 12px; }
+#onboard, #ai-channel, #automation, #download, #stock-download, #get-url, #twitch, #render, #video-snow, #bg-video,
+#veo3-image, #trim, #cut-bg, #concat, #thumb, #normalize, #shared-settings, #proxy-pool, #profiles { max-width: none; }
+.tab-header { margin-bottom: 8px; padding-bottom: 8px; }
+.card-section, .card-section:hover { padding: 10px 12px; margin-bottom: 8px; border-radius: 8px; }
+.card-section-title { margin-bottom: 8px; padding-bottom: 6px; }
+.cv-wrap, .aic-wrap, .nn-wrap { gap: 8px; }
+.form-group { margin-bottom: 8px; }
+.form-group label { margin-bottom: 4px; }
+.hint, .card-section .hint, .aic-card .hint { margin: 2px 0 6px; line-height: 1.45; }
+.nn-table-card { padding: 8px 10px; } .nn-topbar { padding: 6px 10px; }
+.nn-sum { gap: 8px; } .nn-sum-tile { padding: 6px 12px; }
+.nav-sub, .nav-subbar-dense .nav-sub { padding: 6px 12px 7px; }
+.pfd { min-height: calc(100vh - 95px); }
+
+/* Không hiệu ứng khi rê chuột vào thẻ, không mờ dần khi đổi trang */
+.tab-content.active { animation: none; }
+.card-section, .sw-card, .tr-card, .tr-niche, .ccu-template-item, .nn-sum-tile, .cd-card { transition: none; }
+.card-section:hover, .sw-card:hover, .tr-card:hover, .tr-niche:hover, .ccu-template-item:hover { transform: none; box-shadow: none; }
+.card-section:hover { border-color: var(--border-default); }
+
+/* Ô nhập: mọi trang một cỡ, một viền, một nền, một vòng focus */
+.content :is(input[type="text"], input[type="number"], input[type="password"], input[type="date"], input[type="search"], input[type="url"], input[type="email"], input[type="time"], input:not([type]), select) {
+  height: 32px !important; padding: 0 10px !important; font-size: 13.5px !important; line-height: normal; color: var(--text-primary, #0F172A);
+  background-color: #fff !important; border: 1px solid #CBD5E1 !important; border-radius: 6px !important; box-shadow: none; transition: border-color .15s ease, box-shadow .15s ease;
+}
+.content select { padding-right: 26px !important; cursor: pointer; }
+.content textarea { padding: 7px 10px !important; font-size: 13.5px !important; line-height: 1.5; background-color: #fff !important; border: 1px solid #CBD5E1 !important; border-radius: 6px !important; box-shadow: none; }
+.content :is(input, select, textarea):hover { border-color: #94A3B8 !important; }
+.content :is(input[type="text"], input[type="number"], input[type="password"], input[type="date"], input[type="search"], input[type="url"], input[type="email"], input[type="time"], input:not([type]), select, textarea):focus { outline: none; border-color: #1E3A5F !important; box-shadow: 0 0 0 3px rgba(30, 58, 95, .14) !important; }
+.content :is(input, select, textarea):disabled { background-color: #F1F5F9 !important; color: #94A3B8; cursor: not-allowed; }
+.content ::placeholder { color: #94A3B8; }
+.content input[type="date"] { color-scheme: light; }
+/* Ô tìm có biểu tượng (trang Profile) giữ kiểu không viền bên trong khung của nó */
+.content .pfd-search input { height: 100% !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; }
+/* Nút đứng cạnh ô nhập cao bằng ô nhập */
+.content .btn { min-height: 32px; padding-top: 0; padding-bottom: 0; }
+
+/* Nhật ký: ẩn khỏi trang, xem trong ngăn kéo */
+.content :is(.output, .aic-log, .nn-log-section, .sw-log-details) { display: none !important; }
+.logd-btn { position: fixed; right: 90px; bottom: 32px; z-index: 899; display: none; align-items: center; gap: 7px; height: 36px; padding: 0 14px; font: inherit; font-size: 13px; font-weight: 600; color: #1E3A5F; background: #fff; border: 1px solid #CBD5E1; border-radius: 999px; box-shadow: 0 2px 8px rgba(15, 23, 42, .12); cursor: pointer; transition: background-color .15s ease; }
+.logd-btn.has { display: inline-flex; }
+body.logd-open .logd-btn { display: none; }
+.logd-btn:hover { background: #F1F5F9; }
+.logd-btn:focus-visible, .logd-act:focus-visible { outline: 2px solid #1E3A5F; outline-offset: 2px; }
+.logd-dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: #DC2626; }
+.logd-btn.new .logd-dot { display: block; }
+.logd-panel { position: fixed; top: 56px; right: 0; bottom: 0; z-index: 950; display: flex; flex-direction: column; width: min(620px, 92vw); background: #fff; border-left: 1px solid #CBD5E1; box-shadow: -12px 0 32px rgba(15, 23, 42, .12); }
+.logd-panel[hidden] { display: none; }
+.logd-head { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px 0 14px; border-bottom: 1px solid #E2E8F0; }
+.logd-head b { font-size: 14px; } .logd-sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: #64748B; }
+.logd-act { height: 30px; padding: 0 10px; font: inherit; font-size: 13px; font-weight: 500; color: #0F172A; background: none; border: 0; border-radius: 6px; cursor: pointer; }
+.logd-act:hover { background: #F1F5F9; }
+.logd-body { flex: 1; overflow: auto; padding: 10px 14px; font: 12px/1.6 Consolas, ui-monospace, monospace; color: #1E293B; white-space: pre-wrap; overflow-wrap: anywhere; background: #F8FAFC; }
+.logd-sec + .logd-sec { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #CBD5E1; }
+.logd-sec > div { padding: 2px 0; border-bottom: 1px solid #EEF2F6; white-space: normal; }
+.logd-sec .err { color: #B91C1C; }
+.logd-empty { margin: 24px 0; font-family: inherit; color: #64748B; text-align: center; }
+
+/* Hàng tab con chia theo cụm chức năng: tên cụm chữ nhỏ, vạch ngăn giữa các cụm */
+.nav-sub-list { align-items: center; row-gap: 0; }
+.nav-sub-section, .nav-sub-section:first-child { display: inline-flex; align-items: center; align-self: center; height: 20px; margin: 0 2px 0 10px; padding: 0 4px 0 12px; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; color: #94A3B8; border-left: 1px solid #CBD5E1; }
+.nav-sub-section:first-child { margin-left: 0; padding-left: 4px; border-left: 0; }
+.nav-sub, .nav-subbar-dense .nav-sub { padding: 7px 10px 8px; }
+
+/* Nút: một chiều cao, một bo góc, một cỡ chữ; bốn kiểu màu phẳng */
+.content .btn, .logd-act { height: 32px !important; min-height: 0; min-width: 0 !important; padding: 0 12px !important; font-size: 13.5px !important; font-weight: 500; line-height: 1; border-radius: 6px !important; box-shadow: none !important; transform: none !important; transition: background-color .15s ease, border-color .15s ease; }
+.content .btn-secondary { color: #0F172A; background: #fff; border: 1px solid #CBD5E1; }
+.content .btn-secondary:hover:not(:disabled) { background: #F1F5F9; border-color: #94A3B8; }
+.content .btn-primary { color: #fff; background: #1E3A5F; border: 1px solid #1E3A5F; font-weight: 600; }
+.content .btn-primary:hover:not(:disabled) { background: #16304F; }
+.content .btn-success { color: #fff; background: #047857; border: 1px solid #047857; font-weight: 600; }
+.content .btn-success:hover:not(:disabled) { background: #036249; }
+.content .btn-danger { color: #fff; background: #DC2626; border: 1px solid #DC2626; font-weight: 600; }
+.content .btn-danger:hover:not(:disabled) { background: #B91C1C; }
+.content .btn:focus-visible { outline: 2px solid #1E3A5F; outline-offset: 2px; }
+.content .btn:disabled { opacity: .5; }
+.content td .btn { height: 28px !important; padding: 0 10px !important; font-size: 13px !important; }
+.content .btn-icon { width: 32px; height: 32px; border-radius: 6px; }
