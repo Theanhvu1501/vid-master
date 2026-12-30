@@ -58,3 +58,40 @@ test("kho kết quả: lưu rồi đọc lại, bỏ bản ghi hỏng", async ()
     assert.deepEqual(store.loadChannelChecks(), { p1: { status: "has", channelId: "UCx", channelName: "K", checkedAt: 9 } });
   } finally { if (old === undefined) delete process.env.NURTURE_DATA_DIR; else process.env.NURTURE_DATA_DIR = old; fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("planAutoCheck: mỗi ngày một lượt trong khung giờ, chỉ profile chưa ghi có kênh và chưa kiểm gần đây", async () => {
+  const { planAutoCheck, localDay } = await import("../sheet/channel-check.js");
+  const at = (h, m = 0) => new Date(2026, 11, 31, h, m).getTime();
+  const profiles = [{ id: "has" }, { id: "out" }, { id: "new" }, { id: "fresh" }];
+  const checks = { has: { status: "has", checkedAt: 1 }, out: { status: "loggedout", checkedAt: at(4) - 30 * 3600000 }, fresh: { status: "none", checkedAt: at(4) - 3600000 } };
+  assert.deepEqual(planAutoCheck({ profiles, checks, now: at(4, 10), hour: 4 }), { run: true, day: "2026-12-31", due: ["out", "new"] });
+  assert.equal(planAutoCheck({ profiles, checks, now: at(3, 59), hour: 4 }).run, false);
+  assert.equal(planAutoCheck({ profiles, checks, now: at(7, 1), hour: 4 }).run, false);                       // quá khung 3 tiếng: bỏ hôm nay
+  assert.equal(planAutoCheck({ profiles, checks, now: at(6, 59), hour: 4 }).run, true);
+  assert.equal(planAutoCheck({ profiles, checks, now: at(4, 10), hour: 4, lastDay: "2026-12-31" }).run, false);
+  assert.equal(planAutoCheck({ profiles, checks, now: at(1), hour: 23 }).run, true);                           // khung vắt qua nửa đêm
+  assert.equal(localDay(at(0, 1)), "2026-12-31");
+});
+
+test("buildProfileChannel: sao kênh mẫu, gắn profile và link kênh, mặc định chưa bật; từ chối khi chưa kiểm, trùng profile hoặc trùng kênh", async () => {
+  const { buildProfileChannel } = await import("../sheet/profile-channel.js");
+  const channels = [{ id: 1, name: "Mau", gpmProfileId: "p0", videosPerDay: 2, channelUrl: "https://www.youtube.com/channel/UCold" }, { id: 2, name: "Kinfolk Story Circle" }];
+  const check = { status: "has", channelId: "UCDPdFpCN1lA65ScfnIupy0Q", channelName: "Kinfolk Story Circle" };
+  const r = buildProfileChannel({ channels, templateChannelId: "1", profileId: "p1", check, sourceHandle: "@src" });
+  assert.equal(r.ok, true); assert.equal(r.name, "Kinfolk Story Circle 2"); assert.equal(r.template, "Mau");
+  assert.equal(r.body.gpmProfileId, "p1"); assert.equal(r.body.channelUrl, "https://www.youtube.com/channel/UCDPdFpCN1lA65ScfnIupy0Q");
+  assert.equal(r.body.enabled, false); assert.equal(r.body.uploadEnabled, false); assert.equal(r.body.sourceHandle, "@src");
+  assert.equal(buildProfileChannel({ channels, templateChannelId: "1", profileId: "p1", check, enable: true }).body.enabled, true);
+  assert.match(buildProfileChannel({ channels, templateChannelId: "1", profileId: "p1", check: { status: "loggedout" } }).error, /Kiểm kênh/);
+  assert.match(buildProfileChannel({ channels, templateChannelId: "1", profileId: "p0", check }).error, /đã được gắn/);
+  assert.match(buildProfileChannel({ channels, templateChannelId: "9", profileId: "p1", check }).error, /Kênh mẫu/);
+  assert.match(buildProfileChannel({ channels, templateChannelId: "", profileId: "p1", check }).error, /kênh mẫu/);
+  assert.match(buildProfileChannel({ channels, templateChannelId: "1", profileId: "p1", check: { ...check, channelId: "UCold" } }).error, /đã có trong app/);
+});
+
+test("buildProfileChannel không dùng mẫu: cấu hình mặc định, luôn tắt dù có yêu cầu bật", async () => {
+  const { buildProfileChannel, NO_TEMPLATE } = await import("../sheet/profile-channel.js");
+  const r = buildProfileChannel({ channels: [], templateChannelId: NO_TEMPLATE, profileId: "p1", check: { status: "has", channelId: "UCDPdFpCN1lA65ScfnIupy0Q", channelName: "Kinfolk Story Circle" }, enable: true });
+  assert.equal(r.ok, true); assert.equal(r.enabled, false); assert.equal(r.template, "");
+  assert.deepEqual(r.body, { name: "Kinfolk Story Circle", gpmProfileId: "p1", channelUrl: "https://www.youtube.com/channel/UCDPdFpCN1lA65ScfnIupy0Q", enabled: false, uploadEnabled: false });
+});

@@ -38,7 +38,8 @@
     root: null, loading: true, error: "", gpmError: "", busy: "",
     profiles: [], groups: [], pool: [],
     query: "", group: "", onlyBad: false, yt: "",
-    check: { running: false }, ytErrors: {},
+    check: { running: false }, ytErrors: {}, auto: { on: false, hour: 4 }, channels: [],
+    addId: "", addDraft: null, addError: "",
     editId: "", draft: null, editError: "",
   };
 
@@ -52,7 +53,7 @@
   async function load() {
     st.loading = true; st.editId = ""; render();
     const r = await API().shared.proxyProfiles().catch((e) => ({ ok: false, error: cleanError(e) }));
-    if (r && r.ok) { st.profiles = r.profiles || []; st.groups = r.groups || []; st.pool = r.proxies || []; st.gpmError = r.gpmError || ""; st.error = ""; st.check = r.channelCheck || { running: false }; }
+    if (r && r.ok) { st.profiles = r.profiles || []; st.groups = r.groups || []; st.pool = r.proxies || []; st.gpmError = r.gpmError || ""; st.error = ""; st.check = r.channelCheck || { running: false }; st.auto = r.channelCheckAuto || st.auto; st.channels = r.channels || []; }
     else st.error = (r && r.error) || "Không đọc được danh sách profile";
     st.loading = false; render();
   }
@@ -120,7 +121,46 @@
       const d = e.done || {}, bits = [d.has ? d.has + " có kênh" : "", d.none ? d.none + " chưa có kênh" : "", d.loggedout ? d.loggedout + " đã đăng xuất" : "", d.unknown ? d.unknown + " không rõ" : "", d.error ? d.error + " không mở được" : ""].filter(Boolean);
       toast(e.error ? "Kiểm kênh dừng vì lỗi: " + e.error : (e.stopped ? "Đã dừng kiểm kênh. " : "Kiểm kênh xong: ") + (bits.join(", ") || "chưa kiểm được profile nào") + ".", e.error || d.error ? "warning" : "success");
     }
-    if (st.root && st.root.isConnected && !st.loading && !st.editId) render();
+    if (st.root && st.root.isConnected && !st.loading && !st.editId && !st.addId) render();
+  }
+
+  async function setAuto(on, hour) {
+    const r = await API().shared.channelCheckAutoSet(on, hour).catch((e) => ({ ok: false, error: cleanError(e) }));
+    if (r && r.ok) { st.auto = r.auto; toast(r.auto.on ? "Đã bật tự kiểm kênh mỗi ngày, khoảng " + r.auto.hour + " giờ." : "Đã tắt tự kiểm kênh."); } else toast((r && r.error) || "Không lưu được", "error");
+    render();
+  }
+
+  // ---- Thêm profile đã có kênh YouTube vào tab Kênh (sao cấu hình từ một kênh mẫu)
+  function startAdd(p) { st.addId = p.id; st.addError = ""; st.addDraft = { templateId: st.channels.length ? String(st.channels[0].id) : "none", enable: false }; render(); }
+  async function saveAdd(p) {
+    const d = st.addDraft; if (!d || st.busy) return;
+    const tpl = st.channels.find((c) => String(c.id) === d.templateId);
+    if (!tpl && d.templateId !== "none") { st.addError = "Chưa chọn kênh mẫu."; render(); return; }
+    if (!tpl) d.enable = false;
+    const q = "Thêm kênh " + ((p.yt && p.yt.channelName) || p.name) + " vào tab Kênh?\n\n"
+      + "App tạo một kênh mới trong danh sách Kênh, " + (tpl ? "sao cấu hình render và lịch đăng từ kênh mẫu " + tpl.name : "dùng cấu hình mặc định (chưa có cấu hình render và lịch đăng riêng)") + ", gắn profile " + p.name + " và link kênh YouTube. "
+      + (d.enable ? "Kênh được BẬT chạy và đăng ngay: lượt chạy tự động kế tiếp sẽ tải, render và đăng video lên kênh này." : "Kênh được thêm ở trạng thái TẮT; xem lại cấu hình rồi tự bật ở tab Kênh.");
+    if (!(await ask(q))) return;
+    st.busy = "add"; st.addError = ""; render();
+    const r = await API().shared.profileAddChannel(p.id, d.templateId, d.enable).catch((e) => ({ ok: false, error: cleanError(e) }));
+    st.busy = "";
+    if (r && r.ok) { st.addId = ""; toast("Đã thêm vào Kênh với tên " + r.name + (r.enabled ? ", đang bật." : ", đang tắt.") + (r.folderError ? " Chưa tạo được thư mục kênh: " + r.folderError : "")); await load(); }
+    else { st.addError = (r && r.error) || "Không thêm được"; render(); }
+  }
+  function rowAdd(p) {
+    const d = st.addDraft, saving = st.busy === "add";
+    return el("tr", { class: "pfm-editing" }, el("td", { colspan: "7" }, el("div", { class: "aic-inline pfm-addrow" },
+      el("b", { text: "Thêm " + ((p.yt && p.yt.channelName) || p.name) + " vào tab Kênh" }),
+      el("label", { class: "pfm-addlbl" }, el("span", { text: "Cấu hình" }),
+        el("select", { class: "pfm-inp", disabled: saving, "aria-label": "Kênh mẫu", onchange: (e) => { d.templateId = e.target.value; if (d.templateId === "none") d.enable = false; render(); } },
+          st.channels.map((c) => el("option", { value: String(c.id), text: "sao từ kênh " + c.name, selected: String(c.id) === d.templateId })),
+          el("option", { value: "none", text: "mặc định của app, tự chỉnh sau ở tab Kênh", selected: d.templateId === "none" }))),
+      d.templateId === "none"
+        ? el("span", { class: "cv-muted", text: st.channels.length ? "Không sao từ kênh mẫu thì kênh được thêm ở trạng thái tắt." : "Tab Kênh chưa có kênh nào để làm mẫu, nên kênh được thêm ở trạng thái tắt với cấu hình mặc định." })
+        : el("label", { class: "pxm-toggle" }, el("input", { type: "checkbox", checked: d.enable, disabled: saving, onchange: (e) => { d.enable = e.target.checked; } }), el("span", { text: "Bật chạy và đăng ngay" })),
+      btn(saving ? "Đang thêm…" : "Thêm vào Kênh", "btn btn-primary aic-mini", { disabled: saving, onclick: () => saveAdd(p) }),
+      btn("Hủy", "btn btn-secondary aic-mini", { disabled: saving, onclick: () => { st.addId = ""; render(); } }),
+      st.addError ? el("div", { class: "cv-muted onb-err", text: st.addError }) : null)));
   }
 
   function proxyCell(p) {
@@ -143,6 +183,7 @@
       el("td", {}, p.note ? el("span", { class: "pfm-note", text: p.note, title: p.note }) : el("span", { class: "cv-muted", text: "—" })),
       el("td", {}, el("div", { class: "onb-acts" },
         btn("Sửa", "btn btn-secondary aic-mini", { disabled: busy, "aria-label": "Sửa profile " + p.name, onclick: () => startEdit(p) }),
+        p.yt && p.yt.status === "has" && !p.channel ? btn("Thêm vào Kênh", "btn btn-primary aic-mini", { disabled: busy, title: "Đưa kênh này vào tab Kênh để app tự tải, render và đăng", "aria-label": "Thêm kênh của profile " + p.name + " vào tab Kênh", onclick: () => startAdd(p) }) : null,
         btn(p.yt ? "Kiểm lại kênh" : "Kiểm kênh", "btn btn-secondary aic-mini", { disabled: busy || st.check.running, "aria-label": "Kiểm kênh YouTube của profile " + p.name, onclick: () => runCheck([p], "") }),
         el("select", { class: "pxm-pick pxm-pick-wide", disabled: busy || !free.length, "aria-label": "Thay proxy cho profile " + p.name, title: free.length ? "" : "Kho không còn proxy trống. Thêm proxy ở menu Proxy.",
           onchange: (e) => { const v = e.target.value; e.target.value = ""; if (!v) return; const hit = free.find((x) => x.id === v); changeProxy(p, v === "auto" ? "" : v, hit ? "proxy " + hit.addr : ""); } },
@@ -221,7 +262,12 @@
       : [btn("Kiểm kênh YouTube cho " + todo.length + " profile chưa kiểm", todo.length ? "btn btn-primary" : "btn btn-secondary", { disabled: !todo.length || busy, onclick: () => runCheck(todo, "chưa kiểm") }),
          btn("Kiểm lại " + shown.length + " profile đang hiện", "btn btn-secondary", { disabled: !shown.length || busy, onclick: () => runCheck(shown, "đang hiện") }),
          el("span", { class: "cv-muted", text: "Cột Kênh YouTube là kết quả lượt kiểm gần nhất, không tự cập nhật." })]));
-    const rows = shown.slice(0, 300).map((p) => (st.editId === p.id ? rowEdit(p) : rowView(p, free, busy)));
+    box.append(el("div", { class: "aic-inline pfm-chkbar" },
+      el("label", { class: "pxm-toggle" }, el("input", { type: "checkbox", checked: st.auto.on, onchange: (e) => setAuto(e.target.checked, st.auto.hour) }), el("span", { text: "Tự kiểm kênh mỗi ngày lúc" })),
+      el("select", { class: "pfm-inp pfm-hour", "aria-label": "Giờ tự kiểm kênh", onchange: (e) => setAuto(st.auto.on, e.target.value) },
+        Array.from({ length: 24 }, (_, h) => el("option", { value: String(h), text: h + " giờ", selected: h === st.auto.hour }))),
+      el("span", { class: "cv-muted", text: "Chỉ kiểm profile chưa ghi Có kênh. Chọn giờ bạn không dùng GPM: profile đang mở tay sẽ bị đóng. App phải đang mở vào giờ đó; trễ quá 3 tiếng thì bỏ qua hôm ấy." })));
+    const rows = shown.slice(0, 300).flatMap((p) => (st.editId === p.id ? [rowEdit(p)] : st.addId === p.id ? [rowView(p, free, busy), rowAdd(p)] : [rowView(p, free, busy)]));
     box.append(el("div", { class: "cv-table-wrap" }, el("table", { class: "cv-table onb-table pfm-table" },
       el("thead", {}, el("tr", {}, el("th", { text: "Profile" }), el("th", { text: "Nhóm" }), el("th", { text: "Kênh trong app" }), el("th", { text: "Kênh YouTube" }), el("th", { text: "Proxy" }), el("th", { text: "Ghi chú" }), el("th", { text: "Thao tác" }))),
       el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: "7", class: "cv-muted", text: all.length ? "Không có profile nào khớp bộ lọc." : "GPM Login chưa có profile nào." }))))));

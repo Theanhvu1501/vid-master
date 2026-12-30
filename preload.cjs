@@ -237,6 +237,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     proxyProfiles: () => ipcRenderer.invoke("shared:proxy-profiles"),
     channelCheck: (profileIds) => ipcRenderer.invoke("shared:channel-check", { profileIds }),
     channelCheckStop: () => ipcRenderer.invoke("shared:channel-check-stop"),
+    channelCheckAutoSet: (on, hour) => ipcRenderer.invoke("shared:channel-check-auto-set", { on, hour }),
+    profileAddChannel: (profileId, templateChannelId, enable) => ipcRenderer.invoke("shared:profile-add-channel", { profileId, templateChannelId, enable }),
     onChannelCheck: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("shared:channel-check-event", h); return () => ipcRenderer.removeListener("shared:channel-check-event", h); },
     profileUpdate: (profileId, patch) => ipcRenderer.invoke("shared:profile-update", { profileId, ...(patch || {}) }),
     proxyApplyProfile: (profileId, proxyId) => ipcRenderer.invoke("shared:proxy-apply-profile", { profileId, proxyId }),

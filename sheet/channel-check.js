@@ -86,3 +86,26 @@ export async function runChannelCheck({ profiles, gpmHost, deps, onProgress, sig
   }
   return { results, stopped: false };
 }
+
+const pad2 = (n) => String(n).padStart(2, "0");
+/** Ngày theo giờ máy, dạng 2026-12-31. */
+export const localDay = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+
+/**
+ * Lịch tự kiểm kênh: mỗi ngày một lượt, chỉ trong `windowHours` giờ kể từ `hour` (qua khỏi khung đó thì bỏ ngày ấy,
+ * để không đóng ngang profile người dùng đang mở tay vào giờ làm việc). Chỉ kiểm profile CHƯA ghi "có kênh" và chưa kiểm trong `recentMs` gần đây.
+ * @returns {{ run:boolean, day:string, due:string[] }} run=false: chưa tới giờ / hôm nay chạy rồi
+ */
+export function planAutoCheck({ profiles, checks, now, hour = 4, lastDay = "", windowHours = 3, recentMs = 20 * 3600000 } = {}) {
+  const day = localDay(now), h = new Date(now).getHours(), start = ((Number(hour) % 24) + 24) % 24;
+  const inWindow = ((h - start + 24) % 24) < windowHours;
+  if (!inWindow || lastDay === day) return { run: false, day, due: [] };
+  const due = [];
+  for (const p of profiles || []) {
+    const id = String(p.id), c = (checks || {})[id];
+    if (c && c.status === "has") continue;
+    if (c && c.checkedAt && now - c.checkedAt < recentMs) continue;
+    due.push(id);
+  }
+  return { run: true, day, due };
+}

@@ -284,3 +284,4 @@ html[data-theme="light"] .pfm-stat { background: #fff; }
 .asc-composer .asc-input, .asc-composer .asc-input:focus { background: transparent !important; border: 0 !important; box-shadow: none !important; outline: none !important; }
 
 .pfm-chkbar { margin: 4px 0 12px; flex-wrap: wrap; }
+.pfm-addrow { flex-wrap: wrap; gap: 12px; padding: 6px 0; } .pfm-addlbl { display: inline-flex; align-items: center; gap: 8px; } .pfm-hour { width: auto; }

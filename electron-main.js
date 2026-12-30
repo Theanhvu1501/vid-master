@@ -2894,6 +2894,8 @@ app.whenReady().then(() => setTimeout(() => {
     const file = path.join(app.isPackaged ? app.getPath("userData") : process.cwd(), ".channel-nurture", "settings.json");
     if (fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8")).autoRun === true) lazyIpc.ensure("nurture").catch((e) => console.error("[nurture] không nạp được:", e && e.message));
   } catch { /* file hỏng: mở tab Nuôi kênh sẽ báo */ }
+  // Quản lý profile: đang bật "Tự kiểm kênh mỗi ngày" thì nạp nhóm shared để bộ hẹn giờ của nó chạy mà không cần mở trang.
+  try { if (loadSheetSettings().channelCheckAuto === true) lazyIpc.ensure("shared").catch((e) => console.error("[kiểm kênh] không nạp được:", e && e.message)); } catch { /* bỏ qua */ }
 }, 20000));
 
 // IPC Handlers

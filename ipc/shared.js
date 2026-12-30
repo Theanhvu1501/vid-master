@@ -10,7 +10,10 @@ import { searchPhotos } from "../sheet/channel-art.js";
 import { safeStorage, BrowserWindow } from "electron";
 import { connectProfile, closeProfile } from "../sheet/gpm-client.js";
 import { withGpmProfileLock } from "../sheet/gpm-lock.js";
-import { runChannelCheck } from "../sheet/channel-check.js";
+import { runChannelCheck, planAutoCheck } from "../sheet/channel-check.js";
+import { buildProfileChannel } from "../sheet/profile-channel.js";
+import { ensureChannelFolders } from "../sheet/channel-folders.js";
+import * as nurtureStore from "../sheet/nurture-store.js";
 import { loadChannelChecks, saveChannelCheck } from "../sheet/channel-check-store.js";
 import { createProxyPool, buildOverview, buildProfileRows, alertCounts } from "../sheet/proxy-pool.js";
 import { addrOfProxy } from "../sheet/proxy-sync.js";
@@ -60,8 +63,13 @@ export function register(ctx) {
       const host = gpmHostOf(loadSheetSettings().gpmHost);
       const profiles = (await listGpmProfilesFull(host)).filter((p) => want.has(String(p.id))).map((p) => ({ id: String(p.id), name: p.name || String(p.id) }));
       if (!profiles.length) return { ok: false, error: "Không thấy các profile này trong GPM Login." };
+      startCheck(profiles, host, false);
+      return { ok: true, state: chkPublic() };
+    } catch (err) { return fail(err); }
+  });
+  function startCheck(profiles, host, auto) {
       const abort = new AbortController();
-      chk = { abort, index: 0, total: profiles.length, name: "", done: { has: 0, none: 0, loggedout: 0, unknown: 0, error: 0 } };
+      chk = { abort, auto, index: 0, total: profiles.length, name: "", done: { has: 0, none: 0, loggedout: 0, unknown: 0, error: 0 } };
       const run = chk;
       runChannelCheck({ profiles, gpmHost: host, signal: abort.signal,
         deps: { connectProfile, closeProfile, withProfileLock: withGpmProfileLock, save: saveChannelCheck },
@@ -71,9 +79,61 @@ export function register(ctx) {
           chkSend({ ...e, state: chkPublic() });
         } })
         .catch((err) => ({ results: [], stopped: false, error: String(err?.message || err).split("\n")[0] }))
-        .then((out) => { const done = run.done; chk = null; chkSend({ type: "finished", stopped: !!out.stopped, error: out.error || "", done, state: chkPublic() }); });
-      return { ok: true, state: chkPublic() };
+        .then((out) => {
+          const done = run.done; chk = null;
+          if (auto) console.log(`[kiểm kênh] Lượt tự kiểm xong: ${done.has} có kênh, ${done.none} chưa có kênh, ${done.loggedout} đã đăng xuất, ${done.unknown} không rõ, ${done.error} không mở được.`);
+          chkSend({ type: "finished", auto, stopped: !!out.stopped, error: out.error || "", done, state: chkPublic() });
+        });
+  }
+
+  // Tự kiểm kênh mỗi ngày một lượt vào giờ vắng (mặc định tắt). Chỉ profile chưa ghi "có kênh"; xem planAutoCheck.
+  const autoCfg = () => { const s = loadSheetSettings(); const h = Math.round(Number(s.channelCheckHour)); return { on: s.channelCheckAuto === true, hour: Number.isFinite(h) && h >= 0 && h <= 23 ? h : 4, lastDay: String(s.channelCheckLastDay || "") }; };
+  async function autoCheckTick() {
+    try {
+      const cfg = autoCfg();
+      if (!cfg.on || chk) return;
+      const peek = planAutoCheck({ profiles: [], checks: {}, now: Date.now(), hour: cfg.hour, lastDay: cfg.lastDay });
+      if (!peek.run) return;
+      const host = gpmHostOf(loadSheetSettings().gpmHost);
+      const gpm = await listGpmProfilesFull(host);   // GPM chưa mở thì ném lỗi -> thử lại ở nhịp sau, chưa tính là đã chạy hôm nay
+      const plan = planAutoCheck({ profiles: gpm, checks: loadChannelChecks(), now: Date.now(), hour: cfg.hour, lastDay: cfg.lastDay });
+      saveSheetSettings({ ...loadSheetSettings(), channelCheckLastDay: plan.day });
+      const due = new Set(plan.due), profiles = gpm.filter((p) => due.has(String(p.id))).map((p) => ({ id: String(p.id), name: p.name || String(p.id) }));
+      if (!profiles.length) { console.log("[kiểm kênh] Tới giờ tự kiểm: không có profile nào cần kiểm."); return; }
+      console.log(`[kiểm kênh] Tới giờ tự kiểm: ${profiles.length} profile chưa ghi có kênh.`);
+      startCheck(profiles, host, true);
+      chkSend({ type: "auto-start", state: chkPublic() });
+    } catch (e) { console.error("[kiểm kênh] Lượt tự kiểm chưa chạy được:", String(e?.message || e).split("\n")[0]); }
+  }
+  setTimeout(autoCheckTick, 30000);
+  setInterval(autoCheckTick, 5 * 60000);
+  if (autoCfg().on) console.log(`[kiểm kênh] Tự kiểm kênh mỗi ngày đang bật, khoảng ${autoCfg().hour} giờ.`);
+
+  ipcMain.handle("shared:channel-check-auto-set", async (_e, { on, hour } = {}) => {
+    try {
+      const h = Math.round(Number(hour)), cur = loadSheetSettings();
+      saveSheetSettings({ ...cur, channelCheckAuto: !!on, channelCheckHour: Number.isFinite(h) && h >= 0 && h <= 23 ? h : autoCfg().hour });
+      return { ok: true, auto: autoCfg() };
     } catch (err) { return fail(err); }
+  });
+
+  // Thêm một profile đã có kênh YouTube vào danh sách Kênh: sao cấu hình kênh mẫu, gắn profile + link kênh.
+  ipcMain.handle("shared:profile-add-channel", async (_e, { profileId, templateChannelId, enable } = {}) => {
+    try {
+      if (!webConfigured()) return { ok: false, error: "Chưa đăng nhập tài khoản app." };
+      const pid = String(profileId || "");
+      const r = await webStore().listChannelConfigs();
+      const np = nurtureStore.loadProfiles().find((p) => String(p.gpmProfileId) === pid);
+      const src = np && np.source && Array.isArray(np.source.channels) ? String(np.source.channels[0] || "") : "";
+      const handle = (/@([\w.-]+)/.exec(src) || [])[1] || "";
+      const built = buildProfileChannel({ channels: (r && r.channels) || [], templateChannelId, profileId: pid, profileName: np && np.name, check: loadChannelChecks()[pid], sourceHandle: handle, enable: !!enable });
+      if (!built.ok) return built;
+      const created = await webStore().createChannelConfig(built.body);
+      chanCache = { at: 0, list: [] };
+      const fo = ensureChannelFolders(loadSheetSettings().channelsRoot, built.name);
+      try { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("channels:changed"); } catch { /* bỏ qua */ }
+      return { ok: true, name: built.name, template: built.template, id: created && created.id, enabled: built.enabled, folder: fo.ok ? fo.dir : "", folderError: fo.ok ? "" : fo.error };
+    } catch (err) { return { ok: false, error: String(err?.message || err).split("\n")[0] }; }
   });
   ipcMain.handle("shared:channel-check-stop", async () => { try { if (chk) chk.abort.abort(); return { ok: true }; } catch (err) { return fail(err); } });
 
@@ -150,7 +210,7 @@ export function register(ctx) {
       // Thêm nhóm, ghi chú, bản Chrome cho trang Quản lý profile (buildProfileRows chỉ lo phần proxy).
       const extra = new Map(profiles.map((p) => [String(p.id), p]));
       const rows = buildProfileRows(profiles, ov, chans, addrOfProxy).map((r) => { const p = extra.get(r.id) || {}; return { ...r, groupId: p.groupId == null ? "" : String(p.groupId), note: p.note || "", browserVersion: p.browserVersion || "", yt: checks[r.id] || null }; });
-      return { ok: true, gpmError, channelCheck: chkPublic(), groups: groups.map((g) => ({ id: String(g.id), name: String(g.name || g.id) })), profiles: rows, ...(await state()) };
+      return { ok: true, gpmError, channelCheck: chkPublic(), channelCheckAuto: autoCfg(), groups: groups.map((g) => ({ id: String(g.id), name: String(g.name || g.id) })), profiles: rows, ...(await state()) };
     } catch (err) { return fail(err); }
   });
 
