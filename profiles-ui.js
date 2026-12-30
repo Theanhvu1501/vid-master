@@ -2,6 +2,7 @@
  * Trang "Quản lý profile" (menu Profile) — mọi profile GPM ở một chỗ:
  *   - xem tên, nhóm, ghi chú, kênh đang gắn, proxy đang dùng kèm tình trạng và hạn;
  *   - sửa tên / nhóm / ghi chú: ghi thẳng vào GPM Login;
+ *   - kiểm profile nào đã có kênh YouTube (mở Studio xem, chỉ đọc), kết quả lưu lại thành cột "Kênh YouTube";
  *   - thay proxy bằng một proxy trong kho (menu Proxy): đổi luôn trong GPM Login.
  * Pattern giống proxy-pool-ui.js: window.ProfilesUI.mount(root) -> { reload() }. Không innerHTML với dữ liệu ngoài.
  */
@@ -36,7 +37,8 @@
   const st = {
     root: null, loading: true, error: "", gpmError: "", busy: "",
     profiles: [], groups: [], pool: [],
-    query: "", group: "", onlyBad: false,
+    query: "", group: "", onlyBad: false, yt: "",
+    check: { running: false }, ytErrors: {},
     editId: "", draft: null, editError: "",
   };
 
@@ -50,7 +52,7 @@
   async function load() {
     st.loading = true; st.editId = ""; render();
     const r = await API().shared.proxyProfiles().catch((e) => ({ ok: false, error: cleanError(e) }));
-    if (r && r.ok) { st.profiles = r.profiles || []; st.groups = r.groups || []; st.pool = r.proxies || []; st.gpmError = r.gpmError || ""; st.error = ""; }
+    if (r && r.ok) { st.profiles = r.profiles || []; st.groups = r.groups || []; st.pool = r.proxies || []; st.gpmError = r.gpmError || ""; st.error = ""; st.check = r.channelCheck || { running: false }; }
     else st.error = (r && r.error) || "Không đọc được danh sách profile";
     st.loading = false; render();
   }
@@ -78,6 +80,49 @@
     else { st.error = (r && r.error) || "Không đổi được proxy"; render(); }
   }
 
+  // ---- Kênh YouTube của profile (kết quả lượt kiểm gần nhất)
+  const YT = { has: ["Có kênh", "ok"], none: ["Chưa có kênh", "warn"], loggedout: ["Đã đăng xuất", "bad"], unknown: ["Không rõ", ""] };
+  const ytKey = (p) => (p.yt ? p.yt.status : "unchecked");
+  const fmtChecked = (ms) => { const d = new Date(ms); return Number.isFinite(d.getTime()) && ms ? "kiểm " + d.toLocaleDateString("vi-VN") : ""; };
+  function ytCell(p) {
+    const err = st.ytErrors[p.id], out = [];
+    if (st.check.running && st.check.name === p.name) out.push(el("span", { class: "pxm-badge", text: "Đang kiểm…" }));
+    else if (!p.yt) out.push(el("span", { class: "cv-muted", text: "chưa kiểm" }));
+    else {
+      const b = YT[p.yt.status] || YT.unknown;
+      out.push(el("span", { class: "pxm-badge " + b[1], text: b[0], title: p.yt.status === "none" ? "Tài khoản đã đăng nhập nhưng chưa tạo kênh YouTube." : p.yt.status === "loggedout" ? "Mở profile trong GPM và đăng nhập Google lại." : p.yt.status === "unknown" ? "Studio không mở được (proxy hỏng hoặc trang lạ). Thử kiểm lại." : "" }));
+      const sub = [p.yt.channelName, fmtChecked(p.yt.checkedAt)].filter(Boolean).join(" · ");
+      if (sub) out.push(el("div", { class: "cv-muted pfm-id", text: sub, title: p.yt.channelId ? "youtube.com/channel/" + p.yt.channelId : "" }));
+    }
+    if (err) out.push(el("div", { class: "cv-muted onb-err", text: "Lượt kiểm vừa rồi lỗi: " + err, title: err }));
+    return out;
+  }
+  async function runCheck(list, what) {
+    if (!list.length || st.check.running) return;
+    const q = "Kiểm kênh YouTube của " + (list.length === 1 ? "profile " + list[0].name : list.length + " profile " + what) + "?\n\n"
+      + "App mở lần lượt từng profile, vào YouTube Studio xem đã có kênh chưa rồi đóng lại. Chỉ xem, không bấm hay tạo gì. Mỗi profile mất khoảng nửa phút. "
+      + "Profile nào đang mở sẵn trong GPM sẽ bị đóng rồi mở lại; profile đang chạy việc khác của app thì được bỏ qua.";
+    if (!(await ask(q))) return;
+    st.ytErrors = {};
+    const r = await API().shared.channelCheck(list.map((p) => p.id)).catch((e) => ({ ok: false, error: cleanError(e) }));
+    if (r && r.ok) st.check = r.state; else toast((r && r.error) || "Không bắt đầu kiểm được", "error");
+    render();
+  }
+  function onCheckEvent(e) {
+    if (!e) return;
+    st.check = e.state || { running: false };
+    if (e.type === "checked" && e.result) {
+      const p = st.profiles.find((x) => x.id === e.profileId);
+      if (e.result.status === "error") st.ytErrors[e.profileId] = e.result.error || "không mở được profile";
+      else if (p) p.yt = { status: e.result.status, channelId: e.result.channelId, channelName: e.result.channelName, checkedAt: e.result.checkedAt };
+    }
+    if (e.type === "finished") {
+      const d = e.done || {}, bits = [d.has ? d.has + " có kênh" : "", d.none ? d.none + " chưa có kênh" : "", d.loggedout ? d.loggedout + " đã đăng xuất" : "", d.unknown ? d.unknown + " không rõ" : "", d.error ? d.error + " không mở được" : ""].filter(Boolean);
+      toast(e.error ? "Kiểm kênh dừng vì lỗi: " + e.error : (e.stopped ? "Đã dừng kiểm kênh. " : "Kiểm kênh xong: ") + (bits.join(", ") || "chưa kiểm được profile nào") + ".", e.error || d.error ? "warning" : "success");
+    }
+    if (st.root && st.root.isConnected && !st.loading && !st.editId) render();
+  }
+
   function proxyCell(p) {
     if (!p.addr) return el("span", { class: "pxm-badge warn", text: "Chưa có proxy" });
     const s = STATUS[p.status] || STATUS.unknown;
@@ -93,10 +138,12 @@
       el("td", {}, el("div", { class: "onb-main", text: p.name }), el("div", { class: "cv-muted pfm-id", text: p.id, title: "Profile ID" })),
       el("td", { text: groupName(p.groupId) }),
       el("td", {}, p.channel ? el("span", { text: p.channel }) : el("span", { class: "cv-muted", text: "chưa gắn kênh" })),
+      el("td", {}, ytCell(p)),
       el("td", {}, proxyCell(p)),
       el("td", {}, p.note ? el("span", { class: "pfm-note", text: p.note, title: p.note }) : el("span", { class: "cv-muted", text: "—" })),
       el("td", {}, el("div", { class: "onb-acts" },
         btn("Sửa", "btn btn-secondary aic-mini", { disabled: busy, "aria-label": "Sửa profile " + p.name, onclick: () => startEdit(p) }),
+        btn(p.yt ? "Kiểm lại kênh" : "Kiểm kênh", "btn btn-secondary aic-mini", { disabled: busy || st.check.running, "aria-label": "Kiểm kênh YouTube của profile " + p.name, onclick: () => runCheck([p], "") }),
         el("select", { class: "pxm-pick pxm-pick-wide", disabled: busy || !free.length, "aria-label": "Thay proxy cho profile " + p.name, title: free.length ? "" : "Kho không còn proxy trống. Thêm proxy ở menu Proxy.",
           onchange: (e) => { const v = e.target.value; e.target.value = ""; if (!v) return; const hit = free.find((x) => x.id === v); changeProxy(p, v === "auto" ? "" : v, hit ? "proxy " + hit.addr : ""); } },
           el("option", { value: "", text: free.length ? "Thay proxy…" : "Kho hết proxy trống" }),
@@ -113,6 +160,7 @@
       el("td", {}, groups.length ? el("select", { class: "pfm-inp", disabled: saving, "aria-label": "Nhóm", onchange: (e) => { d.groupId = e.target.value; } },
         groups.map((g) => el("option", { value: g.id, text: g.name, selected: g.id === String(d.groupId) }))) : el("span", { class: "cv-muted", text: groupName(p.groupId) })),
       el("td", {}, p.channel ? el("span", { text: p.channel }) : el("span", { class: "cv-muted", text: "chưa gắn kênh" })),
+      el("td", {}, ytCell(p)),
       el("td", {}, proxyCell(p)),
       el("td", {}, el("input", { type: "text", class: "pfm-inp", value: d.note, maxlength: "500", disabled: saving, placeholder: "Ghi chú", "aria-label": "Ghi chú",
         oninput: (e) => { d.note = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter") saveEdit(p); if (e.key === "Escape") { st.editId = ""; render(); } } })),
@@ -138,10 +186,14 @@
           btn("Mở Cài đặt chung", "btn btn-secondary", { onclick: () => { if (typeof window.openSharedSettings === "function") window.openSharedSettings(); } }))));
       root.replaceChildren(wrap); return;
     }
+    const ytMatch = (p, v) => (v === "free" ? ytKey(p) === "has" && !p.channel : ytKey(p) === v);
     const all = st.profiles, busy = !!st.busy, free = freeList(), bad = all.filter(isBad).length;
     const stat = (n, label, cls) => el("div", { class: "pfm-stat " + (cls || "") }, el("b", { text: String(n) }), el("span", { text: label }));
     wrap.append(el("div", { class: "pfm-stats" },
-      stat(all.length, "profile"), stat(all.filter((p) => p.channel).length, "đã gắn kênh"),
+      stat(all.length, "profile"), stat(all.filter((p) => p.channel).length, "đã gắn kênh trong app"),
+      stat(all.filter((p) => ytKey(p) === "has").length, "có kênh YouTube"),
+      stat(all.filter((p) => ytKey(p) === "none").length, "chưa có kênh YouTube", all.some((p) => ytKey(p) === "none") ? "warn" : ""),
+      stat(all.filter((p) => ytKey(p) === "loggedout").length, "đã đăng xuất", all.some((p) => ytKey(p) === "loggedout") ? "bad" : ""),
       stat(all.filter((p) => !p.addr).length, "chưa có proxy", all.some((p) => !p.addr) ? "warn" : ""),
       stat(all.filter((p) => p.status === "expired" || p.status === "dead" || p.status === "soon").length, "proxy hết hạn, sắp hết hoặc chết", all.some((p) => p.status === "expired" || p.status === "dead") ? "bad" : ""),
       el("div", { class: "pfm-stat pfm-stat-link" }, el("b", { text: String(free.length) }), el("span", { text: "proxy trống trong kho" }),
@@ -154,20 +206,36 @@
         oninput: (e) => { st.query = e.target.value; const pos = e.target.selectionStart; render(); const n = st.root.querySelector(".pfm-search"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } } }),
       el("select", { class: "pfm-inp pfm-group", "aria-label": "Lọc theo nhóm", onchange: (e) => { st.group = e.target.value; render(); } },
         el("option", { value: "", text: "Tất cả nhóm" }), usedGroups.map((g) => el("option", { value: "g:" + g, text: groupName(g), selected: st.group === "g:" + g }))),
+      el("select", { class: "pfm-inp pfm-group", "aria-label": "Lọc theo kênh YouTube", onchange: (e) => { st.yt = e.target.value; render(); } },
+        [["", "Kênh YouTube: tất cả"], ["has", "Có kênh"], ["free", "Có kênh, chưa gắn vào app"], ["none", "Chưa có kênh"], ["loggedout", "Đã đăng xuất"], ["unknown", "Không rõ"], ["unchecked", "Chưa kiểm"]]
+          .map(([v, t]) => el("option", { value: v, text: t + (v ? " (" + all.filter((p) => ytMatch(p, v)).length + ")" : ""), selected: st.yt === v }))),
       el("label", { class: "pxm-toggle" }, el("input", { type: "checkbox", checked: st.onlyBad, onchange: (e) => { st.onlyBad = e.target.checked; render(); } }), el("span", { text: "Chỉ hiện profile cần xem lại proxy (" + bad + ")" }))));
     const q = st.query.trim().toLowerCase();
-    const shown = all.filter((p) => (!st.onlyBad || isBad(p)) && (!st.group || "g:" + p.groupId === st.group)
+    const shown = all.filter((p) => (!st.onlyBad || isBad(p)) && (!st.yt || ytMatch(p, st.yt)) && (!st.group || "g:" + p.groupId === st.group)
       && (!q || [p.name, p.id, p.channel, p.addr, p.note].join(" ").toLowerCase().includes(q)));
+    // Thanh kiểm kênh YouTube: kiểm các profile chưa kiểm, hoặc kiểm lại những profile đang hiện theo bộ lọc.
+    const todo = shown.filter((p) => !p.yt), c = st.check;
+    box.append(el("div", { class: "aic-inline pfm-chkbar" }, c.running
+      ? [el("span", { class: "aic-status ok", text: "Đang kiểm kênh YouTube: profile " + (c.index || 1) + "/" + c.total + (c.name ? " (" + c.name + ")" : "") }),
+         btn("Dừng", "btn btn-danger aic-mini", { onclick: () => API().shared.channelCheckStop() })]
+      : [btn("Kiểm kênh YouTube cho " + todo.length + " profile chưa kiểm", todo.length ? "btn btn-primary" : "btn btn-secondary", { disabled: !todo.length || busy, onclick: () => runCheck(todo, "chưa kiểm") }),
+         btn("Kiểm lại " + shown.length + " profile đang hiện", "btn btn-secondary", { disabled: !shown.length || busy, onclick: () => runCheck(shown, "đang hiện") }),
+         el("span", { class: "cv-muted", text: "Cột Kênh YouTube là kết quả lượt kiểm gần nhất, không tự cập nhật." })]));
     const rows = shown.slice(0, 300).map((p) => (st.editId === p.id ? rowEdit(p) : rowView(p, free, busy)));
     box.append(el("div", { class: "cv-table-wrap" }, el("table", { class: "cv-table onb-table pfm-table" },
-      el("thead", {}, el("tr", {}, el("th", { text: "Profile" }), el("th", { text: "Nhóm" }), el("th", { text: "Kênh" }), el("th", { text: "Proxy" }), el("th", { text: "Ghi chú" }), el("th", { text: "Thao tác" }))),
-      el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: "6", class: "cv-muted", text: all.length ? "Không có profile nào khớp bộ lọc." : "GPM Login chưa có profile nào." }))))));
+      el("thead", {}, el("tr", {}, el("th", { text: "Profile" }), el("th", { text: "Nhóm" }), el("th", { text: "Kênh trong app" }), el("th", { text: "Kênh YouTube" }), el("th", { text: "Proxy" }), el("th", { text: "Ghi chú" }), el("th", { text: "Thao tác" }))),
+      el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: "7", class: "cv-muted", text: all.length ? "Không có profile nào khớp bộ lọc." : "GPM Login chưa có profile nào." }))))));
     box.append(el("p", { class: "hint", text: "Đang hiện " + Math.min(shown.length, 300) + " / " + all.length + " profile. Tình trạng proxy lấy theo kho proxy và hạn tra được của kênh; proxy chưa có trong kho thì app chưa biết hạn. Tạo profile mới ở menu Tạo & nuôi kênh, đăng nhập Gmail ở trang Tự đăng nhập." }));
     wrap.append(box);
     root.replaceChildren(wrap);
   }
 
-  function mount(root) { st.root = root; load(); return { reload: load }; }
+  let unsub = null;
+  function mount(root) {
+    st.root = root;
+    if (!unsub && API().shared.onChannelCheck) unsub = API().shared.onChannelCheck(onCheckEvent);
+    load(); return { reload: load };
+  }
   window.ProfilesUI = { mount };
   window.openProfiles = () => { const b = document.querySelector('.tab-button[data-tab="profiles"]'); if (b) b.click(); };
 })();

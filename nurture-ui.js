@@ -76,6 +76,7 @@
       st.comments = Array.isArray(r.comments) ? r.comments : [];
       st.auto = r.auto && typeof r.auto === "object" ? r.auto : null;
       st.health = r.health && typeof r.health === "object" ? r.health : null;
+      st.channelChecks = r.channelChecks && typeof r.channelChecks === "object" ? r.channelChecks : {};
       st.busy = !!r.running;
     } catch (e) {
       toast(cleanError(e), "error");
@@ -503,13 +504,19 @@
     for (const p of shown) {
       const pid = String(p.profileId || p.id), info = rowInfo(pid);
       const gObj = st.groups.find((g) => String(g.id || g) === String(p.groupId));
+      // Kết quả kiểm kênh YouTube gần nhất (làm ở trang Quản lý profile): có kênh / chưa có kênh / đã đăng xuất.
+      const ytLabel = (id) => {
+        const c = (st.channelChecks || {})[id]; if (!c || c.status === "unknown") return null;
+        const t = c.status === "has" ? "có kênh" + (c.channelName ? ": " + c.channelName : "") : c.status === "none" ? "chưa có kênh YouTube" : "đã đăng xuất (lần kiểm kênh gần nhất)";
+        return el("div", { class: "nn-muted" + (c.status === "has" ? "" : " nn-bad"), title: "Kết quả kiểm kênh ngày " + new Date(c.checkedAt).toLocaleDateString("vi-VN") + ". Kiểm lại ở Profile > Quản lý profile.", text: t });
+      };
       const cb = el("input", { type: "checkbox", checked: st.selected.has(pid), "aria-label": "Chọn chạy " + toText(p.name || pid),
         onclick: (e) => { e.stopPropagation(); if (e.target.checked) st.selected.add(pid); else st.selected.delete(pid); render(); } });
       const srcBits = [info.nCh && info.nCh + " kênh", info.nKw && info.nKw + " từ khóa", info.nVid && info.nVid + " video"].filter(Boolean);
       const r = info.run;
       const tr = el("tr", { class: (st.curGpmId === pid ? "nn-current " : "") + (st.selected.has(pid) ? "nn-picked" : "") },
         el("td", { class: "nn-col-check" }, cb),
-        el("td", {}, el("div", { class: "nn-name", text: toText(p.name || pid) }), el("div", { class: "nn-muted", text: gObj ? toText(gObj.name) : "" })),
+        el("td", {}, el("div", { class: "nn-name", text: toText(p.name || pid) }), el("div", { class: "nn-muted", text: gObj ? toText(gObj.name) : "" }), ytLabel(pid)),
         el("td", {}, info.hasSource ? el("span", { title: info.fromGroup ? "Nguồn lấy từ nguồn mặc định của nhóm. Bấm Sửa nguồn để đặt nguồn riêng cho profile này." : "", text: srcBits.join(" · ") + (info.fromGroup ? " · theo nhóm" : "") }) : el("span", { class: "pxm-badge warn", text: "Chưa có nguồn" })),
         el("td", {}, isMissingProxy(p) ? el("span", { class: "pxm-badge warn", title: "Profile này chưa gắn proxy trong GPM", text: "Chưa có proxy" }) : el("span", { class: "nn-muted", text: "có" })),
         el("td", {}, info.lastAt

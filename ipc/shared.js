@@ -7,7 +7,11 @@ import * as shared from "../sheet/shared-settings.js";
 import * as trendApi from "../sheet/trend-api.js";
 import { testGpmConnection, listGpmProfilesFull, updateGpmProfileProxy, updateGpmProfile, listGpmGroups } from "../sheet/gpm-client.js";
 import { searchPhotos } from "../sheet/channel-art.js";
-import { safeStorage } from "electron";
+import { safeStorage, BrowserWindow } from "electron";
+import { connectProfile, closeProfile } from "../sheet/gpm-client.js";
+import { withGpmProfileLock } from "../sheet/gpm-lock.js";
+import { runChannelCheck } from "../sheet/channel-check.js";
+import { loadChannelChecks, saveChannelCheck } from "../sheet/channel-check-store.js";
 import { createProxyPool, buildOverview, buildProfileRows, alertCounts } from "../sheet/proxy-pool.js";
 import { addrOfProxy } from "../sheet/proxy-sync.js";
 import { createManualStore, applyManualProxy } from "../sheet/channel-manual.js";
@@ -42,6 +46,36 @@ export function register(ctx) {
   const alertOn = () => loadSheetSettings().proxyAlert !== false;
   const state = async () => { const chans = await channelProxies(); const ov = buildOverview(pool.publicList(), chans); return { ...ov, alerts: alertCounts(ov), proxyAlert: alertOn(), channels: chans.map((c) => ({ id: c.id, name: c.name, hasGpm: !!c.gpmProfileId, gpmProfileId: c.gpmProfileId || "" })), ...rest() }; };
   const rest = () => ({ canEncrypt: pool.canEncrypt(), youtube: shared.publicState(), stock: shared.publicStockState(), gpmHost: gpmHostOf(loadSheetSettings().gpmHost), useGpu: !!loadSheetSettings().useGPU, gpuCodec: String(loadSheetSettings().gpuVideoCodec || "") });
+
+  // Kiểm "profile đã có kênh YouTube chưa": mỗi lúc một lượt, chạy nền, tiến độ đi qua sự kiện shared:channel-check-event.
+  let chk = null;   // { abort, index, total, name, done:{has,none,loggedout,unknown,error} }
+  const chkPublic = () => (chk ? { running: true, index: chk.index, total: chk.total, name: chk.name, done: chk.done } : { running: false });
+  const chkSend = (payload) => { try { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("shared:channel-check-event", payload); } catch { /* cửa sổ đã đóng */ } };
+
+  ipcMain.handle("shared:channel-check", async (_e, { profileIds } = {}) => {
+    try {
+      if (chk) return { ok: false, error: "Đang kiểm kênh, chờ xong hoặc bấm Dừng." };
+      const want = new Set((Array.isArray(profileIds) ? profileIds : []).map(String));
+      if (!want.size) return { ok: false, error: "Chưa chọn profile nào." };
+      const host = gpmHostOf(loadSheetSettings().gpmHost);
+      const profiles = (await listGpmProfilesFull(host)).filter((p) => want.has(String(p.id))).map((p) => ({ id: String(p.id), name: p.name || String(p.id) }));
+      if (!profiles.length) return { ok: false, error: "Không thấy các profile này trong GPM Login." };
+      const abort = new AbortController();
+      chk = { abort, index: 0, total: profiles.length, name: "", done: { has: 0, none: 0, loggedout: 0, unknown: 0, error: 0 } };
+      const run = chk;
+      runChannelCheck({ profiles, gpmHost: host, signal: abort.signal,
+        deps: { connectProfile, closeProfile, withProfileLock: withGpmProfileLock, save: saveChannelCheck },
+        onProgress: (e) => {
+          run.index = e.index; run.name = e.name;
+          if (e.type === "checked") run.done[e.result.status] = (run.done[e.result.status] || 0) + 1;
+          chkSend({ ...e, state: chkPublic() });
+        } })
+        .catch((err) => ({ results: [], stopped: false, error: String(err?.message || err).split("\n")[0] }))
+        .then((out) => { const done = run.done; chk = null; chkSend({ type: "finished", stopped: !!out.stopped, error: out.error || "", done, state: chkPublic() }); });
+      return { ok: true, state: chkPublic() };
+    } catch (err) { return fail(err); }
+  });
+  ipcMain.handle("shared:channel-check-stop", async () => { try { if (chk) chk.abort.abort(); return { ok: true }; } catch (err) { return fail(err); } });
 
   ipcMain.handle("shared:get", async () => { try { return { ok: true, ...(await state()) }; } catch (err) { return fail(err); } });
 
@@ -112,10 +146,11 @@ export function register(ctx) {
       let profiles = [], gpmError = "", groups = [];
       try { profiles = await listGpmProfilesFull(host); groups = await listGpmGroups(host); }
       catch (e) { gpmError = String(e?.message || e).split("\n")[0]; }
+      const checks = loadChannelChecks();
       // Thêm nhóm, ghi chú, bản Chrome cho trang Quản lý profile (buildProfileRows chỉ lo phần proxy).
       const extra = new Map(profiles.map((p) => [String(p.id), p]));
-      const rows = buildProfileRows(profiles, ov, chans, addrOfProxy).map((r) => { const p = extra.get(r.id) || {}; return { ...r, groupId: p.groupId == null ? "" : String(p.groupId), note: p.note || "", browserVersion: p.browserVersion || "" }; });
-      return { ok: true, gpmError, groups: groups.map((g) => ({ id: String(g.id), name: String(g.name || g.id) })), profiles: rows, ...(await state()) };
+      const rows = buildProfileRows(profiles, ov, chans, addrOfProxy).map((r) => { const p = extra.get(r.id) || {}; return { ...r, groupId: p.groupId == null ? "" : String(p.groupId), note: p.note || "", browserVersion: p.browserVersion || "", yt: checks[r.id] || null }; });
+      return { ok: true, gpmError, channelCheck: chkPublic(), groups: groups.map((g) => ({ id: String(g.id), name: String(g.name || g.id) })), profiles: rows, ...(await state()) };
     } catch (err) { return fail(err); }
   });
 

@@ -282,3 +282,5 @@ html[data-theme="light"] .pfm-stat { background: #fff; }
 .asc-panel .asc-wrap { background: var(--bg-secondary); }
 @media (prefers-reduced-motion: reduce) { .asc-chip svg, .asc-composer, .asc-send { transition: none; } }
 .asc-composer .asc-input, .asc-composer .asc-input:focus { background: transparent !important; border: 0 !important; box-shadow: none !important; outline: none !important; }
+
+.pfm-chkbar { margin: 4px 0 12px; flex-wrap: wrap; }

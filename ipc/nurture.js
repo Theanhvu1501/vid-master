@@ -18,6 +18,7 @@ import { issuesOf, daySummary } from "../sheet/nurture-health.js";
 import { withGpmProfileLock, isGpmProfileBusy } from "../sheet/gpm-lock.js";
 import { planAuto } from "../sheet/nurture-schedule.js";
 import * as onboardStore from "../sheet/onboard-store.js";
+import { loadChannelChecks } from "../sheet/channel-check-store.js";
 
 export function register(ctx) {
   const { ipcMain, YTDLP_PATH } = ctx;
@@ -55,7 +56,7 @@ export function register(ctx) {
       const plan = await autoPlan();
       const auto = { excluded: plan.excluded, missing: plan.missing, gpmDown: plan.gpmDown, enabled: settings.autoRun, running: nurtureRunning && runningAuto, pausedUntil: autoPausedUntil > Date.now() ? autoPausedUntil : 0, eligible: plan.eligible, due: plan.due.length, next: plan.next, nextByGpm: plan.nextByGpm };
       const health = { issues: issuesOf(profiles), today: daySummary(nurtureStore.dailyRecord()), ai: nurtureStore.loadAiHealth() };
-      return { ok: true, settings, profiles, runs, comments, auto, health, running: nurtureRunning };
+      return { ok: true, settings, profiles, runs, comments, auto, health, channelChecks: loadChannelChecks(), running: nurtureRunning };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
     }
