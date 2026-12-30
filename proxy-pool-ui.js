@@ -38,6 +38,7 @@
     root: null, loading: true, error: "",
     proxies: [], others: [], channels: [], summary: null, alerts: null, alertOn: true, canEncrypt: true,
     draft: "", expDraft: "", filter: "all", busy: "", actError: "",
+    sel: new Set(), query: "", use: "", adding: false,
 };
 
   /** Câu tóm tắt cảnh báo: "1 hết hạn, 2 sắp hết hạn". Rỗng nếu không có gì. */
@@ -86,33 +87,26 @@ return r;
   const badge = (status, label) => { const s = STATUS[status] || STATUS.unknown; return el("span", { class: "pxm-badge " + s[1], text: label || s[0] }); };
   const freeList = () => (st.proxies || []).filter((p) => !p.assignedTo && !(p.channels || []).length && p.status !== "expired" && p.status !== "dead");
 
-  // ------------------------------------------------------------------ 1. Cảnh báo
-  function renderAlerts() {
-    const a = st.alerts, txt = alertText(a);
-    const box = el("div", { class: "card-section aic-card pxm-alert " + (txt ? "has" : "none") });
-    box.append(el("div", { class: "pxm-alert-line" },
-      el("span", { class: "pxm-badge " + (txt ? (a.expired || a.dead ? "bad" : "warn") : "ok"), text: txt ? a.total + " proxy cần để ý" : "Ổn" }),
-      el("span", { text: txt ? txt + "." : "Không có proxy nào hết hạn, sắp hết hạn hay kiểm tra thấy chết." })));
-    box.append(el("label", { class: "pxm-toggle" },
-      el("input", { type: "checkbox", checked: st.alertOn, disabled: !!st.busy, onchange: (e) => act("alert", () => API().shared.proxyAlertSet(e.target.checked)) }),
-      el("span", { text: "Báo cho tôi: hiện số đỏ cạnh mục Proxy trên menu và nhắc một lần mỗi khi mở app" })));
-    return box;
+  // Biểu tượng nét mảnh (SVG), không dùng ký tự hay emoji làm biểu tượng.
+  const ICONS = {
+    plus: "M12 5v14M5 12h14", search: "M21 21l-4.3-4.3M10.8 18a7.2 7.2 0 1 1 0-14.4 7.2 7.2 0 0 1 0 14.4z",
+    refresh: "M20 11a8 8 0 0 0-14.9-3M4 5v3.5h3.5M4 13a8 8 0 0 0 14.9 3M20 19v-3.5h-3.5", pulse: "M3 12h4l2.5-7 4 14 2.5-7H21",
+    trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6", cal: "M5 5h14v15H5zM5 9.5h14M9 3v4M15 3v4", users: "M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20M9.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM21 20v-1.5a4 4 0 0 0-3-3.8M15.5 4.2a3.5 3.5 0 0 1 0 6.6",
+  };
+  function icon(name, size) {
+    const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+    for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: size || 16, height: size || 16, fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+    path.setAttribute("d", ICONS[name]); svg.append(path); return svg;
   }
+  const tool = (ic, label, props) => el("button", Object.assign({ type: "button", class: "pfd-tool" }, props || {}), icon(ic), el("span", { text: label }));
+  const state = (status, label) => { const s = STATUS[status] || STATUS.unknown; return el("span", { class: "pfd-st " + s[1] }, el("i", { class: "pfx-dot", "aria-hidden": "true" }), label || s[0]); };
+  const dim = (text) => el("span", { class: "pfd-dim", text });
 
-  // ------------------------------------------------------------------ 2. Kho
   async function addProxies() {
-    if (!st.draft.trim()) return;
+    if (!st.draft.trim()) { st.actError = "Chưa dán proxy nào."; render(); return; }
     const r = await act("add", () => API().shared.proxyAdd(st.draft, st.expDraft),
       (x) => "Đã thêm " + x.added + " proxy" + (x.duplicates ? ", bỏ " + x.duplicates + " cái trùng" : "") + (x.errors && x.errors.length ? ", " + x.errors.length + " dòng không đọc được" : "") + ".", true);
-    if (r && r.ok) { st.draft = ""; render(); }
-  }
-  function statusCell(p) {
-    const kids = [badge(p.status)];
-    const c = p.check;
-    if (c && c.ok) kids.push(el("div", { class: "cv-muted", text: "IP " + c.ip + " · " + c.ms + " ms" }));
-    else if (c && c.ok === false) kids.push(el("div", { class: "cv-muted onb-err", text: c.error }));
-    else kids.push(el("div", { class: "cv-muted", text: "chưa kiểm tra kết nối" }));
-    return kids;
+    if (r && r.ok) { st.draft = ""; st.adding = false; render(); }
   }
   async function applyToChannel(channelId, proxyId, label) {
     const ch = (st.channels || []).find((c) => String(c.id) === String(channelId));
@@ -126,98 +120,137 @@ return r;
       return "Đã nạp " + a.addr + " vào kênh " + a.channel + (a.gpm ? " (đã đổi cả GPM profile)" : "") + (a.webError ? ". Chưa cập nhật được địa chỉ lên web: " + a.webError : ".");
     }, true);
   }
-  function renderPool() {
-    const list = st.proxies || [], busy = !!st.busy, sum = st.summary || { live: 0, soon: 0, expired: 0, dead: 0, unknown: 0 };
-    const box = el("div", { class: "card-section aic-card" }, el("h3", { class: "cv-sec-title", text: "1. Proxy trong kho (" + list.length + ")" }));
-    box.append(el("p", { class: "hint", text: "Nhập proxy một lần ở đây, các chỗ khác lấy ra dùng: tab Twitch xoay vòng cả kho khi tải video; Tạo kênh từ tài khoản Gmail giao riêng mỗi tài khoản một proxy còn trống. Proxy hết hạn hoặc kiểm tra thấy chết sẽ không được đem ra dùng. Kho được mã hóa trên máy, lưu xong chỉ còn hiện địa chỉ." }));
-    if (!st.canEncrypt) box.append(el("p", { class: "cv-error", text: "Máy này không mã hóa được dữ liệu nên app không lưu proxy." }));
-    box.append(el("textarea", { class: "twi-proxies", rows: "4", spellcheck: "false", disabled: busy, "aria-label": "Danh sách proxy cần thêm", placeholder: "Mỗi dòng một proxy:\nip:port:user:pass\nhttp://user:pass@ip:port\nsocks5://ip:port",
-      oninput: (e) => { st.draft = e.target.value; } }, st.draft));
-    box.append(el("div", { class: "aic-inline pxm-addrow" },
-      el("label", { class: "pxm-exp" }, el("span", { text: "Hạn của lô này (không bắt buộc)" }), el("input", { type: "date", value: st.expDraft, disabled: busy, onchange: (e) => { st.expDraft = e.target.value; } })),
-      btn(st.busy === "add" ? "Đang thêm…" : "Thêm vào kho", "btn btn-primary", { disabled: busy, onclick: addProxies }),
-      list.length ? btn(st.busy === "check" ? "Đang kiểm tra…" : "Kiểm tra tất cả", "btn btn-secondary", { disabled: busy, title: "Gọi thử một trang báo IP qua từng proxy",
-        onclick: () => act("check", () => API().shared.proxyCheck([]), (r) => { const bad = (r.proxies || []).filter((p) => p.check && p.check.ok === false).length; return bad ? bad + " proxy không kết nối được." : "Mọi proxy đều kết nối được."; }, true) }) : null));
-    if (st.actError) box.append(el("p", { class: "cv-error", text: st.actError }));
-    if (!list.length) return box;
-
-    const chip = (key, label, n, cls) => el("button", { type: "button", class: "pxm-chip " + (cls || "") + (st.filter === key ? " on" : ""), "aria-pressed": String(st.filter === key),
-      onclick: () => { st.filter = st.filter === key ? "all" : key; render(); } }, el("b", { text: String(n) }), " " + label);
-    box.append(el("div", { class: "pxm-chips" },
-      chip("all", "Tất cả", list.length), chip("live", "Live", sum.live, "ok"), chip("soon", "Sắp hết hạn (≤ 7 ngày)", sum.soon, "warn"),
-      chip("expired", "Hết hạn", sum.expired, "bad"), chip("dead", "Chết", sum.dead, "bad"), chip("unknown", "Chưa rõ", sum.unknown)));
-    const rows = list.filter((p) => st.filter === "all" || p.status === st.filter).map((p) => {
-      const usedBy = [...new Map([p.assignedTo, ...(p.channels || []).map((c) => "kênh " + c)].filter(Boolean).map((u) => [u.toLowerCase(), u])).values()];
-      const canApply = p.status !== "expired" && p.status !== "dead" && (st.channels || []).length;
-      const pickCh = canApply ? el("select", { class: "pxm-pick", disabled: busy, "aria-label": "Nạp " + p.addr + " vào kênh",
-        onchange: (e) => { const id = e.target.value; e.target.value = ""; if (id) applyToChannel(id, p.id, "proxy " + p.addr); } },
-        el("option", { value: "", text: "Nạp vào kênh…" }), st.channels.map((c) => el("option", { value: c.id, text: c.name }))) : null;
-      return el("tr", { class: "pxm-" + p.status },
-        el("td", {}, el("div", { class: "onb-main", text: p.addr }), el("div", { class: "cv-muted", text: p.scheme + (p.hasAuth ? " · có tài khoản" : "") })),
-        el("td", {}, statusCell(p)),
-        el("td", {},
-          el("input", { type: "date", class: "pxm-date", value: toYmd(p.expiresAt), disabled: busy, "aria-label": "Hạn của " + p.addr, title: "Sửa hạn (nhập tay). Xóa trắng để bỏ hạn nhập tay.",
-            onchange: (e) => act("expiry", () => API().shared.proxySetExpiry([p.id], e.target.value), null, true) }),
-          el("div", { class: "cv-muted", text: p.expiresAt ? leftText(p.daysLeft) + (p.expirySource ? " · " + p.expirySource : "") : "chưa có hạn" })),
-        el("td", {}, usedBy.length ? usedBy.map((u) => el("div", { text: u })) : el("span", { class: "cv-muted", text: "trống" })),
-        el("td", {}, el("div", { class: "onb-acts" },
-          pickCh,
-          btn("Kiểm tra", "btn btn-secondary aic-mini", { disabled: busy, onclick: () => act("check", () => API().shared.proxyCheck([p.id]), null, true) }),
-          btn("Xóa", "btn btn-secondary aic-mini", { disabled: busy, onclick: async () => {
-            if (!(await ask("Xóa proxy " + p.addr + " khỏi kho?" + (usedBy.length ? " Proxy này đang dùng cho " + usedBy.join(", ") + "; nơi đang dùng vẫn giữ proxy, chỉ là kho không còn theo dõi nó." : "")))) return;
-            act("remove", () => API().shared.proxyRemove(p.id), null, true);
-          } }))));
-    });
-    box.append(el("div", { class: "cv-table-wrap" }, el("table", { class: "cv-table onb-table" },
-      el("thead", {}, el("tr", {}, el("th", { text: "Proxy" }), el("th", { text: "Tình trạng" }), el("th", { text: "Hạn" }), el("th", { text: "Đang dùng cho" }), el("th", {}))),
-      el("tbody", {}, rows.length ? rows : el("tr", {}, el("td", { colspan: "5", class: "cv-muted", text: "Không có proxy nào ở nhóm này." }))))));
-    box.append(el("p", { class: "hint", text: "Live/Chết là kết quả lần bấm Kiểm tra gần nhất (app không tự kiểm tra định kỳ). Hạn lấy từ ngày bạn nhập; proxy trùng địa chỉ với proxy của một kênh thì mượn hạn web đã tra được cho kênh đó." }));
-    return box;
-  }
-
-  // ------------------------------------------------------------------ 3. Profile: bảng nằm ở trang Quản lý profile (profiles-ui.js)
-  function renderProfiles() {
-    const free = freeList().length;
-    const box = el("div", { class: "card-section aic-card" }, el("h3", { class: "cv-sec-title", text: "2. Thay proxy cho profile" }));
-    box.append(el("p", { class: "hint", text: "Kho còn " + free + " proxy trống dùng được. Việc chọn proxy cho từng profile GPM làm ở trang Quản lý profile: ở đó thấy profile nào đang dùng proxy nào, cái nào hết hạn." }));
-    box.append(el("div", { class: "aic-inline" }, btn("Mở Quản lý profile", "btn btn-secondary", { onclick: () => { if (typeof window.openProfiles === "function") window.openProfiles(); } })));
-    return box;
-  }
-
-  // ------------------------------------------------------------------ 4. Proxy của kênh chưa có trong kho
-  function renderOthers() {
-    const busy = !!st.busy, freeCount = freeList().length;
-    const others = (st.others || []).slice().sort((a, b) => (a.daysLeft == null ? 9999 : a.daysLeft) - (b.daysLeft == null ? 9999 : b.daysLeft));
-    if (!others.length) return null;
-    const box = el("div", { class: "card-section aic-card" }, el("h3", { class: "cv-sec-title", text: "3. Proxy đang dùng ở các kênh, chưa có trong kho (" + others.length + ")" }));
-    box.append(el("div", { class: "cv-table-wrap" }, el("table", { class: "cv-table onb-table" },
-      el("thead", {}, el("tr", {}, el("th", { text: "Proxy" }), el("th", { text: "Tình trạng" }), el("th", { text: "Hạn" }), el("th", { text: "Kênh" }), el("th", {}))),
-      el("tbody", {}, others.map((p) => el("tr", { class: "pxm-" + p.status },
-        el("td", {}, el("div", { class: "onb-main", text: p.addr })),
-        el("td", {}, badge(p.status, p.status === "unknown" ? (p.expiresAt ? "Còn hạn" : "Chưa rõ hạn") : "")),
-        el("td", {}, p.expiresAt ? [el("div", { text: expiryText(p) }), el("div", { class: "cv-muted", text: p.expirySource })] : el("span", { class: "cv-muted", text: "chưa tra được" })),
-        el("td", { text: p.channels.join(", ") }),
-        el("td", {}, el("div", { class: "onb-acts" }, p.channels.map((name) => {
-          const ch = (st.channels || []).find((c) => c.name === name);
-          return ch ? btn(p.channels.length > 1 ? "Thay cho " + name : "Thay bằng proxy trong kho", "btn btn-secondary aic-mini", { disabled: busy || !freeCount, title: freeCount ? "Lấy một proxy còn trống trong kho nạp vào kênh này" : "Kho không còn proxy trống", onclick: () => applyToChannel(ch.id, "", "") }) : null;
-        })))))))));
-    box.append(el("p", { class: "hint", text: "App chỉ biết địa chỉ của các proxy này nên không kiểm tra kết nối được từ đây. Sửa hạn nhập tay của chúng trong form kênh, mục Theo dõi nhập tay." }));
-    return box;
+  const usedByOf = (p) => [...new Map([p.assignedTo, ...(p.channels || []).map((c) => "kênh " + c)].filter(Boolean).map((u) => [u.toLowerCase(), u])).values()];
+  async function removePicked(picked) {
+    const used = picked.filter((p) => usedByOf(p).length).length;
+    if (!(await ask("Xóa " + (picked.length === 1 ? "proxy " + picked[0].addr : picked.length + " proxy đã chọn") + " khỏi kho?" + (used ? " Có " + used + " proxy đang được dùng; nơi đang dùng vẫn giữ proxy, chỉ là kho không còn theo dõi." : "")))) return;
+    if (st.busy) return;
+    st.busy = "remove"; st.actError = ""; render();
+    let done = 0;
+    for (const p of picked) {
+      const r = await API().shared.proxyRemove(p.id).catch((e) => ({ ok: false, error: cleanError(e) }));
+      if (r && r.ok) { take(r); st.sel.delete(p.id); done++; } else { st.actError = "Không xóa được " + p.addr + ": " + ((r && r.error) || "lỗi không rõ"); break; }
+    }
+    st.busy = ""; if (done) toast("Đã xóa " + done + " proxy khỏi kho."); render();
   }
 
   function render() {
     const root = st.root; if (!root) return;
-    const wrap = el("div", { class: "cv-wrap aic-wrap" });
-    wrap.append(el("div", { class: "tab-header cv-toolbar" },
-      el("div", { class: "cv-title" }, el("div", null, el("h2", { text: "Kho proxy" }), el("p", { class: "cv-sub", text: "Nhập proxy một lần, theo dõi hạn và thay proxy cho profile ở cùng một chỗ." }))),
-      el("div", { class: "cv-toolbar-actions" }, btn("Tải lại", "btn btn-secondary", { disabled: st.loading, onclick: load }))));
-    if (st.loading) wrap.append(el("div", { class: "cv-empty" }, el("span", { class: "spinner large" }), el("p", { text: "Đang tải…" })));
-    else {
-      if (st.error) wrap.append(el("p", { class: "cv-error", text: st.error }));
-      wrap.append(renderAlerts(), renderPool(), renderProfiles());
-      const o = renderOthers(); if (o) wrap.append(o);
-    }
+    const wrap = el("div", { class: "pfd" });
+    if (st.loading) { wrap.append(el("div", { class: "pfd-state" }, el("span", { class: "pfx-spin", "aria-hidden": "true" }), "Đang tải kho proxy…")); root.replaceChildren(wrap); return; }
+    const all = st.proxies || [], busy = !!st.busy, sum = st.summary || { live: 0, soon: 0, expired: 0, dead: 0, unknown: 0 };
+    for (const id of [...st.sel]) if (!all.some((p) => p.id === id)) st.sel.delete(id);
+    const q = st.query.trim().toLowerCase();
+    const shown = all.filter((p) => (st.filter === "all" || p.status === st.filter) && (!st.use || (st.use === "free" ? !usedByOf(p).length : usedByOf(p).length > 0))
+      && (!q || [p.addr, p.scheme, p.check && p.check.ip, ...usedByOf(p)].join(" ").toLowerCase().includes(q)));
+    const picked = shown.filter((p) => st.sel.has(p.id)), one = picked.length === 1 ? picked[0] : null;
+    const idsToCheck = picked.map((p) => p.id);
+
+    // 1. Thanh thao tác
+    const canApply = one && one.status !== "expired" && one.status !== "dead" && (st.channels || []).length;
+    wrap.append(el("div", { class: "pfd-bar" },
+      el("button", { type: "button", class: "btn btn-primary pfd-btn", disabled: busy || !st.canEncrypt, "aria-expanded": String(!!st.adding), onclick: () => { st.adding = !st.adding; st.actError = ""; render(); const ta = st.root.querySelector(".pfd-add textarea"); if (ta) ta.focus(); } }, icon("plus"), el("span", { text: "Thêm proxy" })),
+      tool("pulse", st.busy === "check" ? "Đang kiểm tra…" : "Kiểm tra kết nối" + (picked.length ? " (" + picked.length + ")" : " tất cả"), { disabled: busy || !all.length, title: "Gọi thử một trang báo IP qua từng proxy. Không chọn dòng nào thì kiểm tra cả kho.",
+        onclick: () => act("check", () => API().shared.proxyCheck(idsToCheck), (r) => { const bad = (r.proxies || []).filter((p) => (!idsToCheck.length || idsToCheck.includes(p.id)) && p.check && p.check.ok === false).length; return bad ? bad + " proxy không kết nối được." : "Proxy vừa kiểm tra đều kết nối được."; }, true) }),
+      el("label", { class: "pfd-field pfd-inbar", title: picked.length ? "Đặt hạn cho các proxy đã chọn. Xóa trắng để bỏ hạn nhập tay." : "Chọn proxy trước rồi đặt hạn" }, icon("cal"), el("span", { text: "Đặt hạn" }),
+        el("input", { type: "date", disabled: busy || !picked.length, "aria-label": "Đặt hạn cho proxy đã chọn", onchange: (e) => act("expiry", () => API().shared.proxySetExpiry(picked.map((p) => p.id), e.target.value), () => "Đã đặt hạn cho " + picked.length + " proxy.", true) })),
+      (st.channels || []).length ? el("select", { class: "pfd-sel", disabled: busy || !canApply, "aria-label": "Nạp proxy đã chọn vào kênh", title: one ? "Nạp proxy này vào một kênh" : "Chọn một proxy còn dùng được",
+        onchange: (e) => { const id = e.target.value; e.target.value = ""; if (id && one) applyToChannel(id, one.id, "proxy " + one.addr); } },
+        el("option", { value: "", text: "Nạp vào kênh…" }), st.channels.map((c) => el("option", { value: c.id, text: c.name }))) : null,
+      tool("trash", "Xóa", { class: "pfd-tool danger", disabled: busy || !picked.length, title: picked.length ? "Xóa các proxy đã chọn khỏi kho" : "Chọn proxy để xóa", onclick: () => removePicked(picked) }),
+      el("span", { class: "pfd-grow" }),
+      el("label", { class: "pfx-switch", title: "Hiện số đỏ cạnh mục Proxy trên menu và nhắc một lần mỗi khi mở app" },
+        el("input", { type: "checkbox", role: "switch", checked: st.alertOn, disabled: busy, onchange: (e) => act("alert", () => API().shared.proxyAlertSet(e.target.checked)) }), el("i", { "aria-hidden": "true" }), el("span", { text: "Báo khi proxy có vấn đề" })),
+      tool("users", "Thay proxy cho profile", { title: "Mở trang Quản lý profile: ở đó chọn proxy cho từng profile GPM", onclick: () => { if (typeof window.openProfiles === "function") window.openProfiles(); } }),
+      tool("refresh", "Tải lại", { disabled: busy, onclick: load })));
+
+    // 2. Khung thêm proxy (chỉ hiện khi bấm Thêm proxy)
+    if (st.adding) wrap.append(el("div", { class: "pfd-add" },
+      el("textarea", { rows: "4", spellcheck: "false", disabled: busy, "aria-label": "Danh sách proxy cần thêm", placeholder: "Mỗi dòng một proxy:\nip:port:user:pass\nhttp://user:pass@ip:port\nsocks5://ip:port", oninput: (e) => { st.draft = e.target.value; } }, st.draft),
+      el("div", { class: "pfd-form" },
+        el("label", { class: "pfd-field" }, el("span", { text: "Hạn của lô này (không bắt buộc)" }), el("input", { type: "date", value: st.expDraft, disabled: busy, onchange: (e) => { st.expDraft = e.target.value; } })),
+        btn(st.busy === "add" ? "Đang thêm…" : "Thêm vào kho", "btn btn-primary", { disabled: busy, onclick: addProxies }),
+        btn("Hủy", "btn btn-secondary", { disabled: busy, onclick: () => { st.adding = false; render(); } }),
+        dim("Kho được mã hóa trên máy, lưu xong chỉ còn hiện địa chỉ."))));
+    if (!st.canEncrypt) wrap.append(el("div", { class: "pfd-alert", text: "Máy này không mã hóa được dữ liệu nên app không lưu proxy." }));
+    if (st.error || st.actError) wrap.append(el("div", { class: "pfd-alert", text: st.error || st.actError }));
+    const warn = alertText(st.alerts);
+    if (warn) wrap.append(el("div", { class: "pfd-alert warn", text: st.alerts.total + " proxy cần để ý: " + warn + "." }));
+
+    // 3. Hàng lọc
+    const opt = (list, cur) => list.map(([v, text]) => el("option", { value: v, text, selected: cur === v }));
+    wrap.append(el("div", { class: "pfd-filters" },
+      el("label", { class: "pfd-search" }, icon("search", 15),
+        el("input", { type: "search", class: "pfd-q", placeholder: "Tìm địa chỉ, IP ra, profile hoặc kênh đang dùng", "aria-label": "Tìm proxy", value: st.query,
+          oninput: (e) => { st.query = e.target.value; const pos = e.target.selectionStart; render(); const n = st.root.querySelector(".pfd-q"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } } })),
+      el("select", { class: "pfd-sel", "aria-label": "Lọc theo tình trạng", onchange: (e) => { st.filter = e.target.value; render(); } },
+        opt([["all", "Mọi tình trạng"], ["live", "Live"], ["soon", "Sắp hết hạn (≤ 7 ngày)"], ["expired", "Hết hạn"], ["dead", "Chết"], ["unknown", "Chưa rõ"]], st.filter)),
+      el("select", { class: "pfd-sel", "aria-label": "Lọc theo nơi dùng", onchange: (e) => { st.use = e.target.value; render(); } },
+        opt([["", "Đang dùng và còn trống"], ["free", "Còn trống"], ["used", "Đang dùng"]], st.use))));
+
+    // 4. Dòng tóm tắt
+    const sumBtn = (label, n, tone, key) => el("button", { type: "button", class: "pfd-sum" + (st.filter === key ? " on" : ""), onclick: () => { st.filter = st.filter === key ? "all" : key; render(); } }, label + ": ", el("b", { class: n ? tone || "" : "", text: String(n) }));
+    wrap.append(el("div", { class: "pfd-summary" },
+      sumBtn("Số proxy", all.length, "", "all"), sumBtn("Live", sum.live, "ok", "live"), sumBtn("Sắp hết hạn", sum.soon, "warn", "soon"),
+      sumBtn("Hết hạn", sum.expired, "bad", "expired"), sumBtn("Chết", sum.dead, "bad", "dead"), sumBtn("Chưa rõ", sum.unknown, "", "unknown"),
+      el("button", { type: "button", class: "pfd-sum" + (st.use === "free" ? " on" : ""), onclick: () => { st.use = st.use === "free" ? "" : "free"; render(); } }, "Còn trống dùng được: ", el("b", { class: "info", text: String(freeList().length) }))));
+
+    // 5. Bảng kho
+    const toggle = (id, on) => { if (on === undefined ? !st.sel.has(id) : on) st.sel.add(id); else st.sel.delete(id); render(); };
+    const allOn = shown.length > 0 && shown.every((p) => st.sel.has(p.id));
+    const rows = shown.map((p, i) => {
+      const c = p.check, used = usedByOf(p), on = st.sel.has(p.id);
+      return el("tr", { class: on ? "on" : "", onclick: (e) => { if (!e.target.closest("button, input, select, a")) toggle(p.id); } },
+        el("td", { class: "pfd-chk" }, el("input", { type: "checkbox", checked: on, "aria-label": "Chọn proxy " + p.addr, onchange: (e) => toggle(p.id, e.target.checked) })),
+        el("td", { class: "pfd-num", text: String(i + 1) }),
+        el("td", { class: "pfd-mono pfd-strong", text: p.addr }),
+        el("td", { text: p.scheme + (p.hasAuth ? " · có tài khoản" : "") }),
+        el("td", {}, state(p.status)),
+        el("td", { class: "pfd-mono" }, c && c.ok ? c.ip : c && c.ok === false ? el("span", { class: "pfd-err pfd-clip", title: c.error, text: c.error }) : dim("chưa kiểm tra")),
+        el("td", { class: "pfd-r", text: c && c.ok ? c.ms + " ms" : "—" }),
+        el("td", {}, el("input", { type: "date", value: toYmd(p.expiresAt), disabled: busy, "aria-label": "Hạn của " + p.addr, title: "Sửa hạn (nhập tay). Xóa trắng để bỏ hạn nhập tay." + (p.expirySource ? " Nguồn: " + p.expirySource : ""),
+          onchange: (e) => act("expiry", () => API().shared.proxySetExpiry([p.id], e.target.value), null, true) })),
+        el("td", {}, p.expiresAt ? el("span", { class: p.daysLeft < 0 ? "pfd-err" : p.daysLeft <= 7 ? "pfd-warn" : "", text: leftText(p.daysLeft) }) : dim("chưa có hạn")),
+        el("td", { class: "pfd-clip", title: used.join(", ") }, used.length ? used.join(", ") : dim("trống")));
+    });
+    const th = (text, cls) => el("th", cls ? { class: cls, text } : { text });
+    wrap.append(el("div", { class: "pfd-tablewrap" }, el("table", { class: "pfd-table" },
+      el("thead", {}, el("tr", {},
+        el("th", { class: "pfd-chk" }, el("input", { type: "checkbox", checked: allOn, "aria-label": "Chọn tất cả proxy đang hiện", onchange: (e) => { for (const p of shown) { if (e.target.checked) st.sel.add(p.id); else st.sel.delete(p.id); } render(); } })),
+        th("STT", "pfd-num"), th("Proxy"), th("Loại"), th("Tình trạng"), th("IP ra"), th("Tốc độ", "pfd-r"), th("Hạn"), th("Còn lại"), th("Đang dùng cho"))),
+      el("tbody", {}, rows.length ? rows : el("tr", { class: "pfd-none" }, el("td", { colspan: "10" },
+        all.length ? "Không có proxy nào khớp bộ lọc. " : "Kho chưa có proxy nào. Bấm Thêm proxy để dán danh sách vào.",
+        all.length ? el("button", { type: "button", class: "pfd-link", onclick: () => { st.filter = "all"; st.use = ""; st.query = ""; render(); } }, "Bỏ lọc") : null)))),
+      othersTable(busy)));
+
+    // 6. Dòng trạng thái
+    wrap.append(el("div", { class: "pfd-status" },
+      el("span", { text: shown.length + " dòng" + (shown.length !== all.length ? " / " + all.length + " proxy" : "") }),
+      picked.length ? el("span", { text: "Đã chọn " + picked.length }) : null,
+      picked.length ? el("button", { type: "button", class: "pfd-link", onclick: () => { st.sel.clear(); render(); } }, "Bỏ chọn")
+        : dim("Bấm vào dòng để chọn · Live/Chết là kết quả lần kiểm tra gần nhất, app không tự kiểm tra định kỳ")));
     root.replaceChildren(wrap);
+  }
+
+  /** Proxy đang dùng ở các kênh mà kho chưa có: bảng thứ hai, chỉ hiện khi có. */
+  function othersTable(busy) {
+    const freeCount = freeList().length;
+    const others = (st.others || []).slice().sort((a, b) => (a.daysLeft == null ? 9999 : a.daysLeft) - (b.daysLeft == null ? 9999 : b.daysLeft));
+    if (!others.length) return null;
+    return [el("div", { class: "pfd-subhead" }, el("b", { text: "Proxy đang dùng ở các kênh, chưa có trong kho (" + others.length + ")" }),
+      dim("App chỉ biết địa chỉ nên không kiểm tra kết nối được từ đây. Hạn nhập tay sửa trong form kênh.")),
+    el("table", { class: "pfd-table" },
+      el("thead", {}, el("tr", {}, el("th", { text: "Proxy" }), el("th", { text: "Tình trạng" }), el("th", { text: "Hạn" }), el("th", { text: "Nguồn hạn" }), el("th", { text: "Kênh" }), el("th", { text: "Thay bằng proxy trong kho" }))),
+      el("tbody", {}, others.map((p) => el("tr", {},
+        el("td", { class: "pfd-mono pfd-strong", text: p.addr }),
+        el("td", {}, state(p.status, p.status === "unknown" ? (p.expiresAt ? "Còn hạn" : "Chưa rõ hạn") : "")),
+        el("td", {}, p.expiresAt ? expiryText(p) : dim("chưa tra được")),
+        el("td", {}, p.expirySource || dim("—")),
+        el("td", { text: p.channels.join(", ") }),
+        el("td", {}, el("div", { class: "pfd-row" }, p.channels.map((name) => {
+          const ch = (st.channels || []).find((c) => c.name === name);
+          return ch ? btn(p.channels.length > 1 ? "Thay cho " + name : "Thay", "btn btn-secondary", { disabled: busy || !freeCount, title: freeCount ? "Lấy một proxy còn trống trong kho nạp vào kênh này" : "Kho không còn proxy trống", onclick: () => applyToChannel(ch.id, "", "") }) : null;
+        })))))))];
   }
 
   function mount(root) { st.root = root; load(); return { reload: load }; }

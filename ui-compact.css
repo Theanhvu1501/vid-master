@@ -260,3 +260,50 @@ body.logd-open .logd-btn { display: none; }
 .cd-seg button { padding: 0 12px; font: inherit; font-size: 13.5px; font-weight: 500; border-radius: 4px; }
 .cd-seg button.active { background: #1E3A5F; font-weight: 600; }
 .cd-seg button:focus-visible { outline: 2px solid #1E3A5F; outline-offset: 1px; }
+
+/* ---------- 5. Nuôi kênh và Kho proxy dùng chung bố cục trang bảng với Profile ---------- */
+#profiles, #proxy-pool, #channel-nurture { max-width: none; margin: calc(-1 * var(--space-2xl)); }
+.pfd-bar .pfd-btn { height: 32px; margin-right: 4px; }
+.pfd-tool { height: 32px; }
+.pfd-tool.on { color: #1E3A5F; background: rgba(30, 58, 95, .1); } .pfd-tool.on svg { color: #1E3A5F; }
+.pfd-tool.danger:not(:disabled) { color: #B91C1C; } .pfd-tool.danger:not(:disabled) svg { color: #B91C1C; }
+.pfd-tool.danger:hover:not(:disabled) { background: #FEF2F2; }
+.pfd-inbar { margin: 0 6px 0 10px; color: #0F172A; font-weight: 500; } .pfd-inbar svg { color: #64748B; }
+.content .pfd-inbar input { width: 150px; }
+.pfd-warn { color: #B45309; } .pfd-note { margin-left: 8px; font-size: 13px; white-space: nowrap; }
+.pfd-r { text-align: right !important; font-variant-numeric: tabular-nums; }
+.pfd-alert.warn { color: #92400E; background: #FFFBEB; border-bottom-color: #FDE68A; }
+.pfd-today { padding: 0 8px; font-size: 13px; color: #64748B; white-space: nowrap; } .pfd-today b { color: #0F172A; font-variant-numeric: tabular-nums; }
+.pfd-add { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #F8FAFC; border-bottom: 1px solid var(--l); box-shadow: inset 3px 0 0 #1E3A5F; }
+.pfd-add textarea { width: 100%; resize: vertical; font-family: Consolas, ui-monospace, monospace; }
+.pfd-add .pfd-form { position: static; }
+.pfd-subhead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 10px 12px 8px; margin-top: 14px; font-size: 13.5px; background: #fff; border-top: 1px solid #CBD5E1; }
+.pfd-panel { max-height: 56vh; overflow: auto; padding: 10px 12px; background: #F8FAFC; border-bottom: 1px solid #CBD5E1; box-shadow: inset 3px 0 0 #1E3A5F; }
+.pfd-panel > * { margin: 0; } .pfd-panel .nn-settings { border: 0; background: none; } .pfd-panel .nn-settings > summary { display: none; } .pfd-panel .nn-settings-body { padding: 0; }
+.pfd-split { flex: 1 1 auto; display: flex; min-height: 0; } .pfd-split .pfd-tablewrap { min-width: 0; }
+/* Ô nhập trong dòng bảng thấp hơn để dòng vẫn 34px */
+.content .pfd-table td :is(input[type="date"], input[type="text"], select) { height: 26px !important; width: 140px; font-size: 13px !important; }
+.content .pfd-table td .btn { height: 26px !important; }
+/* Dải "Tự chạy theo lịch": một hàng phẳng dưới thanh thao tác */
+.pfd .nn-auto, .pfd .nn-auto.on { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; margin: 0; padding: 6px 12px; background: #fff; border: 0; border-bottom: 1px solid var(--l); border-radius: 0; }
+.pfd .nn-auto-row { gap: 6px 14px; } .pfd .nn-auto-status, .pfd .nn-auto-warn { margin: 0; flex: 1 1 320px; font-size: 12.5px; }
+.content .pfd .nn-auto-opts input { width: 58px !important; height: 26px !important; }
+/* Khung sửa nguồn: ngăn kéo nổi bên phải, không làm bảng co giãn */
+.pfd-split .nn-editor { position: fixed; top: 56px; right: 0; bottom: 0; z-index: 940; flex: none; width: min(520px, 92vw); max-height: none; padding: 12px 14px; overflow-y: auto; gap: 10px; background: #fff; border-left: 1px solid #CBD5E1; box-shadow: -12px 0 32px rgba(15, 23, 42, .12); }
+.pfd-table tbody tr.open { box-shadow: inset 3px 0 0 #1E3A5F; }
+
+/* Nút phụ cùng họ màu với nút chính (nền navy nhạt), không còn nút trắng cạnh nút đậm */
+.content .btn-secondary, .logd-act { color: #1E3A5F; background: #E8EEF5; border: 1px solid #E8EEF5; font-weight: 600; }
+.content .btn-secondary:hover:not(:disabled) { background: #D9E3EF; border-color: #D9E3EF; }
+.content .btn-success { background: #1E3A5F; border-color: #1E3A5F; } .content .btn-success:hover:not(:disabled) { background: #16304F; }
+.cd-seg { background: #E8EEF5; border-color: #E8EEF5; }
+/* Thắng các quy tắc màu nút của theme sáng */
+html body .content .btn-secondary, html body .logd-act { color: #1E3A5F; background: #E8EEF5; border: 1px solid #E8EEF5; font-weight: 600; }
+html body .content .btn-secondary:hover:not(:disabled) { background: #D9E3EF; border-color: #D9E3EF; }
+html body .content .btn-primary, html body .content .btn-success { color: #fff; background: #1E3A5F; border: 1px solid #1E3A5F; font-weight: 600; }
+html body .content .btn-primary:hover:not(:disabled), html body .content .btn-success:hover:not(:disabled) { background: #16304F; }
+html body .content .btn-danger { color: #fff; background: #DC2626; border: 1px solid #DC2626; font-weight: 600; }
+/* Công tắc dùng ngoài trang Profile */
+.pfx-switch input:checked + i { background: #1E3A5F; }
+.pfx-switch input:focus-visible + i { outline: 2px solid #1E3A5F; outline-offset: 2px; }
+.pfx-spin { border-color: rgba(30, 58, 95, .25); border-top-color: #1E3A5F; }

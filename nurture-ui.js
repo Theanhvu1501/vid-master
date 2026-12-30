@@ -230,46 +230,82 @@
   }
 
   // ------------------------------------------------------------------ render
+  // Biểu tượng nét mảnh (SVG), không dùng ký tự hay emoji làm biểu tượng.
+  const ICONS = {
+    play: "M7 5l12 7-12 7z", stop: "M6 6h12v12H6z", scan: "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8",
+    edit: "M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3zM13.5 7.5l3 3", search: "M21 21l-4.3-4.3M10.8 18a7.2 7.2 0 1 1 0-14.4 7.2 7.2 0 0 1 0 14.4z",
+    refresh: "M20 11a8 8 0 0 0-14.9-3M4 5v3.5h3.5M4 13a8 8 0 0 0 14.9 3M20 19v-3.5h-3.5", group: "M4 6h7v5H4zM13 6h7v5h-7zM4 13h7v5H4zM13 13h7v5h-7z",
+    gear: "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", chat: "M5 5h14v10H10l-5 4z",
+  };
+  function icon(name, size) {
+    const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+    for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: size || 16, height: size || 16, fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+    path.setAttribute("d", ICONS[name]); svg.append(path); return svg;
+  }
+  const tool = (ic, label, props) => el("button", Object.assign({ type: "button", class: "pfd-tool" }, props || {}), icon(ic), el("span", { text: label }));
+  const dot = (tone, label, title) => el("span", { class: "pfd-st " + (tone || ""), title: title || "" }, el("i", { class: "pfx-dot", "aria-hidden": "true" }), label);
+
+  /** Bố cục trang bảng: thanh thao tác, dải lịch tự chạy, hàng lọc, dòng tóm tắt, bảng (kèm khung sửa nguồn bên phải), dòng trạng thái. */
   function render() {
     if (!st.root) return;
-    const wrap = el("div", { class: "nn-wrap" });
-    wrap.appendChild(el("div", { class: "nn-head" },
-      el("h2", { text: "Nuôi kênh" }),
-      el("p", { text: "Mỗi dòng là một profile: đã có nguồn video chưa, proxy có không, lần chạy gần nhất ra sao. Tick các profile cần chạy rồi bấm Chạy." })));
-    wrap.appendChild(renderSummary());
+    const wrap = el("div", { class: "pfd nn-page" });
     wrap.appendChild(renderRunbar());
+    const ai = (st.health || {}).ai || {};
+    if ((ai.failStreak || 0) >= 2) wrap.appendChild(el("div", { class: "pfd-alert", role: "alert", text: "Nguồn AI đang hỏng: " + ai.failStreak + " lần liên tiếp không viết được bình luận" + (ai.lastErrorAt ? " (gần nhất " + fmtDate(ai.lastErrorAt) + ")" : "")
+      + ". Các profile vẫn xem và like bình thường nhưng không bình luận. Lý do: " + String(ai.lastError || "không rõ").replace(/[.\s]+$/, "") + ". Kiểm tra nguồn AI ở Cài đặt chung, rồi bấm Viết thử trong Cách chạy." }));
     wrap.appendChild(renderAutoBar());
-    wrap.appendChild(renderGroupSources());
-    const body = el("div", { class: "nn-body" + (st.curGpmId ? " has-panel" : "") });
+    if (st.panel) {
+      const inner = st.panel === "group" ? renderGroupSources() : st.panel === "settings" ? renderSettings() : renderComments();
+      if (inner.tagName === "DETAILS") inner.open = true;
+      wrap.appendChild(el("div", { class: "pfd-panel" }, inner));
+    }
+    wrap.appendChild(renderFilters());
+    wrap.appendChild(renderSummary());
+    const body = el("div", { class: "pfd-split" });
     body.appendChild(renderTable());
     if (st.curGpmId) body.appendChild(renderEditor());
     wrap.appendChild(body);
-    wrap.appendChild(renderSettings());
-    wrap.appendChild(renderComments());
+    wrap.appendChild(el("div", { class: "pfd-status" }, el("span", { id: "nn-count" }),
+      st.selected.size ? el("span", { text: "Đã tick " + st.selected.size }) : null,
+      st.selected.size ? el("button", { type: "button", class: "pfd-link", text: "Bỏ tick", onclick: () => { st.selected.clear(); render(); } })
+        : el("span", { class: "pfd-dim", text: "Bấm vào dòng để tick · bấm Sửa nguồn để đặt nguồn video cho profile" })));
     wrap.appendChild(renderLog());
     st.root.replaceChildren(wrap);
+    paintCount();
+  }
+  function paintCount() {
+    const n = st.root && st.root.querySelector("#nn-count"); if (!n) return;
+    const shown = visibleProfiles().length;
+    n.textContent = shown + " dòng" + (shown !== st.gpm.length ? " / " + st.gpm.length + " profile" : "");
+  }
+
+  /** Hàng lọc: ô tìm và nhóm. */
+  function renderFilters() {
+    const groupSel = el("select", { class: "pfd-sel", "aria-label": "Lọc theo nhóm", onchange: (e) => { st.groupFilter = e.target.value; renderProfileList(); } });
+    groupSel.appendChild(el("option", { value: "", text: "Mọi nhóm" }));
+    for (const g of st.groups) groupSel.appendChild(el("option", { value: String(g.id || g), text: toText(g.name || g.id || g) }));
+    groupSel.value = st.groupFilter;
+    const viewSel = el("select", { class: "pfd-sel", "aria-label": "Lọc theo tình trạng", onchange: (e) => { st.view = e.target.value; render(); } },
+      VIEWS.map(([key, label]) => el("option", { value: key, text: key === "all" ? "Mọi tình trạng" : label, selected: st.view === key })));
+    return el("div", { class: "pfd-filters" },
+      el("label", { class: "pfd-search" }, icon("search", 15),
+        el("input", { type: "search", placeholder: "Tìm theo tên hoặc Profile ID", autocomplete: "off", "aria-label": "Tìm profile", value: st.search, oninput: (e) => { st.search = e.target.value; renderProfileList(); } })),
+      groupSel, viewSel);
   }
 
   /**
-   * Nhìn một lần là biết: hôm nay chạy được bao nhiêu, có gì phải tự tay xử lý, profile nào bị bỏ quên.
-   * Bấm vào một ô thì bảng lọc theo ô đó. Nguồn AI hỏng liên tiếp thì có dòng cảnh báo riêng.
+   * Dòng tóm tắt: mỗi số là một ô lọc (bấm để lọc bảng theo số đó), cuối dòng là việc đã làm hôm nay.
    */
   function renderSummary() {
-    const h = st.health || {}, t = h.today || {}, ai = h.ai || {};
+    const t = (st.health || {}).today || {};
     const infos = st.gpm.map((p) => rowInfo(String(p.profileId || p.id)));
-    const ready = infos.filter((i) => i.hasSource).length, act = infos.filter((i) => i.issue && i.issue.action).length, stale = infos.filter((i) => i.stale).length;
-    const tile = (num, label, view, cls) => el(view ? "button" : "div", { class: "nn-sum-tile" + (cls ? " " + cls : ""), ...(view ? { type: "button", title: "Lọc bảng theo mục này", onclick: () => { st.view = view; render(); } } : {}) },
-      el("b", { text: String(num) }), el("span", { text: label }));
-    const box = el("div", { class: "nn-sum" },
-      tile((t.ran || 0) + " / " + ready, "profile có nguồn đã chạy hôm nay", "ready"),
-      tile(t.liked || 0, "like hôm nay"),
-      tile(t.commented || 0, "bình luận hôm nay"),
-      tile(act, "cần bạn xử lý", "action", act ? "bad" : ""),
-      tile(stale, "quá 3 ngày chưa chạy", "stale", stale ? "warn" : ""));
-    if ((ai.failStreak || 0) < 2) return box;
-    return el("div", {}, box, el("div", { class: "nn-ai-alert", role: "alert" },
-      el("b", { text: "Nguồn AI đang hỏng: " + ai.failStreak + " lần liên tiếp không viết được bình luận" + (ai.lastErrorAt ? " (gần nhất " + fmtDate(ai.lastErrorAt) + ")" : "") + ". " }),
-      "Các profile vẫn xem và like bình thường nhưng không bình luận. Lý do: " + String(ai.lastError || "không rõ").replace(/[.\s]+$/, "") + ". Kiểm tra nguồn AI ở Cài đặt chung, rồi bấm Viết thử trong Cách chạy để xác nhận đã ổn."));
+    const TONE = { action: "bad", stale: "warn", nosource: "warn", error: "warn", ythas: "ok", ytnone: "warn", ytout: "bad", ready: "info" };
+    const ready = infos.filter((i) => i.hasSource).length;
+    return el("div", { class: "pfd-summary" },
+      VIEWS.map(([key, label]) => { const n = infos.filter((i) => inView(key, i)).length; return el("button", { type: "button", class: "pfd-sum" + (st.view === key ? " on" : ""), "aria-pressed": String(st.view === key),
+        onclick: () => { st.view = st.view === key ? "all" : key; render(); } }, (key === "all" ? "Số profile" : label) + ": ", el("b", { class: n ? TONE[key] || "" : "", text: String(n) })); }),
+      el("span", { class: "pfd-grow" }),
+      el("span", { class: "pfd-today", title: "Việc đã làm trong hôm nay" }, "Hôm nay: chạy ", el("b", { text: (t.ran || 0) + "/" + ready }), " · like ", el("b", { text: String(t.liked || 0) }), " · bình luận ", el("b", { text: String(t.commented || 0) })));
   }
 
   /**
@@ -320,18 +356,21 @@
   }
 
   function renderRunbar() {
-    const picked = st.selected.size;
+    const picked = st.selected.size, one = picked === 1 ? [...st.selected][0] : "";
     const noSource = [...st.selected].filter((id) => !rowInfo(id).hasSource).length;
-    return el("div", { class: "nn-topbar nn-runbar" },
-      el("span", { class: "nn-run-count" + (picked ? "" : " warn"), text: picked ? "Sẽ chạy trên " + picked + " profile đã tick." : "Chưa tick profile nào." }),
-      noSource ? el("span", { class: "nn-run-count warn", text: noSource + " profile trong đó chưa có nguồn video." }) : null,
-      el("div", { class: "nn-run" },
-        el("button", { class: "btn btn-success", disabled: st.busy || !picked, onclick: doRun, text: st.busy ? "Đang chạy…" : picked ? "▶ Chạy " + picked + " profile" : "▶ Chạy" }),
-        st.busy ? el("button", { class: "btn btn-danger", onclick: doStop, text: "■ Dừng" }) : null,
-        st.ytCheck.running
-          ? [el("span", { class: "nn-run-count", text: "Đang kiểm kênh: " + (st.ytCheck.index || 1) + "/" + st.ytCheck.total + (st.ytCheck.name ? " (" + st.ytCheck.name + ")" : "") }),
-             el("button", { class: "btn btn-danger", onclick: () => window.electronAPI.shared.channelCheckStop(), text: "Dừng kiểm" })]
-          : el("button", { class: "btn btn-secondary", disabled: st.busy || !picked, title: "Mở lần lượt các profile đã tick, vào YouTube Studio xem đã có kênh chưa. Chỉ xem, không bấm gì.", onclick: doCheckChannels, text: picked ? "Kiểm kênh YouTube (" + picked + ")" : "Kiểm kênh YouTube" })));
+    const panelBtn = (key, ic, label) => tool(ic, label, { class: "pfd-tool" + (st.panel === key ? " on" : ""), "aria-expanded": String(st.panel === key), onclick: () => { st.panel = st.panel === key ? "" : key; render(); } });
+    return el("div", { class: "pfd-bar" },
+      el("button", { type: "button", class: "btn btn-primary pfd-btn", disabled: st.busy || !picked, title: picked ? "" : "Tick profile ở bảng rồi bấm Chạy", onclick: doRun }, icon("play"), el("span", { text: st.busy ? "Đang chạy…" : "Chạy nuôi kênh" }), picked ? el("kbd", { text: picked + " đã tick" }) : null),
+      st.busy ? el("button", { type: "button", class: "btn btn-danger pfd-btn", onclick: doStop }, icon("stop"), el("span", { text: "Dừng" })) : null,
+      st.ytCheck.running
+        ? [el("span", { class: "pfd-run", role: "status" }, el("span", { class: "pfx-spin", "aria-hidden": "true" }), "Đang kiểm kênh " + (st.ytCheck.index || 1) + "/" + st.ytCheck.total + (st.ytCheck.name ? " · " + st.ytCheck.name : "")),
+           el("button", { type: "button", class: "btn btn-danger pfd-btn", onclick: () => window.electronAPI.shared.channelCheckStop(), text: "Dừng kiểm" })]
+        : tool("scan", "Kiểm kênh YouTube", { disabled: st.busy || !picked, title: picked ? "Mở lần lượt các profile đã tick, vào YouTube Studio xem đã có kênh chưa. Chỉ xem, không bấm gì." : "Tick profile trước", onclick: doCheckChannels }),
+      tool("edit", "Sửa nguồn", { disabled: !one, title: one ? "Đặt nguồn video riêng cho profile này" : "Tick đúng một profile để sửa nguồn", onclick: () => { st.curGpmId = one; render(); } }),
+      noSource ? el("span", { class: "pfd-warn pfd-note", text: noSource + " profile đã tick chưa có nguồn video" }) : null,
+      el("span", { class: "pfd-grow" }),
+      panelBtn("group", "group", "Nguồn theo nhóm"), panelBtn("settings", "gear", "Cách chạy"), panelBtn("comments", "chat", "Bình luận đã đăng (" + (st.comments || []).length + ")"),
+      tool("refresh", "Tải lại", { title: "Tải lại danh sách từ GPM", onclick: async () => { await loadGpm(); render(); } }));
   }
 
   async function doCheckChannels() {
@@ -486,31 +525,15 @@
   }
 
   function renderTable() {
-    const card = el("div", { class: "card-section nn-table-card" });
-    const infos = st.gpm.map((p) => rowInfo(String(p.profileId || p.id)));
-    card.appendChild(el("div", { class: "pxm-chips nn-chips" }, VIEWS.map(([key, label]) => el("button", {
-      type: "button", class: "pxm-chip" + (st.view === key ? " on" : "") + (key === "nosource" || key === "error" || key === "action" || key === "stale" || key === "ytnone" || key === "ytout" ? " warn" : ""), "aria-pressed": String(st.view === key),
-      onclick: () => { st.view = key; render(); },
-    }, el("b", { text: String(infos.filter((i) => inView(key, i)).length) }), " " + label))));
-
-    const groupSel = el("select", { class: "nn-filter", "aria-label": "Lọc theo nhóm", onchange: (e) => { st.groupFilter = e.target.value; renderProfileList(); } });
-    groupSel.appendChild(el("option", { value: "", text: "Tất cả nhóm" }));
-    for (const g of st.groups) groupSel.appendChild(el("option", { value: String(g.id || g), text: toText(g.name || g.id || g) }));
-    groupSel.value = st.groupFilter;
-    card.appendChild(el("div", { class: "nn-toolbar" },
-      el("input", { type: "search", class: "nn-filter nn-search", placeholder: "Tìm theo tên hoặc Profile ID…", autocomplete: "off", "aria-label": "Tìm profile", value: st.search,
-        oninput: (e) => { st.search = e.target.value; renderProfileList(); } }),
-      groupSel,
-      el("button", { class: "btn btn-secondary", type: "button", text: "Tick các dòng đang hiện", onclick: () => { for (const p of visibleProfiles()) st.selected.add(String(p.profileId || p.id)); render(); } }),
-      el("button", { class: "btn btn-secondary", type: "button", text: "Bỏ tick hết", disabled: !st.selected.size, onclick: () => { st.selected.clear(); render(); } }),
-      el("button", { class: "btn btn-secondary auto-reload", type: "button", title: "Tải lại danh sách từ GPM", "aria-label": "Tải lại danh sách profile", text: "🔄", onclick: async () => { await loadGpm(); render(); } })));
-
     const tbody = el("tbody", { id: "nurture-profile-list" });
     populateProfileList(tbody);
-    card.appendChild(el("div", { class: "cv-table-wrap" }, el("table", { class: "cv-table nn-table" },
-      el("thead", {}, el("tr", {}, el("th", { class: "nn-col-check" }), el("th", { text: "Profile" }), el("th", { text: "Kênh YouTube" }), el("th", { text: "Nguồn video" }), el("th", { text: "Proxy" }), el("th", { text: "Lần chạy gần nhất" }), el("th", {}))),
-      tbody)));
-    return card;
+    const th = (text, cls) => el("th", cls ? { class: cls, text } : { text });
+    const shown = visibleProfiles(), allOn = shown.length > 0 && shown.every((p) => st.selected.has(String(p.profileId || p.id)));
+    return el("div", { class: "pfd-tablewrap" }, el("table", { class: "pfd-table" },
+      el("thead", {}, el("tr", {},
+        el("th", { class: "pfd-chk" }, el("input", { type: "checkbox", checked: allOn, "aria-label": "Tick tất cả profile đang hiện", onchange: (e) => { for (const p of visibleProfiles()) { const id = String(p.profileId || p.id); if (e.target.checked) st.selected.add(id); else st.selected.delete(id); } render(); } })),
+        th("STT", "pfd-num"), th("Profile"), th("Nhóm"), th("Kênh YouTube"), th("Tên kênh"), th("Nguồn video"), th("Proxy"), th("Lần chạy gần nhất"), th("Kết quả"), th("Tự chạy kế"), el("th", { class: "pfd-act" }, el("span", { class: "pfx-sr", text: "Thao tác" })))),
+      tbody));
   }
 
   /** Các profile khớp ô tìm, nhóm và ô lọc nhanh đang chọn. */
@@ -534,42 +557,43 @@
   function populateProfileList(tbody) {
     tbody.replaceChildren();
     const shown = visibleProfiles();
+    paintCount();
+    const dim = (text) => el("span", { class: "pfd-dim", text });
     if (!shown.length) {
-      tbody.appendChild(el("tr", {}, el("td", { colspan: "7", class: "nn-empty", text: st.gpm.length ? "Không có profile nào khớp bộ lọc." : "Chưa đọc được profile nào từ GPM Login. Kiểm tra GPM đã mở và địa chỉ ở phần Cách chạy bên dưới." })));
+      tbody.appendChild(el("tr", { class: "pfd-none" }, el("td", { colspan: "12", text: st.gpm.length ? "Không có profile nào khớp bộ lọc." : "Chưa đọc được profile nào từ GPM Login. Kiểm tra GPM đã mở và địa chỉ GPM ở Cài đặt chung." })));
       return;
     }
-    for (const p of shown) {
-      const pid = String(p.profileId || p.id), info = rowInfo(pid);
+    shown.forEach((p, index) => {
+      const pid = String(p.profileId || p.id), info = rowInfo(pid), name = toText(p.name || pid);
       const gObj = st.groups.find((g) => String(g.id || g) === String(p.groupId));
-      // Kết quả kiểm kênh YouTube gần nhất (làm ở trang Quản lý profile): có kênh / chưa có kênh / đã đăng xuất.
-      const ytLabel = (id) => {
-        if (st.ytCheck.running && st.ytCheck.name === toText(p.name || pid)) return el("span", { class: "pxm-badge", text: "Đang kiểm…" });
-        const c = (st.channelChecks || {})[id], err = st.ytErrors[id];
-        if (!c) return [el("span", { class: "nn-muted", text: "chưa kiểm" }), err ? el("div", { class: "nn-muted nn-bad", title: err, text: "không mở được profile" }) : null];
-        const b = c.status === "has" ? ["Có kênh", "ok"] : c.status === "none" ? ["Chưa có kênh", "warn"] : c.status === "loggedout" ? ["Đã đăng xuất", "bad"] : ["Không rõ", ""];
-        const when = c.checkedAt ? "kiểm " + new Date(c.checkedAt).toLocaleDateString("vi-VN") : "";
-        return [el("span", { class: "pxm-badge " + b[1], text: b[0] }), el("div", { class: "nn-muted", text: [c.channelName, when].filter(Boolean).join(" · ") }),
-          err ? el("div", { class: "nn-muted nn-bad", title: err, text: "lượt kiểm vừa rồi không mở được profile" }) : null];
-      };
-      const cb = el("input", { type: "checkbox", checked: st.selected.has(pid), "aria-label": "Chọn chạy " + toText(p.name || pid),
-        onclick: (e) => { e.stopPropagation(); if (e.target.checked) st.selected.add(pid); else st.selected.delete(pid); render(); } });
+      // Kết quả kiểm kênh YouTube gần nhất: có kênh / chưa có kênh / đã đăng xuất.
+      const c = (st.channelChecks || {})[pid], err = st.ytErrors[pid];
+      const yt = st.ytCheck.running && st.ytCheck.name === name ? el("span", { class: "pfd-st run" }, el("span", { class: "pfx-spin", "aria-hidden": "true" }), "Đang kiểm")
+        : !c ? (err ? dot("bad", "Không mở được", err) : dim("Chưa kiểm"))
+        : dot(c.status === "has" ? "ok" : c.status === "none" ? "warn" : c.status === "loggedout" ? "bad" : "", c.status === "has" ? "Có kênh" : c.status === "none" ? "Chưa có kênh" : c.status === "loggedout" ? "Đã đăng xuất" : "Không rõ",
+            (c.checkedAt ? "Kiểm " + new Date(c.checkedAt).toLocaleDateString("vi-VN") : "") + (err ? ". Lượt kiểm vừa rồi không mở được profile: " + err : ""));
+      const toggle = (on) => { if (on === undefined ? !st.selected.has(pid) : on) st.selected.add(pid); else st.selected.delete(pid); render(); };
       const srcBits = [info.nCh && info.nCh + " kênh", info.nKw && info.nKw + " từ khóa", info.nVid && info.nVid + " video"].filter(Boolean);
-      const r = info.run;
-      const tr = el("tr", { class: (st.curGpmId === pid ? "nn-current " : "") + (st.selected.has(pid) ? "nn-picked" : "") },
-        el("td", { class: "nn-col-check" }, cb),
-        el("td", {}, el("div", { class: "nn-name", text: toText(p.name || pid) }), el("div", { class: "nn-muted", text: gObj ? toText(gObj.name) : "" })),
-        el("td", {}, ytLabel(pid)),
-        el("td", {}, info.hasSource ? el("span", { title: info.fromGroup ? "Nguồn lấy từ nguồn mặc định của nhóm. Bấm Sửa nguồn để đặt nguồn riêng cho profile này." : "", text: srcBits.join(" · ") + (info.fromGroup ? " · theo nhóm" : "") }) : el("span", { class: "pxm-badge warn", text: "Chưa có nguồn" })),
-        el("td", {}, isMissingProxy(p) ? el("span", { class: "pxm-badge warn", title: "Profile này chưa gắn proxy trong GPM", text: "Chưa có proxy" }) : el("span", { class: "nn-muted", text: "có" })),
-        el("td", {}, info.lastAt
-          ? [el("div", { text: fmtDate(info.lastAt) }), r ? el("div", { class: "nn-muted" + (info.errors ? " nn-bad" : ""), text: "xem " + (r.watched || 0) + (r.liked ? " · like " + r.liked : "") + (r.commented ? " · bình luận " + r.commented : "") + (info.errors && !info.issue ? " · " + info.errors + " lỗi" : "") }) : null,
-             info.issue ? el("div", { class: "nn-issue" + (info.issue.action ? " act" : ""), title: info.issue.fix + "\n\n" + info.issue.message, text: info.issue.label }) : null]
-          : el("span", { class: "nn-muted", text: "chưa chạy" }),
-          autoNext(pid)),
-        el("td", { class: "nn-col-act" }, el("button", { class: "btn btn-secondary nn-mini", type: "button", text: info.hasSource ? "Sửa nguồn" : "Thêm nguồn", onclick: (e) => { e.stopPropagation(); st.curGpmId = pid; render(); } })));
-      tr.addEventListener("click", (e) => { if (e.target.closest("input, button")) return; st.curGpmId = pid; render(); });
+      const r = info.run, at = st.auto && st.auto.enabled && st.auto.nextByGpm ? st.auto.nextByGpm[pid] : 0;
+      const result = !info.lastAt ? dim("—")
+        : info.issue ? el("span", { class: info.issue.action ? "pfd-err" : "pfd-warn", title: info.issue.fix + "\n\n" + info.issue.message, text: info.issue.label })
+        : r ? el("span", { class: info.errors ? "pfd-err" : "", text: "xem " + (r.watched || 0) + (r.liked ? " · like " + r.liked : "") + (r.commented ? " · bình luận " + r.commented : "") + (info.errors ? " · " + info.errors + " lỗi" : "") }) : dim("—");
+      const tr = el("tr", { class: (st.selected.has(pid) ? "on" : "") + (st.curGpmId === pid ? " open" : "") },
+        el("td", { class: "pfd-chk" }, el("input", { type: "checkbox", checked: st.selected.has(pid), "aria-label": "Tick chạy " + name, onchange: (e) => toggle(e.target.checked) })),
+        el("td", { class: "pfd-num", text: String(index + 1) }),
+        el("td", { class: "pfd-strong", text: name }),
+        el("td", { text: gObj ? toText(gObj.name) : "" }),
+        el("td", {}, yt),
+        el("td", { class: "pfd-clip" }, c && c.channelName ? c.channelName : dim("—")),
+        el("td", {}, info.hasSource ? el("span", { title: info.fromGroup ? "Nguồn lấy từ nguồn mặc định của nhóm. Bấm Sửa nguồn để đặt nguồn riêng cho profile này." : "", text: srcBits.join(" · ") + (info.fromGroup ? " · theo nhóm" : "") }) : dot("warn", "Chưa có nguồn")),
+        el("td", {}, isMissingProxy(p) ? dot("warn", "Chưa có", "Profile này chưa gắn proxy trong GPM") : dot("ok", "Có")),
+        el("td", {}, info.lastAt ? fmtDate(info.lastAt) : dim("chưa chạy")),
+        el("td", { class: "pfd-clip" }, result),
+        el("td", {}, at ? (at <= Date.now() + 60000 ? "tới lượt" : fmtWhen(at)) : dim("—")),
+        el("td", { class: "pfd-act" }, el("button", { class: "pfd-link", type: "button", text: info.hasSource ? "Sửa nguồn" : "Thêm nguồn", onclick: () => { st.curGpmId = pid; render(); } })));
+      tr.addEventListener("click", (e) => { if (!e.target.closest("input, button, select, a")) toggle(); });
       tbody.appendChild(tr);
-    }
+    });
   }
 
   function renderEditor() {
