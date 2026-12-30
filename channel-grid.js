@@ -57,6 +57,7 @@
     return s;
   }
   const I = {
+    link: ["M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5", "M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"],
     open: ["M15 3h6v6", "M10 14 21 3", "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"],
     warn: ["m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "M12 9v4", "M12 17h.01"],
     search: ["m21 21-4.34-4.34", "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z"],
@@ -394,7 +395,8 @@
     const nameCell = el("th", { scope: "row", class: "cg-sticky1 cg-name" + (c.enabled ? "" : " off"), dataset: { id: String(c.id) }, title: "Nháy đúp để đổi tên", ondblclick: (ev) => { if (!ev.target.closest("button")) startRename(c); } },
       el("span", { class: "cg-name-text", title: c.name, text: c.name }), warn,
       el("button", { type: "button", class: "cg-open", title: "Mở chi tiết (proxy, AI, đổi tên…)", "aria-label": `Mở chi tiết ${c.name}`, onclick: () => window.ChannelConfigUI && window.ChannelConfigUI.open(c.name) }, icon(I.open, 14)),
-      el("button", { type: "button", class: "cg-open", title: "Nhân bản kênh này", "aria-label": `Nhân bản ${c.name}`, onclick: () => cloneRows([c]) }, icon(I.copy, 14)));
+el("button", { type: "button", class: "cg-open cg-links", title: "Xem và thêm link video của kênh này", "aria-label": `Link video của ${c.name}`, onclick: () => window.swOpenVideoList && window.swOpenVideoList(c.name) }, icon(I.link, 14), el("span", { text: "Link video" })),
+            el("button", { type: "button", class: "cg-open", title: "Nhân bản kênh này", "aria-label": `Nhân bản ${c.name}`, onclick: () => cloneRows([c]) }, icon(I.copy, 14)));
     const tr = el("tr", { class: (sel ? "sel " : "") + (st.edits.has(c.id) ? "dirty-row" : "") }, el("td", { class: "cg-sticky0" }, check), nameCell);
     st.cols.forEach((col, ci) => tr.append(cell(ec, col, r, ci)));
     return tr;

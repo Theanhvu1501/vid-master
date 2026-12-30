@@ -87,12 +87,20 @@
     const kids = [el("div", "nav-sub-title", g.label)];
     if (g.lead) kids.push(el("span", "nav-sub-lead", g.lead));
     const list = el("div", "nav-sub-list");
-    let pendingSection = "";
+    let pendingSection = "", curItems = null;
     for (const { it, b } of g.items.map((it) => ({ it, b: byKey.get(P.keyOf(it.tab, it.sub)) }))) {
       // Tiêu đề phần gắn với trang đầu của phần; trang đó bị ẩn theo quyền thì tiêu đề chuyển sang trang kế tiếp còn dùng được.
       if (it.section) pendingSection = it.section;
       if (!usable(b)) continue;
-      if (pendingSection) { list.append(el("div", "nav-sub-section", pendingSection.split(" — ")[0])); pendingSection = ""; }
+      // Mỗi phần là một cụm: tên cụm + các trang của cụm. Nhóm nhiều trang thì chỉ cụm đang dùng mở ra, cụm khác thu về tên cụm.
+      if (pendingSection) {
+        const grp = el("div", "nav-sub-group"), head = el("button", "nav-sub-section", pendingSection.split(" — ")[0]);
+        head.type = "button"; head.setAttribute("aria-expanded", "false");
+        head.addEventListener("click", () => {
+          for (const g2 of list.querySelectorAll(".nav-sub-group")) { const open = g2 === grp; g2.classList.toggle("open", open); g2.firstChild.setAttribute("aria-expanded", String(open)); }
+        });
+        grp.append(head, el("div", "nav-sub-items")); list.append(grp); curItems = grp.lastChild; pendingSection = "";
+      }
       const on = keyOfBtn(b) === activeKey;
       const s = el("button", "nav-sub" + (on ? " active" : "")); s.type = "button";
       if (on) s.setAttribute("aria-current", "page");
@@ -101,7 +109,8 @@
       // Mô tả và tên cũ luôn có trong DOM; cửa sổ hẹp (thanh ngang) thì CSS ẩn bớt, khi đó vẫn xem được qua title.
 if (it.desc) { s.append(el("span", "nav-sub-desc", it.desc)); s.title = it.desc; }
       s.addEventListener("click", () => { if (!on) b.click(); });
-      list.append(s);
+      (curItems || list).append(s);
+      if (on && curItems) { curItems.parentElement.classList.add("open", "current"); curItems.parentElement.firstChild.setAttribute("aria-expanded", "true"); }
     }
     kids.push(list);
     bar.replaceChildren(...kids); bar.hidden = false;

@@ -337,3 +337,26 @@ html body .content .btn-secondary, html body .logd-act { color: #0F172A; backgro
 html body .content .btn-secondary:hover:not(:disabled) { background: #CBD5E1; border-color: #CBD5E1; }
 html body .content .btn-secondary:disabled { color: #94A3B8; background: #EEF1F5; border-color: #EEF1F5; opacity: 1; }
 .cd-seg { background: #DDE3EA; border-color: #DDE3EA; }
+
+/* ---------- 7. Hàng tab con theo cụm: cụm đang dùng mở ra, cụm khác thu về tên cụm (bấm để mở) ---------- */
+.nav-sub-list { flex-wrap: nowrap; gap: 0; overflow-x: auto; scrollbar-width: none; }
+.nav-sub-group { display: flex; align-items: center; flex: none; }
+.nav-sub-group + .nav-sub-group { margin-left: 6px; padding-left: 6px; border-left: 1px solid #E2E8F0; }
+.nav-sub-items { display: flex; align-items: center; }
+button.nav-sub-section, button.nav-sub-section:first-child { display: inline-flex; align-items: center; gap: 6px; height: 30px; margin: 0; padding: 0 10px; font: inherit; font-size: 13.5px; font-weight: 500; letter-spacing: 0; text-transform: none; color: #475569; background: none; border: 0; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+button.nav-sub-section::after { content: ""; width: 6px; height: 6px; margin-top: -3px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
+button.nav-sub-section:hover { color: #0F172A; background: #F1F5F9; }
+button.nav-sub-section:focus-visible { outline: 2px solid #1E3A5F; outline-offset: -2px; }
+/* Nhóm nhiều trang (Video): thu cụm không dùng */
+.nav-subbar-dense .nav-sub-group:not(.open) .nav-sub-items { display: none; }
+.nav-subbar-dense .nav-sub-group.current:not(.open) > button.nav-sub-section { color: #1E3A5F; font-weight: 700; }
+/* Cụm đang mở: tên cụm thành nhãn nhỏ, không còn mũi tên */
+.nav-sub-group.open > button.nav-sub-section, .nav-subbar:not(.nav-subbar-dense) button.nav-sub-section { height: 20px; padding: 0 6px 0 4px; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #94A3B8; cursor: default; background: none; }
+.nav-sub-group.open > button.nav-sub-section::after, .nav-subbar:not(.nav-subbar-dense) button.nav-sub-section::after { display: none; }
+
+/* ---------- 8. Nút đầu trang (Tải lại, bộ chọn ngày, cách xem…) lên thanh trên cùng, không chiếm một hàng riêng ---------- */
+.content .tab-header:has(button), .content :is(.sw-head, .bt-head, .cd-head) { position: fixed; top: 12px; right: 200px; z-index: 60; display: flex; align-items: center; gap: 6px; width: auto; margin: 0; padding: 0; border: 0; background: none; }
+.content input.cg-search { padding-left: 32px !important; }
+.content .folder-input-wrap input { padding-right: 30px !important; }
+.nav-sub-list::-webkit-scrollbar { display: none; }
+.content .sw-head .sw-view-switch { height: 32px; padding: 2px; align-items: stretch; border-radius: 6px; } .content .sw-view-switch button { padding: 0 10px; font-size: 13px; border-radius: 4px; }

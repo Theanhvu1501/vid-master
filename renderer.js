@@ -5908,7 +5908,33 @@ async function runConcat() {
     // chỉ vẽ lại nếu người dùng vẫn đang xem đúng kênh này ở tab Video
     const still = sideEl?.querySelector(".vl");
     if (still && selectedName === c.name && sideTab === "run") paintUrlList(c, still);
+    // Ngăn kéo "Link video" mở từ Bảng cấu hình cũng dùng chung danh sách này.
+    const drawerHost = document.querySelector("#vl-drawer .vl");
+    if (drawerHost && drawerHost.dataset.name === c.name) paintUrlList(c, drawerHost);
   }
+  /** Mở danh sách link video của một kênh trong ngăn kéo bên phải (dùng ở Bảng cấu hình, nơi không có khung bên). */
+  window.swOpenVideoList = (name) => {
+    const c = channels.get(name);
+    if (!c) { appToast("Không tìm thấy kênh " + name, { kind: "error" }); return; }
+    let d = document.getElementById("vl-drawer");
+    if (!d) {
+      d = document.createElement("aside"); d.id = "vl-drawer"; d.className = "logd-panel vl-drawer"; d.setAttribute("aria-label", "Link video của kênh");
+      const head = document.createElement("div"); head.className = "logd-head";
+      const b = document.createElement("b"), sub = document.createElement("span"); sub.className = "logd-sub";
+      const x = document.createElement("button"); x.type = "button"; x.className = "logd-act"; x.textContent = "Đóng";
+      x.addEventListener("click", () => { d.hidden = true; });
+      head.append(b, sub, x);
+      const host = document.createElement("div"); host.className = "vl vl-drawer-body";
+      d.append(head, host); document.body.append(d);
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !d.hidden) d.hidden = true; });
+    }
+    d.querySelector(".logd-head b").textContent = "Link video";
+    d.querySelector(".logd-sub").textContent = c.name;
+    const host = d.querySelector(".vl"); host.dataset.name = c.name; host.dataset.vlCtx = "";
+    d.hidden = false;
+    mountUrlList(host, c);
+    d.querySelector(".logd-act").focus();
+  };
   function mountUrlList(host, c) {
     paintUrlList(c, host);
     loadUrlList(c, null);
