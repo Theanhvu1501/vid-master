@@ -7,7 +7,8 @@
 
 const GQL_URL = "https://gql.twitch.tv/gql";
 const WEB_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
-const PAGE = 30;
+const PAGE = 30;          // danh sách chung: Twitch chỉ cho tối đa 30 kênh mỗi lần hỏi
+const PAGE_IN_GAME = 100; // trong một danh mục thì cho tới 100. Twitch hiện từ chối trang thứ hai, nên lấy trang đầu càng đầy càng tốt.
 
 async function gql(query, variables, { fetchFn = globalThis.fetch, signal } = {}) {
   let lastErr = null;
@@ -81,10 +82,22 @@ export async function listLive(f = {}, opts = {}) {
   const min = Number(f.minViewers) || 0, max = Number(f.maxViewers) || 0;
   const out = [], seen = new Set();
   let after = null;
+  // Nhờ Twitch lọc ngôn ngữ luôn: lọc ở máy thì chỉ soi được ~1200 kênh đông nhất, ngôn ngữ ít người gần như không còn kênh nào.
+  let langs = /^[a-z]{2,3}(-[a-z]{2,4})?$/.test(lang) ? [lang.toUpperCase().replace("-", "_")] : null;
+  const ask = (lg) => {
+    const o = `options:{sort:VIEWER_COUNT${lg ? ", broadcasterLanguages:$langs" : ""}}`, lv = lg ? ",$langs:[Language!]" : "", extra = lg ? { langs: lg } : {};
+    return f.categorySlug
+      ? gql(`query($slug:String!,$first:Int!,$after:Cursor${lv}){ game(slug:$slug){ streams(first:$first, after:$after, ${o}){ pageInfo{hasNextPage} edges{ cursor node{ ${STREAM_FIELDS} } } } } }`, { slug: f.categorySlug, first: PAGE_IN_GAME, after, ...extra }, opts)
+      : gql(`query($first:Int!,$after:Cursor${lv}){ streams(first:$first, after:$after, ${o}){ pageInfo{hasNextPage} edges{ cursor node{ ${STREAM_FIELDS} } } } }`, { first: PAGE, after, ...extra }, opts);
+  };
   for (let page = 0; page < 40 && out.length < limit; page++) {
-    const d = f.categorySlug
-      ? await gql(`query($slug:String!,$first:Int!,$after:Cursor){ game(slug:$slug){ streams(first:$first, after:$after, options:{sort:VIEWER_COUNT}){ pageInfo{hasNextPage} edges{ cursor node{ ${STREAM_FIELDS} } } } } }`, { slug: f.categorySlug, first: PAGE, after }, opts)
-      : await gql(`query($first:Int!,$after:Cursor){ streams(first:$first, after:$after, options:{sort:VIEWER_COUNT}){ pageInfo{hasNextPage} edges{ cursor node{ ${STREAM_FIELDS} } } } }`, { first: PAGE, after }, opts);
+    let d;
+    try { d = await ask(langs); }
+    catch (e) {
+      // Mã ngôn ngữ Twitch không nhận (người dùng gõ tay) -> quay về lọc ở máy như cũ.
+      if (!langs || page > 0 || (opts.signal && opts.signal.aborted)) throw e;
+      langs = null; d = await ask(null);
+    }
     const conn = f.categorySlug ? d.game && d.game.streams : d.streams;
     const edges = (conn && conn.edges) || [];
     if (!edges.length) break;

@@ -57,6 +57,12 @@ export function register(ctx) {
     }
     log("Lấy danh sách kênh đang live…");
     const live = await api.listLive({ categorySlug, language: s.language, minViewers: s.minViewers, maxViewers: s.maxViewers, limit: s.scanLimit }, { signal });
+    if (!live.length) {
+      state.channels = []; state.scannedAt = Date.now();
+      const conds = [s.category ? `danh mục "${s.category}"` : "", s.language ? `ngôn ngữ "${s.language}"` : "", s.minViewers ? `từ ${s.minViewers} người xem` : "", s.maxViewers ? `tối đa ${s.maxViewers} người xem` : ""].filter(Boolean);
+      log(`⚠️ Lúc này không có kênh nào đang live` + (conds.length ? ` khớp ${conds.join(", ")}` : "") + `. Chưa tải gì cả. Thử đổi danh mục, bỏ trống ngôn ngữ, hoặc quét lại vào giờ khác.`);
+      return;
+    }
     log(`Có ${live.length} kênh đang live khớp điều kiện. Đọc phần About từng kênh…`);
     const kept = [];
     let failed = 0;
