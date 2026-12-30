@@ -7,13 +7,15 @@ import { BrowserWindow, app, shell } from "electron";
 import { videoIdFromInput, fetchVideoInfo } from "../sheet/nurture-video-info.js";
 import { getAssistantService } from "../assistant/service.js";
 import { makeCommentWriter } from "../assistant/comment.js";
-import { connectProfile, closeProfile } from "../sheet/gpm-client.js";
+import { connectProfile, closeProfile, listGpmProfilesFull } from "../sheet/gpm-client.js";
 import * as nurtureStore from "../sheet/nurture-store.js";
 import { runNurture } from "../sheet/nurture-runner.js";
 import { collectCandidates } from "../sheet/nurture-collect.js";
 import { watchVideo } from "../sheet/watch-session.js";
 import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment, readVideoContext, postComment } from "../sheet/interactions.js";
-import { withGpmProfileLock } from "../sheet/gpm-lock.js";
+import { withGpmProfileLock, isGpmProfileBusy } from "../sheet/gpm-lock.js";
+import { planAuto } from "../sheet/nurture-schedule.js";
+import * as onboardStore from "../sheet/onboard-store.js";
 
 export function register(ctx) {
   const { ipcMain, YTDLP_PATH } = ctx;
@@ -37,6 +39,8 @@ export function register(ctx) {
   // Trạng thái chạy nuôi kênh: chỉ cho phép một lần chạy tại một thời điểm.
   let nurtureRunning = false;
   let nurtureAbortController = null;
+  let runningAuto = false;      // lượt đang chạy là do lịch tự chạy (không phải nút Chạy)
+  let autoPausedUntil = 0;      // bấm Dừng lúc lịch đang chạy -> lịch nghỉ tới thời điểm này
 
   // nurture:get-state — trả về settings, profiles và runs
   ipcMain.handle("nurture:get-state", async () => {
@@ -46,7 +50,9 @@ export function register(ctx) {
       const runs = nurtureStore.loadRuns();
       // 200 bình luận gần nhất, mới trước, cho bảng "Bình luận đã đăng".
       const comments = nurtureStore.loadComments().slice(-200).reverse();
-      return { ok: true, settings, profiles, runs, comments, running: nurtureRunning };
+      const plan = await autoPlan();
+      const auto = { excluded: plan.excluded, missing: plan.missing, gpmDown: plan.gpmDown, enabled: settings.autoRun, running: nurtureRunning && runningAuto, pausedUntil: autoPausedUntil > Date.now() ? autoPausedUntil : 0, eligible: plan.eligible, due: plan.due.length, next: plan.next, nextByGpm: plan.nextByGpm };
+      return { ok: true, settings, profiles, runs, comments, auto, running: nurtureRunning };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
     }
@@ -56,6 +62,7 @@ export function register(ctx) {
   ipcMain.handle("nurture:save-settings", async (_event, { settings } = {}) => {
     try {
       const saved = nurtureStore.saveSettings(settings);
+      if (settings && settings.autoRun === true) autoPausedUntil = 0; // bật lại lịch thì hết nghỉ
       return { ok: true, settings: saved };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
@@ -113,28 +120,18 @@ export function register(ctx) {
     }
   });
 
-  // nurture:run — chạy nuôi kênh cho danh sách profile ID
-  ipcMain.handle("nurture:run", async (_event, { profileIds } = {}) => {
+  /**
+   * Chạy nuôi kênh cho các profile đã chọn rồi ghi kết quả vào lịch sử. Dùng chung cho nút Chạy và lịch tự chạy.
+   * Người gọi phải kiểm `nurtureRunning` trước; hàm này tự bật/tắt cờ đó.
+   */
+  async function runProfiles(profiles, { auto = false } = {}) {
+    const settings = nurtureStore.loadSettings();
+    const gpmHost = settings.gpmHost || "127.0.0.1:19995";
+    nurtureRunning = true;
+    runningAuto = auto;
+    nurtureAbortController = new AbortController();
+    const signal = nurtureAbortController.signal;
     try {
-      if (nurtureRunning) {
-        return { ok: false, error: "Đang có một phiên nuôi kênh chạy. Vui lòng đợi hoặc dừng trước khi chạy lại." };
-      }
-
-      const allProfiles = nurtureStore.loadProfiles();
-      const ids = Array.isArray(profileIds) ? profileIds.map(String) : [];
-      const profiles = allProfiles.filter((p) => ids.includes(String(p.id)) || ids.includes(String(p.gpmProfileId)));
-
-      if (profiles.length === 0) {
-        return { ok: false, error: "Không có profile nào hợp lệ để chạy." };
-      }
-
-      const settings = nurtureStore.loadSettings();
-      const gpmHost = settings.gpmHost || "127.0.0.1:19995";
-
-      nurtureRunning = true;
-      nurtureAbortController = new AbortController();
-      const signal = nurtureAbortController.signal;
-
       const deps = {
         connectProfile,
         closeProfile,
@@ -154,14 +151,7 @@ export function register(ctx) {
       let results;
       let stopped = false;
       try {
-        const out = await runNurture({
-          profiles,
-          settings,
-          gpmHost,
-          deps,
-          onProgress: sendNurtureProgress,
-          signal,
-        });
+        const out = await runNurture({ profiles, settings, gpmHost, deps, onProgress: sendNurtureProgress, signal });
         results = out.results;
         stopped = out.stopped;
       } catch (runErr) {
@@ -188,6 +178,7 @@ export function register(ctx) {
             commented: r.commented,
             errors: r.errors || [],
             stopped: r.stopped || stopped,
+            auto,
           });
         } catch (e) {
           console.error("[nurture:run] appendRun lỗi:", e && e.message);
@@ -211,17 +202,82 @@ export function register(ctx) {
           console.error("[nurture:run] upsertProfile lỗi:", e && e.message);
         }
       }
-
+      return { results, stopped };
+    } finally {
       nurtureRunning = false;
+      runningAuto = false;
       nurtureAbortController = null;
+    }
+  }
 
+  // nurture:run — chạy nuôi kênh cho danh sách profile ID
+  ipcMain.handle("nurture:run", async (_event, { profileIds } = {}) => {
+    try {
+      if (nurtureRunning) {
+        return { ok: false, error: runningAuto ? "Lịch tự chạy đang chạy một lượt. Đợi lượt đó xong (hoặc bấm Dừng) rồi chạy lại." : "Đang có một phiên nuôi kênh chạy. Vui lòng đợi hoặc dừng trước khi chạy lại." };
+      }
+      const allProfiles = nurtureStore.loadProfiles();
+      const ids = Array.isArray(profileIds) ? profileIds.map(String) : [];
+      const profiles = allProfiles.filter((p) => ids.includes(String(p.id)) || ids.includes(String(p.gpmProfileId)));
+      if (profiles.length === 0) {
+        return { ok: false, error: "Không có profile nào hợp lệ để chạy." };
+      }
+      const { results, stopped } = await runProfiles(profiles);
       return { ok: true, results, stopped };
     } catch (err) {
-      nurtureRunning = false;
-      nurtureAbortController = null;
       return { ok: false, error: err && err.message ? err.message : String(err) };
     }
   });
+
+  // ---- Lịch tự chạy -----------------------------------------------------------------------------------
+  // Mỗi phút xem có profile nào tới lượt (sheet/nurture-schedule.js) thì chạy một mẻ, tối đa bằng "số luồng".
+  // Nhường nút Chạy tay và mọi việc khác đang giữ profile (upload, tạo kênh...). Bấm Dừng thì nghỉ 1 tiếng.
+  const AUTO_TICK_MS = 60000;
+  const AUTO_PAUSE_AFTER_STOP_MS = 60 * 60000;
+
+  /** Profile đang được Tạo kênh tự động nuôi theo lịch riêng của nó -> lịch này không đụng tới. */
+  function onboardNurturing() {
+    try { return new Set(onboardStore.loadState().jobs.filter((j) => j.status === "nurturing" && j.gpmProfileId).map((j) => String(j.gpmProfileId))); }
+    catch { return new Set(); }
+  }
+
+  // Danh sách profile còn trong GPM (nhớ 10 phút). Profile đã xóa khỏi GPM vẫn còn bản ghi ở Nuôi kênh, không được xếp lịch cho nó.
+  // GPM không trả lời -> null: không biết profile nào còn, lịch đứng yên chứ không chạy bừa rồi báo lỗi hàng loạt.
+  let gpmKnown = { at: 0, ids: null };
+  async function knownGpmIds() {
+    if (gpmKnown.ids && Date.now() - gpmKnown.at < 10 * 60000) return gpmKnown.ids;
+    try {
+      const list = await listGpmProfilesFull(nurtureStore.loadSettings().gpmHost || "127.0.0.1:19995");
+      gpmKnown = { at: Date.now(), ids: new Set(list.map((p) => String(p.profileId || p.id))) };
+      return gpmKnown.ids;
+    } catch { gpmKnown = { at: 0, ids: null }; return null; }
+  }
+
+  async function autoPlan(now = Date.now()) {
+    const known = await knownGpmIds();
+    const plan = planAuto({ profiles: nurtureStore.loadProfiles(), settings: nurtureStore.loadSettings(), now, isBusy: isGpmProfileBusy, exclude: onboardNurturing(), known });
+    return { ...plan, gpmDown: !known };
+  }
+
+  async function autoTick() {
+    try {
+      const settings = nurtureStore.loadSettings();
+      if (!settings.autoRun || nurtureRunning || Date.now() < autoPausedUntil) return;
+      const plan = await autoPlan();
+      if (plan.gpmDown || nurtureRunning) return; // GPM chưa mở, hoặc có người vừa bấm Chạy trong lúc chờ GPM trả lời
+      const batch = plan.due.slice(0, settings.concurrency || 1);
+      if (!batch.length) return;
+      sendNurtureProgress({ type: "nurture", status: "auto-start", message: "tự chạy theo lịch: " + batch.map((p) => p.name || p.gpmProfileId).join(", ") });
+      try { await runProfiles(batch, { auto: true }); }
+      finally { sendNurtureProgress({ type: "nurture", status: "auto-done" }); }
+    } catch (err) {
+      console.error("[nurture:auto] lỗi:", err && err.message);
+    }
+  }
+  const autoTimer = setInterval(autoTick, AUTO_TICK_MS);
+  if (typeof autoTimer.unref === "function") autoTimer.unref();
+  setTimeout(autoTick, 5000);
+  try { if (nurtureStore.loadSettings().autoRun) console.log("[nurture] Lịch tự chạy đang bật"); } catch { /* chỉ là log */ }
 
   // nurture:stop — hủy phiên nuôi kênh đang chạy
   ipcMain.handle("nurture:stop", async () => {
@@ -229,8 +285,9 @@ export function register(ctx) {
       if (!nurtureRunning || !nurtureAbortController) {
         return { ok: true, message: "Không có phiên nuôi kênh nào đang chạy." };
       }
+      if (runningAuto) autoPausedUntil = Date.now() + AUTO_PAUSE_AFTER_STOP_MS;
       nurtureAbortController.abort();
-      return { ok: true };
+      return { ok: true, pausedUntil: autoPausedUntil };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
     }

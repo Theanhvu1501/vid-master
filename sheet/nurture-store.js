@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
+import { normalizeAuto } from "./nurture-schedule.js";
 
 // Lịch sử chạy chỉ giữ 50 lần gần nhất (spec §6.1).
 export const MAX_RUNS = 50;
@@ -42,6 +43,11 @@ export const DEFAULT_NURTURE_SETTINGS = {
   // Profile mới thêm vào Nuôi kênh chỉ xem và like trong N ngày đầu, sau đó mới bình luận (0 = bình luận ngay).
   commentAfterDays: 3,
   keepBrowserOpen: false,
+  // Tự chạy theo lịch (sheet/nurture-schedule.js): mỗi profile có nguồn chạy N lần mỗi ngày trong khung giờ, giờ cụ thể rải ngẫu nhiên.
+  autoRun: false,
+  autoRunsPerDay: 1,
+  autoStartHour: 8,
+  autoEndHour: 23,
   // Bình luận do AI viết theo nội dung video (nguồn AI ở Cài đặt chung). Tắt thì quay về cách bấm câu gợi ý (commentAdapter).
   aiComment: true,
   gpmHost: "127.0.0.1:19995",
@@ -159,6 +165,7 @@ function count(v) {
 export function normalizeSettings(settings) {
   const s = settings && typeof settings === "object" ? settings : {};
   const d = DEFAULT_NURTURE_SETTINGS;
+  const auto = normalizeAuto(s);
   const ca = s.commentAdapter && typeof s.commentAdapter === "object" ? s.commentAdapter : {};
   const watchMinSec = numIn(s.watchMinSec, d.watchMinSec, { min: 0, max: 3600, integer: true });
   const watchMaxSec = Math.max(
@@ -183,6 +190,10 @@ export function normalizeSettings(settings) {
     maxSuggestedPerRun: numIn(s.maxSuggestedPerRun, d.maxSuggestedPerRun, { min: 0, integer: true }),
     commentAfterDays: numIn(s.commentAfterDays, d.commentAfterDays, { min: 0, max: 365, integer: true }),
     keepBrowserOpen: s.keepBrowserOpen === true,
+    autoRun: auto.enabled,
+    autoRunsPerDay: auto.runsPerDay,
+    autoStartHour: auto.startHour,
+    autoEndHour: auto.endHour,
     aiComment: s.aiComment !== false,
     gpmHost: typeof s.gpmHost === "string" && s.gpmHost.trim() ? s.gpmHost.trim() : d.gpmHost,
     commentAdapter: {

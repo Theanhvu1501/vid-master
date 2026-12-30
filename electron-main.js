@@ -2889,6 +2889,11 @@ app.whenReady().then(() => setTimeout(() => {
     const file = path.join(app.isPackaged ? app.getPath("userData") : process.cwd(), ".onboard", "state.json");
     if (fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8")).active === true) lazyIpc.ensure("onboard").catch((e) => console.error("[onboard] không nạp được:", e && e.message));
   } catch { /* file hỏng: để người dùng mở tab rồi xử lý */ }
+  // Nuôi kênh: đang bật "Tự chạy theo lịch" thì nạp nhóm nurture để bộ hẹn giờ của nó chạy mà không cần mở tab.
+  try {
+    const file = path.join(app.isPackaged ? app.getPath("userData") : process.cwd(), ".channel-nurture", "settings.json");
+    if (fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8")).autoRun === true) lazyIpc.ensure("nurture").catch((e) => console.error("[nurture] không nạp được:", e && e.message));
+  } catch { /* file hỏng: mở tab Nuôi kênh sẽ báo */ }
 }, 20000));
 
 // IPC Handlers

@@ -74,6 +74,7 @@
       st.profiles = Array.isArray(r.profiles) ? r.profiles : [];
       st.runs = Array.isArray(r.runs) ? r.runs : [];
       st.comments = Array.isArray(r.comments) ? r.comments : [];
+      st.auto = r.auto && typeof r.auto === "object" ? r.auto : null;
       st.busy = !!r.running;
     } catch (e) {
       toast(cleanError(e), "error");
@@ -161,8 +162,9 @@
     try {
       const r = await api().stop();
       if (!r || !r.ok) throw new Error(r && r.error);
-      toast("Đã gửi lệnh dừng.");
+      toast(r.pausedUntil ? "Đã dừng. Lịch tự chạy nghỉ tới " + fmtWhen(r.pausedUntil) + "." : "Đã gửi lệnh dừng.");
       st.busy = false;
+      await load();
     } catch (e) {
       toast(cleanError(e), "error");
     }
@@ -232,6 +234,7 @@
       el("h2", { text: "Nuôi kênh" }),
       el("p", { text: "Mỗi dòng là một profile: đã có nguồn video chưa, proxy có không, lần chạy gần nhất ra sao. Tick các profile cần chạy rồi bấm Chạy." })));
     wrap.appendChild(renderRunbar());
+    wrap.appendChild(renderAutoBar());
     const body = el("div", { class: "nn-body" + (st.curGpmId ? " has-panel" : "") });
     body.appendChild(renderTable());
     if (st.curGpmId) body.appendChild(renderEditor());
@@ -251,6 +254,52 @@
       el("div", { class: "nn-run" },
         el("button", { class: "btn btn-success", disabled: st.busy || !picked, onclick: doRun, text: st.busy ? "Đang chạy…" : picked ? "▶ Chạy " + picked + " profile" : "▶ Chạy" }),
         st.busy ? el("button", { class: "btn btn-danger", onclick: doStop, text: "■ Dừng" }) : null));
+  }
+
+  /** Giờ:phút của một thời điểm; khác ngày hôm nay thì ghi thêm "ngày mai" hoặc ngày/tháng. */
+  function fmtWhen(ms) {
+    const d = new Date(ms), now = new Date(), p = (n) => String(n).padStart(2, "0");
+    const hm = p(d.getHours()) + ":" + p(d.getMinutes());
+    if (d.toDateString() === now.toDateString()) return hm;
+    const tmr = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    return hm + (d.toDateString() === tmr.toDateString() ? " ngày mai" : " ngày " + d.getDate() + "/" + (d.getMonth() + 1));
+  }
+
+  /**
+   * Lịch tự chạy: bật/tắt, số lần mỗi ngày, khung giờ, và tình trạng hiện tại (bao nhiêu profile, lượt kế lúc nào).
+   * Ước lượng luôn xem khung giờ có đủ cho ngần ấy profile không, để người dùng biết khi nào phải tăng số luồng.
+   */
+  function renderAutoBar() {
+    const s = st.settings || {}, a = st.auto || {}, on = s.autoRun === true;
+    const save = async (patch) => { await saveSettings(patch); await load(); render(); };
+    const chk = el("input", { type: "checkbox", checked: on, onchange: () => save({ autoRun: chk.checked }) });
+    const num = (key, val, min, max, label) => { const i = numberInput(val, (v) => { if (Number.isFinite(v)) save({ [key]: Math.floor(v) }); }, { min, max, step: 1 }); i.setAttribute("aria-label", label); return i; };
+    const start = s.autoStartHour == null ? 8 : s.autoStartHour, end = s.autoEndHour == null ? 23 : s.autoEndHour, per = s.autoRunsPerDay || 1;
+    let status, warn = "";
+    if (!on) status = "Đang tắt. Bật lên thì app tự chạy mọi profile đã có nguồn video, mỗi profile vào một giờ ngẫu nhiên trong khung giờ, không cần tick hay bấm Chạy. App phải đang mở.";
+    else if (!a.eligible) status = "Chưa có profile nào có nguồn video nên chưa có gì để chạy. Thêm nguồn cho profile ở bảng dưới.";
+    else {
+      status = a.eligible + " profile có nguồn sẽ tự chạy. " + (a.gpmDown ? "Chưa kết nối được GPM Login nên lịch đang đứng yên; mở GPM lên là chạy tiếp."
+        : a.running ? "Đang chạy một lượt."
+        : a.pausedUntil ? "Đang nghỉ tới " + fmtWhen(a.pausedUntil) + " vì bạn vừa bấm Dừng (tắt rồi bật lại ô này để chạy tiếp ngay)."
+        : a.due ? a.due + " profile đang tới lượt, sẽ bắt đầu trong vòng một phút."
+        : a.next ? "Lượt kế: " + a.next.name + " lúc " + fmtWhen(a.next.at) + "." : "");
+      // Mỗi lượt ≈ số video × thời gian xem trung bình + khoảng 1 phút mở/đóng profile và nghỉ giữa các video.
+      const perRunMin = ((s.videosPerRun || 5) * (((s.watchMinSec || 45) + (s.watchMaxSec || 120)) / 2 + 8)) / 60 + 1;
+      const needH = (a.eligible * per * perRunMin) / 60 / (s.concurrency || 1), haveH = end - start;
+      if (needH > haveH) warn = "Khung giờ không đủ: " + a.eligible + " profile × " + per + " lần cần khoảng " + Math.ceil(needH) + " giờ, khung chỉ có " + haveH + " giờ. Tăng số luồng ở Cách chạy, nới khung giờ hoặc giảm số lần; nếu không, một số profile sẽ bị bỏ lượt.";
+    }
+    // Những profile có nguồn nhưng không nằm trong lịch, kèm lý do, để khỏi thắc mắc "sao profile này không tự chạy".
+    const skipped = on ? [a.excluded ? a.excluded + " profile đang được Tạo kênh tự động nuôi theo lịch riêng nên không nằm trong lịch này (nuôi xong ở đó sẽ tự vào đây)" : "",
+      a.missing ? a.missing + " profile đã bị xóa khỏi GPM nên bị bỏ qua" : ""].filter(Boolean).join("; ") : "";
+    if (on && !a.eligible && (a.excluded || a.gpmDown)) status = a.gpmDown ? "Chưa kết nối được GPM Login nên lịch đang đứng yên; mở GPM lên là chạy tiếp." : "Hiện chưa có profile nào trong lịch này.";
+    if (skipped) status += " " + skipped.charAt(0).toUpperCase() + skipped.slice(1) + ".";
+    return el("div", { class: "nn-auto" + (on ? " on" : "") },
+      el("div", { class: "nn-auto-row" },
+        el("label", { class: "nn-chk nn-auto-chk" }, chk, " Tự chạy theo lịch"),
+        el("span", { class: "nn-auto-opts" }, "mỗi profile ", num("autoRunsPerDay", per, 1, 6, "Số lần chạy mỗi ngày của mỗi profile"), " lần mỗi ngày, từ ", num("autoStartHour", start, 0, 23, "Giờ bắt đầu"), " giờ đến ", num("autoEndHour", end, 1, 24, "Giờ kết thúc"), " giờ")),
+      el("div", { class: "nn-muted nn-auto-status", text: status }),
+      warn ? el("div", { class: "nn-auto-warn", text: warn }) : null);
   }
 
   /** Thông tin quản lý của một profile GPM: nguồn video, lần chạy gần nhất. */
@@ -358,6 +407,13 @@
     });
   }
 
+  /** Dòng "tự chạy: giờ" dưới lần chạy gần nhất, khi lịch tự chạy đang bật và profile này nằm trong lịch. */
+  function autoNext(pid) {
+    const a = st.auto, at = a && a.enabled && a.nextByGpm ? a.nextByGpm[pid] : 0;
+    if (!at) return null;
+    return el("div", { class: "nn-muted nn-auto-next", text: at <= Date.now() + 60000 ? "tự chạy: tới lượt" : "tự chạy: " + fmtWhen(at) });
+  }
+
   function populateProfileList(tbody) {
     tbody.replaceChildren();
     const shown = visibleProfiles();
@@ -379,7 +435,8 @@
         el("td", {}, isMissingProxy(p) ? el("span", { class: "pxm-badge warn", title: "Profile này chưa gắn proxy trong GPM", text: "Chưa có proxy" }) : el("span", { class: "nn-muted", text: "có" })),
         el("td", {}, info.lastAt
           ? [el("div", { text: fmtDate(info.lastAt) }), r ? el("div", { class: "nn-muted" + (info.errors ? " nn-bad" : ""), text: "xem " + (r.watched || 0) + (r.liked ? " · like " + r.liked : "") + (r.commented ? " · bình luận " + r.commented : "") + (info.errors ? " · " + info.errors + " lỗi" : "") }) : null]
-          : el("span", { class: "nn-muted", text: "chưa chạy" })),
+          : el("span", { class: "nn-muted", text: "chưa chạy" }),
+          autoNext(pid)),
         el("td", { class: "nn-col-act" }, el("button", { class: "btn btn-secondary nn-mini", type: "button", text: info.hasSource ? "Sửa nguồn" : "Thêm nguồn", onclick: (e) => { e.stopPropagation(); st.curGpmId = pid; render(); } })));
       tr.addEventListener("click", (e) => { if (e.target.closest("input, button")) return; st.curGpmId = pid; render(); });
       tbody.appendChild(tr);
@@ -763,6 +820,13 @@
           if (st.log.length > 200) st.log.length = 200;
           // Cập nhật vùng log trực tiếp — không rebuild toàn bộ DOM để giữ focus cho các input đang nhập.
           refreshLog();
+          // Lịch tự chạy bắt đầu/xong một mẻ: nạp lại trạng thái (nút Chạy, lần chạy gần nhất, lượt kế). Đang gõ dở thì chỉ làm mới bảng và log.
+          if (status === "auto-start" || status === "auto-done") {
+            load().then(() => {
+              const f = document.activeElement;
+              if (f && st.root && st.root.contains(f) && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)) { renderProfileList(); refreshLog(); } else render();
+            });
+          }
         });
       }
     } catch (e) { /* bỏ qua */ }
