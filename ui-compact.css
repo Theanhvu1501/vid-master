@@ -246,3 +246,17 @@ body.logd-open .logd-btn { display: none; }
 .content .btn:disabled { opacity: .5; }
 .content td .btn { height: 28px !important; padding: 0 10px !important; font-size: 13px !important; }
 .content .btn-icon { width: 32px; height: 32px; border-radius: 6px; }
+
+/* Không còn hiệu ứng nào khi rê chuột vào thẻ/khối: chỉ nút, ô nhập, dòng bảng mới đổi màu, và đổi ngay */
+.content :is(div, section, article, details, li, label, fieldset, table, form):not([class*="progress"]):not([class*="track"]):not([class*="spin"]) { transition: none !important; }
+.content :is(div, section, article, details, li, label, fieldset):hover { transform: none !important; }
+.content :is(.sw-card, .tr-card, .tr-niche, .cd-card, .ccu-template-item, .nn-sum-tile, .aic-card):hover { border-color: var(--border-default) !important; box-shadow: none !important; }
+.cd-skel, .cd-card { animation: none !important; }
+.help-icon:hover, .sw-cog:hover { transform: none; }
+
+/* Bộ chọn khoảng ngày (Thống kê) cao bằng các nút bên cạnh */
+.cd-head-r { gap: 6px; }
+.cd-seg { height: 32px; padding: 2px; gap: 0; align-items: stretch; background: #fff; border: 1px solid #CBD5E1; border-radius: 6px; }
+.cd-seg button { padding: 0 12px; font: inherit; font-size: 13.5px; font-weight: 500; border-radius: 4px; }
+.cd-seg button.active { background: #1E3A5F; font-weight: 600; }
+.cd-seg button:focus-visible { outline: 2px solid #1E3A5F; outline-offset: 1px; }
