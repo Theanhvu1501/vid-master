@@ -360,3 +360,13 @@ button.nav-sub-section:focus-visible { outline: 2px solid #1E3A5F; outline-offse
 .content .folder-input-wrap input { padding-right: 30px !important; }
 .nav-sub-list::-webkit-scrollbar { display: none; }
 .content .sw-head .sw-view-switch { height: 32px; padding: 2px; align-items: stretch; border-radius: 6px; } .content .sw-view-switch button { padding: 0 10px; font-size: 13px; border-radius: 4px; }
+
+/* Nút đầu trang trên thanh trên cùng: nút chữ phẳng có biểu tượng, cùng kiểu với thanh thao tác của các trang bảng */
+html body .content :is(.tab-header, .cd-head, .bt-head) .btn-secondary { display: inline-flex; align-items: center; gap: 7px; height: 32px !important; padding: 0 10px !important; color: #0F172A; font-weight: 500; background: none; border-color: transparent; }
+html body .content :is(.tab-header, .cd-head, .bt-head) .btn-secondary:hover:not(:disabled) { background: #F1F5F9; border-color: transparent; }
+html body .content :is(.tab-header, .cd-head, .bt-head) .btn-secondary:disabled { background: none; border-color: transparent; }
+.content :is(.tab-header, .cd-head, .bt-head) .btn-secondary svg { color: #64748B; flex: none; }
+/* Nút Tải lại đứng một mình: thêm biểu tượng xoay */
+.content .cv-toolbar-actions > .btn:only-child::before { content: ""; width: 16px; height: 16px; background: #64748B; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 11a8 8 0 0 0-14.9-3M4 5v3.5h3.5M4 13a8 8 0 0 0 14.9 3M20 19v-3.5h-3.5'/%3E%3C/svg%3E") center / contain no-repeat; }
+.cd-seg, .content .sw-head .sw-view-switch { background: #fff; border: 1px solid #CBD5E1; }
+.cd-head-r { gap: 2px; } .cd-seg { margin-right: 6px; }

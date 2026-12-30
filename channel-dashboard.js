@@ -129,9 +129,9 @@
       const head = `<div class="cd-head"><div class="cd-title">Thống kê kênh<span>${n ? ` · ${n} kênh` : ""} · máy này</span></div>
         <div class="cd-head-r">${st.data?.offline ? `<span class="cd-chip warn">Mất kết nối, đang xem bản đã lưu</span>` : ""}
           <div class="cd-seg">${[7, 14, 30].map((d) => `<button type="button" data-days="${d}" class="${st.days === d ? "active" : ""}">${d} ngày</button>`).join("")}</div>
-          <button type="button" class="btn btn-secondary cd-btn" id="cd-compact" title="Ẩn các biểu đồ để bảng chi tiết hiện được nhiều kênh nhất">${st.compact ? "Hiện biểu đồ" : "Chỉ xem bảng"}</button>
-          <button type="button" class="btn btn-secondary cd-btn" id="cd-yt" title="Lấy lại lượt xem và sub từ YouTube (tốn một ít quota API)" ${st.yt ? "disabled" : ""}>${st.yt ? "Đang cập nhật…" : "Cập nhật view/sub"}</button>
-          <button type="button" class="btn btn-secondary cd-btn" id="cd-refresh" title="Nạp lại từ web">Làm mới</button></div></div>`;
+          <button type="button" class="btn btn-secondary cd-btn" id="cd-compact" title="Ẩn các biểu đồ để bảng chi tiết hiện được nhiều kênh nhất"><svg class="cd-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M4 15h16M10 5v14"/></svg>${st.compact ? "Hiện biểu đồ" : "Chỉ xem bảng"}</button>
+          <button type="button" class="btn btn-secondary cd-btn" id="cd-yt" title="Lấy lại lượt xem và sub từ YouTube (tốn một ít quota API)" ${st.yt ? "disabled" : ""}><svg class="cd-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/></svg>${st.yt ? "Đang cập nhật…" : "Cập nhật view/sub"}</button>
+          <button type="button" class="btn btn-secondary cd-btn" id="cd-refresh" title="Nạp lại từ web"><svg class="cd-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-3M4 5v3.5h3.5M4 13a8 8 0 0 0 14.9 3M20 19v-3.5h-3.5"/></svg>Làm mới</button></div></div>`;
       if (st.err && !st.data) { root.innerHTML = `${head}<div class="cd-empty"><strong>Chưa tải được thống kê</strong>${esc(st.err)}</div>`; return; }
       if (!st.data) {
         root.innerHTML = `${head}<div class="cd-skel">
