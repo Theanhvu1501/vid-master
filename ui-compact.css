@@ -326,7 +326,7 @@ html body .content .btn-danger { color: #fff; background: #DC2626; border: 1px s
 .content .folder-select > :is(input, button, .btn), .content .folder-input-wrap input { margin: 0 !important; }
 .pfd label, .content :is(.aic-inline, .nn-toolbar, .pfd-form) > label { margin: 0 !important; }
 .content .composer-icon-btn { height: 32px; }
-.aic-wrap > .card-section, .aic-wrap > .aic-card { margin-bottom: 8px; }
+
 /* Nút phụ: nền trắng, viền navy, chữ navy (nền navy nhạt trước đó lẫn với nền trang) */
 html body .content .btn-secondary, html body .logd-act { color: #1E3A5F; background: #fff; border: 1px solid #1E3A5F; font-weight: 600; }
 html body .content .btn-secondary:hover:not(:disabled) { background: #E8EEF5; border-color: #1E3A5F; }
@@ -370,3 +370,44 @@ html body .content :is(.tab-header, .cd-head, .bt-head) .btn-secondary:disabled 
 .content .cv-toolbar-actions > .btn:only-child::before { content: ""; width: 16px; height: 16px; background: #64748B; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 11a8 8 0 0 0-14.9-3M4 5v3.5h3.5M4 13a8 8 0 0 0 14.9 3M20 19v-3.5h-3.5'/%3E%3C/svg%3E") center / contain no-repeat; }
 .cd-seg, .content .sw-head .sw-view-switch { background: #fff; border: 1px solid #CBD5E1; }
 .cd-head-r { gap: 2px; } .cd-seg { margin-right: 6px; }
+
+/* ---------- 9. Lề trang đồng nhất: mọi trang dùng đúng lề của trang Profile (8px hai bên, 4px trên) ---------- */
+html body .content { padding: 4px 8px 8px !important; }
+html body .content .tab-content { max-width: none !important; width: auto !important; margin: 0 !important; padding: 0 !important; }
+.pfd { min-height: calc(100vh - 111px); }
+
+/* ---------- 10. Khoảng cách giữa các thẻ: 8px ở mọi trang; đệm thẻ 10/12, bo 8 ---------- */
+.content :is(div, section, form):has(> .card-section) { gap: 0 8px !important; }
+.content :is(div, section, form):has(> .card-section) > * { margin-top: 0 !important; margin-bottom: 8px !important; }
+.content .info-box { margin: 0 0 8px !important; }
+.content .sw-layout { gap: 8px; margin-top: 8px; }
+.content .sw-banner { margin-top: 8px; }
+.content .bt-layout, .content .tr-layout, #automation .auto-layout, #composer .composer-shell { gap: 8px; }
+#automation .auto-main, #automation .auto-main > .automation-sub { gap: 0; }
+.content .bt-side, #automation .auto-sidebar, #automation .auto-runbar, #composer .composer-sidebar, #composer .composer-layer-card { padding: 10px 12px; border-radius: 8px; }
+#composer .composer-layer-card { margin-bottom: 8px; }
+.content .cn-bar { min-height: 0; padding: 6px 8px; }
+/* Bố cục: preset đang chọn theo màu navy của app, không dùng cam riêng */
+#composer .composer-preset-item { padding: 6px 10px; margin-bottom: 2px; border-radius: 6px; font-size: 13.5px; }
+#composer .composer-preset-item.active { background: #1E3A5F; border-color: #1E3A5F; color: #fff; font-weight: 600; }
+#composer .composer-layer-card.selected { border-color: #1E3A5F; box-shadow: 0 0 0 2px rgba(30, 58, 95, .18); }
+#composer .composer-layer-card.drop-target { border-top-color: #1E3A5F; }
+html body .content :is(.cv-wrap, .aic-wrap, .nn-wrap) { gap: 8px !important; }
+html body .content :is(.cv-wrap, .aic-wrap, .nn-wrap) > * { margin-bottom: 0 !important; }
+html body .content :is(.cv-wrap, .aic-wrap, .nn-wrap) > * > .card-section:last-child { margin-bottom: 0 !important; }
+html body .content .cn-bar { margin-bottom: 0; }
+html body #composer .composer-shell { gap: 8px; }
+html body #composer :is(.composer-sidebar, .composer-layer-card) { padding: 10px 12px; border-radius: 8px; }
+html body #composer .composer-layer-card { margin-bottom: 8px; }
+html body #composer .composer-preset-item { padding: 6px 10px; margin-bottom: 2px; border-radius: 6px; font-size: 13.5px; }
+html body #composer .composer-preset-item.active { background: #1E3A5F; border-color: #1E3A5F; color: #fff; font-weight: 600; }
+html body #composer .composer-layer-card.selected { border-color: #1E3A5F; box-shadow: 0 0 0 2px rgba(30, 58, 95, .18); }
+html body #composer .composer-layer-card.drop-target { border-top-color: #1E3A5F; }
+html body .content :is(.cv-wrap, .aic-wrap, .nn-wrap) { gap: 0 !important; }
+html body .content :is(.cv-wrap, .aic-wrap, .nn-wrap) > * { margin-top: 0 !important; margin-bottom: 0 !important; }
+html body .content :is(.cv-wrap, .aic-wrap, .nn-wrap) > * + * { margin-top: 8px !important; }
+html body .content .cn-bar { margin-bottom: 0 !important; }
+html body .content :is(.cv-wrap, .aic-wrap, .nn-wrap) > .tab-header + * { margin-top: 0 !important; }
+html body .content .onb-checks { margin-bottom: 0; }
+html body .content .sw-head { top: 12px; height: 32px; margin: 0; }
+html body .content :is(.cv-wrap, .aic-wrap, .nn-wrap) > :is(.cv-head, .nn-head, .cv-toolbar) + * { margin-top: 0 !important; }
