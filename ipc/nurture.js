@@ -18,7 +18,8 @@ import { issuesOf, daySummary } from "../sheet/nurture-health.js";
 import { withGpmProfileLock, isGpmProfileBusy } from "../sheet/gpm-lock.js";
 import { planAuto } from "../sheet/nurture-schedule.js";
 import * as onboardStore from "../sheet/onboard-store.js";
-import { loadChannelChecks } from "../sheet/channel-check-store.js";
+import { loadChannelChecks, saveChannelCheck } from "../sheet/channel-check-store.js";
+import { checkChannelOnPage } from "../sheet/channel-check.js";
 
 export function register(ctx) {
   const { ipcMain, YTDLP_PATH } = ctx;
@@ -166,6 +167,15 @@ export function register(ctx) {
         commentedVideoIds: nurtureStore.commentedVideoIds, recordComment: nurtureStore.appendComment,
         totalsForDay: (_runs, pid, day) => nurtureStore.budgetUsed(pid, day),
         loadRuns: () => nurtureStore.loadRuns(),
+        // Lượt nuôi đã mở sẵn profile: tiện cập nhật luôn cột "Kênh YouTube". Đã đăng xuất -> ghi ngay.
+        // Còn đăng nhập mà sổ chưa ghi "có kênh" -> ghé Studio xem có kênh chưa (thêm vài giây), trừ khi người dùng vừa bấm Dừng.
+        afterProfile: async ({ gpmProfileId, page, signedIn, stopped }) => {
+          const old = loadChannelChecks()[gpmProfileId];
+          if (signedIn === false) { saveChannelCheck(gpmProfileId, { status: "loggedout", channelId: old && old.channelId, channelName: old && old.channelName, checkedAt: Date.now() }); return; }
+          if (signedIn !== true || stopped || !page || (old && old.status === "has")) return;
+          const r = await checkChannelOnPage(page);
+          if (r.status === "has" || r.status === "none") saveChannelCheck(gpmProfileId, { ...r, checkedAt: Date.now() });
+        },
       };
 
       let results;

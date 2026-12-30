@@ -217,3 +217,28 @@ test("runner: profile mới thêm chưa đủ số ngày thì không bình luậ
   assert.deepEqual(await run(new Date(NOW - 1 * day).toISOString(), { commentAfterDays: 0 }), { commented: 1, left: 5, warming: false });
   assert.deepEqual(await run(undefined), { commented: 1, left: 5, warming: false });
 });
+
+test("ngôn ngữ: bình luận phải cùng hệ chữ với video; tiếng Việt không được lọt vào video tiếng khác", async () => {
+  const { scriptOf, languageMismatch } = await import("../sheet/nurture-comment.js");
+  assert.equal(scriptOf("猫がかわいい動画").script, "kana");
+  assert.equal(scriptOf("今日的视频很有意思").script, "han");
+  assert.equal(scriptOf("고양이 영상 좋아요").script, "hangul");
+  assert.equal(scriptOf("mocking a boiler tech").script, "latin");
+  assert.equal(scriptOf("😂😂").script, "");
+  const ja = { title: "【猫】子猫を保護しました Rescue kitten", comments: ["かわいすぎる、元気に育ってほしい", "保護してくれてありがとうございます"] };
+  const en = { title: "My boss fired me so I took his clients", comments: ["the part where he calls back begging got me", "never burn the guy who knows the boiler"] };
+  const vi = { title: "Nấu phở bò tại nhà", comments: ["nước dùng trong thật sự, nhìn mà thèm", "ninh xương mấy tiếng vậy bạn ơi"] };
+  assert.equal(languageMismatch("この子の目がきれい", ja), "");
+  assert.equal(languageMismatch("最高", ja), "");                                   // toàn chữ Hán vẫn hợp với video tiếng Nhật
+  assert.match(languageMismatch("the kitten looks so healthy now", ja), /tiếng Nhật/);
+  assert.match(languageMismatch("ông sếp này đáng đời thật", en), /không phải tiếng Việt/);
+  assert.equal(languageMismatch("he really thought the clients were his lol", en), "");
+  assert.match(languageMismatch("the broth looks really clear, how long did you simmer it", vi), /tiếng Việt/);
+  assert.equal(languageMismatch("nhìn thèm ghê", vi), "");
+  assert.equal(languageMismatch("ok", vi), "");
+  assert.equal(languageMismatch("😂", ja), "");
+  // Tiêu đề tiếng Anh nhưng người xem toàn gõ tiếng Hàn -> theo người xem.
+  assert.match(languageMismatch("this dance break is unreal", { title: "Dance Practice (Moving ver.)", comments: ["안무 진짜 미쳤다 연습 얼마나 한거야", "마지막 부분 표정 연기 대박이다"] }), /tiếng Hàn/);
+  assert.equal(cleanComment("the kitten looks so healthy now", [], ja).ok, false);
+  assert.equal(cleanComment("the kitten looks so healthy now").ok, true);
+});

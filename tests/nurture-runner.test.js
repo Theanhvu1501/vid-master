@@ -424,3 +424,22 @@ test("keepBrowserOpen: false thì đóng profile sau khi chạy", async () => {
   });
   assert.deepEqual(closed, ["a"]);
 });
+
+test("afterProfile: báo trạng thái đăng nhập trước khi đóng profile; không kiểm được thì không gọi; lỗi trong đó không làm hỏng lượt nuôi", async () => {
+  const run = async (signed, hook) => {
+    const calls = [], order = [];
+    const r = await runNurture({ profiles: [profile("a")], settings: { ...settings, keepBrowserOpen: false }, gpmHost: "h",
+      deps: baseDeps({ collectCandidates: async () => ({ imported: [{ videoId: "v1" }], channelVideos: {}, keywordVideos: {} }),
+        ...(signed === undefined ? {} : { checkSignedIn: async () => signed }),
+        closeProfile: async () => { order.push("close"); },
+        afterProfile: async (x) => { order.push("after"); calls.push([x.gpmProfileId, x.signedIn, !!x.page]); if (hook) hook(); } }) });
+    return { r: r.results[0], calls, order };
+  };
+  const yes = await run(true);
+  assert.deepEqual(yes.calls, [["a", true, true]]); assert.deepEqual(yes.order, ["after", "close"]); assert.equal(yes.r.ok, true);
+  const no = await run(false);
+  assert.deepEqual(no.calls, [["a", false, true]]); assert.equal(no.r.ok, false);
+  assert.deepEqual((await run(null)).calls, []);
+  assert.deepEqual((await run(undefined)).calls, []);
+  assert.equal((await run(true, () => { throw new Error("x"); })).r.ok, true);
+});

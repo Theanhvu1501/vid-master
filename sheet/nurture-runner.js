@@ -100,6 +100,8 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
     // Đánh dấu đã connect để `finally` biết có cần đóng profile hay không.
     let connected = false;
     let browser = null;
+    let pageRef = null;
+    let signedIn = null;   // true/false = kết quả kiểm đăng nhập ở video đầu; null = chưa kiểm được
 
     try {
       // Stagger giữa các lần bắt đầu để không mở nhiều Chrome cùng lúc (spec §6.4.3).
@@ -138,6 +140,7 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
         connected = true;
         browser = conn && conn.browser;
         const page = conn && conn.page;
+        pageRef = page;
 
         emitStatus("collecting");
         const collected = (await deps.collectCandidates({
@@ -266,7 +269,7 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
             onWatched: async () => {
               if (aborted()) return;
               // Video đầu tiên: xem profile còn đăng nhập không. Đã đăng xuất thì xem tiếp cũng không nuôi được gì -> dừng profile này và báo.
-              if (i === 0 && typeof deps.checkSignedIn === "function" && (await deps.checkSignedIn(page)) === false) { loggedOut = true; return; }
+              if (i === 0 && typeof deps.checkSignedIn === "function") { signedIn = await deps.checkSignedIn(page); if (signedIn === false) { loggedOut = true; return; } }
               await interact(video);
             },
           }, Math.random);
@@ -324,6 +327,10 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
     } finally {
       // Luôn đóng profile sau khi đã connect (kể cả khi lỗi/hủy), trừ khi giữ browser mở.
       // Lỗi đóng không được che lỗi gốc — chỉ ghi thêm vào errors.
+      // Trước khi đóng: báo cho bên ngoài biết profile còn đăng nhập không (để cập nhật cột "Kênh YouTube" mà không phải mở profile lần nữa).
+      if (connected && signedIn !== null && typeof deps.afterProfile === "function") {
+        try { await deps.afterProfile({ gpmProfileId: gpmId, page: pageRef, signedIn, stopped: aborted() }); } catch { /* chỉ là ghi chú thêm, không ảnh hưởng kết quả nuôi */ }
+      }
       if (connected && !cfg.keepBrowserOpen) {
         try {
           await deps.closeProfile(gpmHost, gpmId, { browser });

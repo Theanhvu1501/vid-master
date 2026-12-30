@@ -24,7 +24,7 @@ export async function writeComment({ provider, config, video, signal, workDir, r
     run: async (input) => {
       if (accepted) return "Đã nhận rồi. Hãy kết thúc.";
       submits++;
-      const r = cleanComment(input && input.comment, video.comments);
+      const r = cleanComment(input && input.comment, video.comments, video);
       if (r.ok) { accepted = r.text; return "Đã nhận. Việc của bạn đã xong, hãy kết thúc."; }
       lastReason = r.reason;
       if (submits >= MAX_SUBMITS) return "Vẫn chưa đạt, dừng tại đây: " + r.reason;

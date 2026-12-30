@@ -81,6 +81,47 @@ const GENERIC_PHRASES = new Set([
   "tolles video", "super video", "danke", "super", "super vidéo", "merci", "génial", "bravo",
   "классное видео", "отличное видео", "супер", "спасибо", "класс",
 ].map(normPhrase));
+// ── Ngôn ngữ: câu AI viết phải cùng hệ chữ với video (không chỉ dặn AI, mà app tự đối chiếu) ──────────────
+const SCRIPTS = [
+  ["kana", /[\u3040-\u30ff\uff66-\uff9f]/gu, "tiếng Nhật"], ["hangul", /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/gu, "tiếng Hàn"], ["han", /\p{Script=Han}/gu, "chữ Hán"],
+  ["cyrillic", /\p{Script=Cyrillic}/gu, "chữ Kirin (tiếng Nga...)"], ["thai", /\p{Script=Thai}/gu, "tiếng Thái"], ["arabic", /\p{Script=Arabic}/gu, "chữ Ả Rập"],
+  ["devanagari", /\p{Script=Devanagari}/gu, "chữ Hindi"], ["latin", /\p{Script=Latin}/gu, "chữ Latinh"],
+];
+const SCRIPT_NAME = Object.fromEntries(SCRIPTS.map(([id, , name]) => [id, name]));
+// Chữ chỉ tiếng Việt mới có (đ, ă, ơ, ư và các nguyên âm mang dấu thanh riêng của tiếng Việt).
+const VIET = /[đăơưĐĂƠƯ\u1ea0-\u1ef9]/gu;
+
+/**
+ * Hệ chữ chiếm đa số trong một đoạn. Có kana thì coi là tiếng Nhật dù nhiều chữ Hán (tiếng Nhật trộn cả hai).
+ * @returns {{script:string, letters:number, viet:number}} script "" = không đủ chữ để kết luận
+ */
+export function scriptOf(text) {
+  const t = String(text || "").normalize("NFC"), n = {};
+  let letters = 0, best = "";
+  for (const [id, re] of SCRIPTS) { n[id] = (t.match(re) || []).length; letters += n[id]; }
+  for (const [id] of SCRIPTS) if (n[id] > (n[best] || 0)) best = id;
+  if (n.kana >= 2 && (best === "han" || n.kana * 4 >= n[best])) best = "kana";
+  return { script: letters >= 2 ? best : "", letters, viet: (t.match(VIET) || []).length };
+}
+
+/**
+ * Bình luận có lệch ngôn ngữ so với video không. Chỉ bắt các ca chắc chắn: khác hẳn hệ chữ, hoặc tiếng Việt trên video không phải tiếng Việt.
+ * Hai thứ tiếng cùng chữ Latinh (Anh / Tây Ban Nha...) thì app không phân biệt được, vẫn dựa vào lời dặn cho AI.
+ * @returns {string} "" = ổn; ngược lại là lý do để báo cho AI viết lại
+ */
+export function languageMismatch(comment, video) {
+  const v = video || {}, samples = (v.comments || []).slice(0, 6).join(" ");
+  // Tiêu đề hay bị chèn chữ tiếng Anh; bình luận của người xem mới cho biết khán giả gõ tiếng gì -> ưu tiên bình luận mẫu nếu đủ dài.
+  const s = scriptOf(samples), ref = s.letters >= 20 ? s : scriptOf([v.title, samples].join(" "));
+  const c = scriptOf(comment);
+  if (!ref.script || !c.script) return "";
+  const same = (a, b) => a === b || (a === "kana" && b === "han") || (a === "han" && b === "kana");
+  if (!same(ref.script, c.script)) return `video này dùng ${SCRIPT_NAME[ref.script]}, bình luận phải viết bằng đúng ngôn ngữ đó (bạn đang viết ${SCRIPT_NAME[c.script]})`;
+  if (ref.script === "latin" && ref.letters >= 20 && ref.viet === 0 && c.viet > 0) return "video này không phải tiếng Việt, bình luận phải viết bằng đúng ngôn ngữ của video";
+  if (ref.script === "latin" && ref.letters >= 20 && ref.viet >= 3 && c.viet === 0 && c.letters >= 25) return "video này là tiếng Việt, bình luận phải viết bằng tiếng Việt có dấu";
+  return "";
+}
+
 const AI_TELL = /\b(as an ai|language model|i can(?:'|no)t (?:watch|view)|chatgpt|claude)\b|là một (ai|trí tuệ nhân tạo|mô hình)|tôi không thể xem/i;
 const EMOJI = /\p{Extended_Pictographic}/gu;
 
@@ -88,9 +129,10 @@ const EMOJI = /\p{Extended_Pictographic}/gu;
  * Lọc câu AI trả về. Sửa được thì sửa (bỏ ngoặc kép bao ngoài, gộp dòng), không thì từ chối kèm lý do.
  * @param {string} raw
  * @param {string[]} [existing] bình luận đã có trên video, để không đăng câu trùng
+ * @param {object} [video] thông tin video (tiêu đề, bình luận mẫu) để đối chiếu ngôn ngữ; bỏ trống thì không đối chiếu
  * @returns {{ok:true, text:string}|{ok:false, reason:string}}
  */
-export function cleanComment(raw, existing = []) {
+export function cleanComment(raw, existing = [], video = null) {
   let t = String(raw == null ? "" : raw).replace(/\s+/g, " ").trim();
   t = t.replace(/^["'“”‘’«»「『]+|["'“”‘’«»」』]+$/g, "").trim();
   t = t.replace(/\s*[—–]\s*/g, ", ");
@@ -106,5 +148,7 @@ export function cleanComment(raw, existing = []) {
   const norm = (x) => String(x || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const n = norm(t);
   if ((existing || []).some((c) => norm(c) === n)) return { ok: false, reason: "trùng với một bình luận đã có" };
+  const lang = video ? languageMismatch(t, video) : "";
+  if (lang) return { ok: false, reason: lang };
   return { ok: true, text: t };
 }
