@@ -327,3 +327,8 @@ html body .content .btn-danger { color: #fff; background: #DC2626; border: 1px s
 .pfd label, .content :is(.aic-inline, .nn-toolbar, .pfd-form) > label { margin: 0 !important; }
 .content .composer-icon-btn { height: 32px; }
 .aic-wrap > .card-section, .aic-wrap > .aic-card { margin-bottom: 8px; }
+/* Nút phụ: nền trắng, viền navy, chữ navy (nền navy nhạt trước đó lẫn với nền trang) */
+html body .content .btn-secondary, html body .logd-act { color: #1E3A5F; background: #fff; border: 1px solid #1E3A5F; font-weight: 600; }
+html body .content .btn-secondary:hover:not(:disabled) { background: #E8EEF5; border-color: #1E3A5F; }
+html body .content .btn-secondary:disabled { color: #94A3B8; border-color: #CBD5E1; opacity: 1; }
+.cd-seg { background: #fff; border-color: #1E3A5F; }
