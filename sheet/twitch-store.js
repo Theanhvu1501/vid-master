@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   language: "",          // mã ngôn ngữ (en, ja, vi...); trống = mọi ngôn ngữ
   minViewers: 0,
   maxViewers: 0,         // 0 = không giới hạn
+  scanSource: "both",    // "both" = kênh đang live + kênh đã tắt live có video cũ trong danh mục | "live" | "offline"
   scanLimit: 50,         // xem phần About của tối đa bao nhiêu kênh mỗi lần quét
   youtubeFilter: "none", // "none" = chỉ giữ kênh KHÔNG có link YouTube (mặc định) | "has" = chỉ kênh CÓ | "any" = giữ hết
   vodsPerChannel: 1,     // mỗi kênh tải mấy video (buổi live cũ), mới nhất trước
@@ -36,6 +37,7 @@ export function normalizeSettings(raw) {
     language: String(s.language ?? "").trim().toLowerCase().replace(/[^a-z-]/g, "").slice(0, 8),
     minViewers: int(s.minViewers, D.minViewers, 0, 10000000),
     maxViewers: int(s.maxViewers, D.maxViewers, 0, 10000000),
+    scanSource: ["both", "live", "offline"].includes(s.scanSource) ? s.scanSource : D.scanSource,
     scanLimit: int(s.scanLimit, D.scanLimit, 1, 500),
     youtubeFilter: ["has", "none", "any"].includes(s.youtubeFilter) ? s.youtubeFilter : D.youtubeFilter,
     vodsPerChannel: int(s.vodsPerChannel, D.vodsPerChannel, 1, 50),
@@ -47,6 +49,17 @@ export function normalizeSettings(raw) {
     outputDir: String(s.outputDir ?? "").trim(),
     proxySource: ["pool", "own", "none"].includes(s.proxySource) ? s.proxySource : D.proxySource,
   };
+}
+
+/**
+ * Ghép kênh đang live với kênh không live thành danh sách sẽ đọc About, tổng không quá `limit`.
+ * Kênh không live được giữ tối đa nửa số chỗ (nhiều hơn nếu kênh live không đủ lấp), để một danh mục đông không đẩy hết chúng ra.
+ */
+export function mergeScanLists(live, offline, limit) {
+  const max = Math.max(1, Number(limit) || 1), have = new Set((live || []).map((c) => c.login));
+  const off = (offline || []).filter((c) => c.offline && !have.has(c.login));
+  const nOff = Math.min(off.length, Math.max(Math.floor(max / 2), max - (live || []).length));
+  return [...(live || []).slice(0, max - nOff), ...off.slice(0, nOff)];
 }
 
 /** Kênh có qua bộ lọc YouTube không. */

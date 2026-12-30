@@ -70,7 +70,7 @@
     const select = (label, key, opts, hint, conv) => field(label, el("select", { disabled: busy, onchange: (e) => saveSettings({ [key]: conv ? conv(e.target.value) : e.target.value }) },
       opts.map(([v, t]) => el("option", { value: v, text: t, selected: String(s[key]) === String(v) }))), hint);
 
-    const scan = el("div", { class: "card-section aic-card" }, el("h3", { class: "cv-sec-title", text: "1. Quét kênh đang live" }));
+    const scan = el("div", { class: "card-section aic-card" }, el("h3", { class: "cv-sec-title", text: "1. Quét kênh" }));
     // Ô danh mục: gõ vài chữ là hiện danh mục gần giống của Twitch kèm số người đang xem, chọn một cái trong danh sách.
     const catList = el("datalist", { id: "twi-cat-list" });
     let catTimer = null, catSeq = 0;
@@ -89,8 +89,9 @@
     scan.append(el("div", { class: "onb-grid" },
       field("Danh mục / game", [catInput, catList], "Gõ vài chữ rồi chọn trong danh sách gợi ý. Danh mục trên Twitch là tên game hoặc chủ đề bằng tiếng Anh. Để trống thì quét mọi kênh đang live."),
       text("Ngôn ngữ", "language", "vd: en, ja (trống = tất cả)", "Mã ngôn ngữ của buổi live: en, ja, ko, vi…"),
-      num("Người xem ít nhất", "minViewers"),
-      num("Người xem nhiều nhất", "maxViewers", "0 = không giới hạn"),
+      select("Lấy kênh", "scanSource", [["both", "đang live + không live"], ["live", "chỉ kênh đang live"], ["offline", "chỉ kênh không live"]], "Kênh không live: lấy từ các buổi live cũ được xem nhiều nhất trong danh mục, nên phải điền ô Danh mục. Hai ô số người xem chỉ áp cho kênh đang live."),
+      num("Người xem ít nhất", "minViewers", "Chỉ áp cho kênh đang live."),
+      num("Người xem nhiều nhất", "maxViewers", "0 = không giới hạn. Chỉ áp cho kênh đang live."),
       num("Xem About tối đa (kênh)", "scanLimit", "Mỗi lần quét đọc phần About của tối đa bấy nhiêu kênh, đông người xem trước."),
       select("Link YouTube trong About", "youtubeFilter", [["none", "chỉ lấy kênh KHÔNG có YouTube"], ["has", "chỉ lấy kênh CÓ YouTube"], ["any", "lấy hết"]])));
 
@@ -186,7 +187,7 @@
           el("td", {}, el("input", { type: "checkbox", checked: st.picked.has(c.login), disabled: busy, "aria-label": "Chọn " + c.login,
             onchange: (e) => { if (e.target.checked) st.picked.add(c.login); else st.picked.delete(c.login); renderResults(); } })),
           el("td", {}, el("div", { class: "onb-main", text: c.displayName || c.login }), el("div", { class: "cv-muted", text: "twitch.tv/" + c.login + (c.game ? " · " + c.game : "") + (c.language ? " · " + c.language : "") })),
-          el("td", { text: Number(c.viewers || 0).toLocaleString("vi-VN") }),
+          el("td", {}, c.offline ? el("span", { class: "cv-muted", text: "không live" }) : Number(c.viewers || 0).toLocaleString("vi-VN")),
           el("td", {}, (c.youtube || []).length ? c.youtube.map((u) => el("div", { class: "twi-yt", text: u.replace(/^https:\/\/www\./, "") })) : el("span", { class: "cv-muted", text: "không có" })),
           el("td", {}, vods.length ? [el("div", { text: vods.length + " video" }), el("div", { class: "cv-muted", text: "mới nhất dài " + fmtLen(vods[0].lengthSeconds) })] : el("span", { class: "cv-muted", text: "không còn video nào" }))));
       }

@@ -136,6 +136,28 @@ export async function listLive(f = {}, opts = {}) {
 }
 
 /**
+ * Kênh có buổi live cũ trong một danh mục, KHÔNG cần đang live: lấy các buổi live cũ được xem nhiều nhất gần đây rồi gom theo chủ kênh.
+ * Twitch chỉ cho hỏi theo danh mục (không có danh sách chung) và chỉ trả trang đầu, tối đa 100 video.
+ * @returns {Promise<{ login, displayName, viewers:0, language, title, game, offline:boolean }[]>} offline = lúc hỏi kênh không live
+ */
+export async function listVideoChannels(f = {}, opts = {}) {
+  if (!f.categorySlug) return [];
+  const limit = Math.max(1, Number(f.limit) || 50), lang = String(f.language || "").toLowerCase();
+  const d = await gql(`query($slug:String!,$first:Int!,$langs:[String!]){ game(slug:$slug){ name videos(first:$first, types:[ARCHIVE], languages:$langs, sort:VIEWS){ edges{ node{ id title language owner{ login displayName stream{ id } } } } } } }`,
+    { slug: f.categorySlug, first: PAGE_IN_GAME, langs: lang ? [lang] : null }, opts);
+  const out = [], seen = new Set();
+  for (const e of (d.game && d.game.videos && d.game.videos.edges) || []) {
+    const v = e && e.node, o = v && v.owner, login = String((o && o.login) || "").toLowerCase();
+    if (!login || seen.has(login)) continue;
+    if (lang && String(v.language || "").toLowerCase() !== lang) continue;
+    seen.add(login);
+    out.push({ login, displayName: o.displayName || o.login, viewers: 0, language: String(v.language || "").toLowerCase(), title: v.title || "", game: d.game.name || "", offline: !o.stream });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
  * Phần About + các buổi live cũ của một kênh.
  * @returns {Promise<{ login, displayName, youtube:string[], vods:{id,title,lengthSeconds,publishedAt}[] } | null>} null = kênh không còn.
  */

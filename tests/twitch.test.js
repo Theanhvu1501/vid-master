@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { youtubeChannelUrl, findYoutubeLinks, listLive, channelInfo, findCategory } from "../sheet/twitch-api.js";
-import { normalizeSettings, pickVods, passesYoutubeFilter, DEFAULT_SETTINGS } from "../sheet/twitch-store.js";
+import { youtubeChannelUrl, findYoutubeLinks, listLive, channelInfo, findCategory, listVideoChannels } from "../sheet/twitch-api.js";
+import { normalizeSettings, pickVods, passesYoutubeFilter, mergeScanLists, DEFAULT_SETTINGS } from "../sheet/twitch-store.js";
 import { ytdlpArgs, ffmpegArgs, parseProgress, baseName, downloadVod, vodUrl } from "../sheet/twitch-download.js";
 
 /** fetch giả cho cổng dữ liệu Twitch: `answer(query, variables)` trả phần `data`. */
@@ -205,4 +205,27 @@ test("fillBackgrounds: bỏ streamer đã dùng và kênh không qua bộ lọc 
     assert.deepEqual([bad.added, bad.missing], [0, 30]);
     assert.equal((await fillBackgrounds({ dir, missing: 0, settings: normalizeSettings({}), state, save() {}, api, download })).added, 0);
   } finally { fs.rmSync(path.dirname(path.dirname(dir)), { recursive: true, force: true }); }
+});
+
+test("listVideoChannels: gom chủ kênh từ buổi live cũ của danh mục, đánh dấu kênh không live; không có danh mục -> rỗng", async () => {
+  const calls = [];
+  const vid = (login, live, language = "JA") => ({ node: { id: login + "1", title: "t", language, owner: { login, displayName: login.toUpperCase(), stream: live ? { id: "s" } : null } } });
+  const fetchFn = fakeGql(() => ({ game: { name: "Just Chatting", videos: { edges: [vid("a", false), vid("a", false), vid("b", true), vid("c", false, "EN"), { node: { id: "x", owner: null } }, vid("d", false)] } } }), calls);
+  const out = await listVideoChannels({ categorySlug: "just-chatting", language: "ja", limit: 10 }, { fetchFn });
+  assert.deepEqual(out.map((c) => [c.login, c.offline, c.game]), [["a", true, "Just Chatting"], ["b", false, "Just Chatting"], ["d", true, "Just Chatting"]]);
+  assert.deepEqual(calls[0].variables.langs, ["ja"]);
+  assert.deepEqual(await listVideoChannels({ language: "ja" }, { fetchFn }), []);
+  assert.equal(calls.length, 1);
+});
+
+test("mergeScanLists: bỏ kênh trùng và kênh đang live ở danh sách video, kênh không live giữ tối đa nửa số chỗ trừ khi live không đủ lấp", () => {
+  const L = (n) => Array.from({ length: n }, (_, i) => ({ login: "l" + i })), O = (n) => Array.from({ length: n }, (_, i) => ({ login: "o" + i, offline: true }));
+  const count = (list) => [list.filter((c) => !c.offline).length, list.filter((c) => c.offline).length];
+  assert.deepEqual(count(mergeScanLists(L(100), O(40), 10)), [5, 5]);
+  assert.deepEqual(count(mergeScanLists(L(2), O(40), 10)), [2, 8]);
+  assert.deepEqual(count(mergeScanLists(L(100), O(1), 10)), [9, 1]);
+  assert.deepEqual(count(mergeScanLists([], [], 10)), [0, 0]);
+  assert.deepEqual(mergeScanLists([{ login: "a" }], [{ login: "a", offline: true }, { login: "b", offline: false }, { login: "c", offline: true }], 10).map((c) => c.login), ["a", "c"]);
+  assert.equal(normalizeSettings({}).scanSource, "both");
+  assert.equal(normalizeSettings({ scanSource: "x" }).scanSource, "both");
 });

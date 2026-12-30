@@ -60,15 +60,27 @@ export function register(ctx) {
       if (!cat) throw new Error(`không tìm thấy danh mục "${s.category}" trên Twitch.` + await similar());
       categorySlug = cat.slug; log(`Danh mục: ${cat.name}`);
     }
-    log("Lấy danh sách kênh đang live…");
-    const live = await api.listLive({ categorySlug, language: s.language, minViewers: s.minViewers, maxViewers: s.maxViewers, limit: s.scanLimit }, { signal });
+    const wantLive = s.scanSource !== "offline", wantOff = s.scanSource !== "live";
+    let onAir = [], off = [];
+    if (wantLive) {
+      log("Lấy danh sách kênh đang live…");
+      onAir = await api.listLive({ categorySlug, language: s.language, minViewers: s.minViewers, maxViewers: s.maxViewers, limit: s.scanLimit }, { signal });
+    }
+    if (!wantLive && !categorySlug) throw new Error("kênh không live chỉ tìm được theo danh mục: điền ô Danh mục / game rồi quét lại");
+    if (wantOff && !categorySlug) log("⚠️ Kênh không live chỉ tìm được theo danh mục: điền ô Danh mục / game để lấy cả những kênh này.");
+    else if (wantOff) {
+      log("Lấy kênh có buổi live cũ trong danh mục (không cần đang live)…");
+      off = await api.listVideoChannels({ categorySlug, language: s.language, limit: s.scanLimit }, { signal });
+    }
+    const live = store.mergeScanLists(onAir, off, s.scanLimit);
+    if (wantOff && categorySlug) log(`Đang live: ${live.filter((c) => !c.offline).length} kênh, không live: ${live.filter((c) => c.offline).length} kênh.`);
     if (!live.length) {
       state.channels = []; state.scannedAt = Date.now();
       const conds = [s.category ? `danh mục "${s.category}"` : "", s.language ? `ngôn ngữ "${s.language}"` : "", s.minViewers ? `từ ${s.minViewers} người xem` : "", s.maxViewers ? `tối đa ${s.maxViewers} người xem` : ""].filter(Boolean);
-      log(`⚠️ Lúc này không có kênh nào đang live` + (conds.length ? ` khớp ${conds.join(", ")}` : "") + `. Chưa tải gì cả. Thử đổi danh mục, bỏ trống ngôn ngữ, hoặc quét lại vào giờ khác.` + (s.category ? await similar() : ""));
+      log(`⚠️ Lúc này không có kênh nào` + (conds.length ? ` khớp ${conds.join(", ")}` : "") + `. Chưa tải gì cả. Thử đổi danh mục, bỏ trống ngôn ngữ, hoặc quét lại vào giờ khác.` + (s.category ? await similar() : ""));
       return;
     }
-    log(`Có ${live.length} kênh đang live khớp điều kiện. Đọc phần About từng kênh…`);
+    log(`Có ${live.length} kênh khớp điều kiện. Đọc phần About từng kênh…`);
     const kept = [];
     let failed = 0;
     for (let i = 0; i < live.length; i++) {
