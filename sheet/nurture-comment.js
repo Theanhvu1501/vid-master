@@ -66,6 +66,21 @@ export function buildCommentPrompt(video, pick) {
 }
 
 const GENERIC = /^(great|nice|good|awesome|amazing|cool) (video|content|work|job)[.!]*$|^(video|clip) (hay|tuyệt|đỉnh)( quá| lắm| thật)?[.!]*$|^thanks? (for sharing|you)[.!]*$|^(hay|tuyệt vời|cảm ơn)( quá| bạn| ad)?[.!]*$/i;
+// Câu khen rỗng ở các ngôn ngữ hay gặp: cả câu chỉ là một trong các cụm này (không tính dấu câu, emoji) thì bỏ.
+const normPhrase = (x) => String(x || "").toLowerCase().normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+const GENERIC_PHRASES = new Set([
+  "great video", "nice video", "good video", "awesome video", "amazing video", "cool video", "love this video", "love this", "love it", "i love it", "nice", "great", "cool", "awesome", "amazing", "wow", "good job", "great job", "nice job", "nice work", "great work", "well done", "great content", "thanks for sharing", "thank you", "thanks", "thank you for sharing", "thanks for the video", "very good", "so good", "first",
+  "video hay", "video hay quá", "hay quá", "hay", "tuyệt vời", "tuyệt", "quá hay", "quá đỉnh", "đỉnh", "cảm ơn", "cảm ơn bạn", "cảm ơn ad", "video rất hay", "rất hay",
+  "最高", "すごい", "凄い", "いい動画", "良い動画", "素晴らしい", "ありがとう", "ありがとうございます", "面白い", "面白かった", "神動画", "いいね",
+  "좋아요", "최고", "최고예요", "대박", "감사합니다", "잘 봤습니다", "잘봤습니다", "좋은 영상", "좋은 영상 감사합니다", "영상 감사합니다", "멋져요",
+  "好看", "太棒了", "很好", "谢谢分享", "謝謝分享", "赞", "讚", "厉害", "厲害",
+  "buen video", "buen vídeo", "excelente video", "gran video", "muy bueno", "muy buen video", "me encanta", "gracias", "gracias por compartir", "excelente",
+  "ótimo vídeo", "bom vídeo", "muito bom", "obrigado", "obrigada", "adorei", "top",
+  "mantap", "keren", "bagus", "video bagus", "terima kasih", "mantul",
+  "สุดยอด", "ดีมาก", "ขอบคุณครับ", "ขอบคุณค่ะ", "ชอบมาก",
+  "tolles video", "super video", "danke", "super", "super vidéo", "merci", "génial", "bravo",
+  "классное видео", "отличное видео", "супер", "спасибо", "класс",
+].map(normPhrase));
 const AI_TELL = /\b(as an ai|language model|i can(?:'|no)t (?:watch|view)|chatgpt|claude)\b|là một (ai|trí tuệ nhân tạo|mô hình)|tôi không thể xem/i;
 const EMOJI = /\p{Extended_Pictographic}/gu;
 
@@ -85,7 +100,7 @@ export function cleanComment(raw, existing = []) {
   if (/https?:\/\/|www\.|\.(com|net|org|vn|io)\b/i.test(t)) return { ok: false, reason: "không được có link" };
   if (/(^|\s)[#@][\p{L}\p{N}_]+/u.test(t)) return { ok: false, reason: "không được có hashtag hay @tên" };
   if (AI_TELL.test(t)) return { ok: false, reason: "không được nhắc tới AI" };
-  if (GENERIC.test(t)) return { ok: false, reason: "câu khen chung chung, video nào cũng dùng được; hãy bám vào nội dung video này" };
+  if (GENERIC.test(t) || GENERIC_PHRASES.has(normPhrase(t))) return { ok: false, reason: "câu khen chung chung, video nào cũng dùng được; hãy bám vào nội dung video này" };
   if ((t.match(EMOJI) || []).length > 1) return { ok: false, reason: "tối đa một emoji" };
   if (/(subscribe|đăng ký kênh|sub (cho|kênh)|check out my)/i.test(t)) return { ok: false, reason: "không được mời đăng ký hay quảng cáo" };
   const norm = (x) => String(x || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();

@@ -109,12 +109,12 @@ test("runner: tắt AI thì quay về cách cũ (bấm câu gợi ý)", async ()
 });
 
 // ---- postComment trên trang giả
-function fakePage({ hasBox = true, closes = true } = {}) {
+function fakePage({ hasBox = true, closes = true, listed = false } = {}) {
   const typed = []; let open = false, sent = false;
   const node = (onClick) => ({ click: async () => onClick && onClick(), isVisible: async () => true, scrollIntoViewIfNeeded: async () => {} });
   return {
     typed, get sent() { return sent; },
-    mouse: { wheel: async () => {} }, evaluate: async () => null, keyboard: { type: async (c) => typed.push(c) },
+    mouse: { wheel: async () => {} }, evaluate: async (_fn, arg) => (arg !== undefined && sent && listed ? { found: true, commentId: "Ugabc.123" } : null), keyboard: { type: async (c) => typed.push(c) },
     $: async (sel) => {
       if (/simplebox-placeholder|placeholder-area/.test(sel)) return hasBox ? node(() => { open = true; }) : null;
       if (/contenteditable-root/.test(sel)) return open ? node() : null;
@@ -125,10 +125,79 @@ function fakePage({ hasBox = true, closes = true } = {}) {
 }
 test("postComment: gõ đủ từng ký tự, bấm gửi, báo xong khi ô soạn đóng", async () => {
   const page = fakePage();
-  assert.deepEqual(await postComment(page, " ninh lâu thế ", () => 0.5, async () => {}), { ok: true });
+  assert.deepEqual(await postComment(page, " ninh lâu thế ", () => 0.5, async () => {}), { ok: true, confirmed: false, commentId: "" });
   assert.equal(page.typed.join(""), "ninh lâu thế"); assert.equal(page.sent, true);
 });
 test("postComment: video tắt bình luận hoặc YouTube không nhận thì báo lỗi, không báo xong", async () => {
   assert.equal((await postComment(fakePage({ hasBox: false }), "abc def", () => 0.5, async () => {})).ok, false);
   assert.match((await postComment(fakePage({ closes: false }), "abc def", () => 0.5, async () => {})).message, /chưa nhận/);
+});
+
+// ---- runner: lịch sử bình luận và không bình luận hai lần dưới một video
+const okAi = (over) => baseDeps({ readVideoContext: async () => video, writeAiComment: async () => ({ ok: true, text: "ninh lâu thật", style: "react/plain" }), postComment: async () => ({ ok: true }), ...over });
+const two = [{ id: "n1", gpmProfileId: "g1", name: "Kênh A", source: { type: "channels", channels: ["c1"] } }, { id: "n2", gpmProfileId: "g2", name: "Kênh B", source: { type: "channels", channels: ["c1"] } }];
+
+test("runner: đăng xong thì ghi lịch sử (profile, video, câu đã đăng)", async () => {
+  const saved = [];
+  await runNurture({ profiles: [two[0]], settings, gpmHost: "h", deps: okAi({ recordComment: (c) => saved.push(c) }) });
+  assert.deepEqual(saved, [{ profileId: "n1", gpmProfileId: "g1", profileName: "Kênh A", videoId: "abcdefghijk", title: video.title, channel: "Bếp Nhà", text: "ninh lâu thật", style: "react/plain", commentId: "", confirmed: false }]);
+});
+
+test("runner: video đã có profile của mình bình luận thì bỏ qua, không gọi AI", async () => {
+  const events = [];
+  const out = await runNurture({ profiles, settings, gpmHost: "h", onProgress: (e) => events.push(e), deps: okAi({
+    commentedVideoIds: () => ["abcdefghijk"], writeAiComment: async () => { throw new Error("không được gọi AI"); }, readVideoContext: async () => { throw new Error("không được đọc trang"); },
+  }) });
+  assert.equal(out.results[0].commented, 0);
+  assert.ok(events.some((e) => e.status === "comment-skipped" && /đã có một profile/.test(e.message)));
+});
+
+test("runner: hai profile chạy song song cùng một video thì chỉ một profile bình luận", async () => {
+  const saved = [];
+  const out = await runNurture({ profiles: two, settings: { ...settings, concurrency: 2 }, gpmHost: "h", deps: okAi({
+    writeAiComment: async () => { await new Promise((r) => setTimeout(r, 10)); return { ok: true, text: "ninh lâu thật" }; }, recordComment: (c) => saved.push(c),
+  }) });
+  assert.equal(out.results[0].commented + out.results[1].commented, 1); assert.equal(saved.length, 1);
+});
+
+test("runner: profile trước đăng không được thì nhả chỗ, profile sau vẫn bình luận được", async () => {
+  let n = 0;
+  const out = await runNurture({ profiles: two, settings, gpmHost: "h", deps: okAi({ postComment: async () => (++n === 1 ? { ok: false, message: "YouTube chưa nhận" } : { ok: true }) }) });
+  assert.deepEqual(out.results.map((r) => r.commented), [0, 1]);
+});
+
+test("postComment: thấy câu vừa gửi trong danh sách thì báo confirmed kèm id bình luận", async () => {
+  assert.deepEqual(await postComment(fakePage({ listed: true }), "ninh lâu thế", () => 0.5, async () => {}), { ok: true, confirmed: true, commentId: "Ugabc.123" });
+});
+
+test("runner: lưu id bình luận và việc đã thấy nó hiện ra", async () => {
+  const saved = [];
+  await runNurture({ profiles: [two[0]], settings, gpmHost: "h", deps: okAi({ postComment: async () => ({ ok: true, confirmed: true, commentId: "Ugabc.123" }), recordComment: (c) => saved.push(c) }) });
+  assert.equal(saved[0].commentId, "Ugabc.123"); assert.equal(saved[0].confirmed, true);
+});
+
+test("cleanComment: câu khen rỗng ở ngôn ngữ khác cũng bị từ chối, câu có nội dung thì nhận", () => {
+  for (const bad of ["最高！", "ありがとうございます", "좋은 영상 감사합니다!", "太棒了", "Muy buen video 👍", "Ótimo vídeo!", "Mantap", "สุดยอด", "Супер!", "Love this video!!", "Thank you"])
+    assert.equal(cleanComment(bad).ok, false, bad);
+  for (const good of ["スープが透明で最高すぎる", "8시간 끓인다니 대박이네요", "el caldo se ve increíble, 8 horas vale la pena"])
+    assert.equal(cleanComment(good).ok, true, good);
+});
+
+// ---- Viết thử bằng link video
+import { videoIdFromInput, fetchVideoInfo } from "../sheet/nurture-video-info.js";
+
+test("videoIdFromInput: nhận link YouTube các dạng, không nhận tiêu đề thường", () => {
+  for (const u of ["https://www.youtube.com/watch?v=jNQXAC9IVRw", "youtube.com/watch?list=x&v=jNQXAC9IVRw&t=3", "https://youtu.be/jNQXAC9IVRw?si=abc", "https://m.youtube.com/shorts/jNQXAC9IVRw", "https://www.youtube.com/live/jNQXAC9IVRw"])
+    assert.equal(videoIdFromInput(u), "jNQXAC9IVRw", u);
+  for (const t of ["Cách nấu phở bò", "xem youtube.com hay lắm", "https://example.com/watch?v=jNQXAC9IVRw", "https://www.youtube.com/@kenh"]) assert.equal(videoIdFromInput(t), "", t);
+});
+
+test("fetchVideoInfo: lấy tiêu đề, kênh, mô tả, bình luận từ yt-dlp; lỗi thì báo lý do chứ không ném", async () => {
+  const json = JSON.stringify({ title: " Phở  bò ", channel: "Bếp Nhà", description: "Ninh xương\n8 tiếng", comments: [{ text: "nước trong" }, { text: "" }, { text: "ngon" }] });
+  let seen;
+  const r = await fetchVideoInfo({ ytdlpPath: "yt", videoId: "jNQXAC9IVRw", execFile: (bin, args, _o, cb) => { seen = [bin, args]; cb(null, json); } });
+  assert.deepEqual(r, { ok: true, video: { title: "Phở bò", channel: "Bếp Nhà", description: "Ninh xương 8 tiếng", comments: ["nước trong", "ngon"] } });
+  assert.equal(seen[0], "yt"); assert.ok(seen[1].at(-1).endsWith("watch?v=jNQXAC9IVRw"));
+  assert.equal((await fetchVideoInfo({ ytdlpPath: "yt", videoId: "jNQXAC9IVRw", execFile: (_b, _a, _o, cb) => cb(new Error("x"), "") })).ok, false);
+  assert.equal((await fetchVideoInfo({ ytdlpPath: "yt", videoId: "../etc", execFile: () => { throw new Error("không được gọi"); } })).ok, false);
 });

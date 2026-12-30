@@ -254,10 +254,34 @@ export async function readVideoContext(page, sleepFn = sleep) {
   }
 }
 
+/** Tìm câu vừa gửi trong mấy bình luận trên cùng (YouTube chèn bình luận mới của mình lên đầu). Chờ tối đa ~6 giây. */
+async function findPostedComment(page, body, sleepFn) {
+  for (let i = 0; i < 12; i++) {
+    try {
+      const r = await page.evaluate((text) => {
+        const norm = (x) => String(x || "").replace(/\s+/g, " ").trim();
+        for (const th of [...document.querySelectorAll("ytd-comment-thread-renderer")].slice(0, 4)) {
+          const t = th.querySelector("#content-text");
+          if (!t || norm(t.textContent) !== norm(text)) continue;
+          const a = th.querySelector('a[href*="lc="]');
+          const m = a ? /[?&]lc=([\w.-]+)/.exec(a.getAttribute("href") || "") : null;
+          return { found: true, commentId: m ? m[1] : "" };
+        }
+        return null;
+      }, body);
+      if (r && r.found) return { found: true, commentId: String(r.commentId || "") };
+    } catch { /* trang đang vẽ lại, thử tiếp */ }
+    await sleepFn(500);
+  }
+  return { found: false, commentId: "" };
+}
+
 /**
  * Gõ và gửi một bình luận trên trang video đang mở, theo nhịp của người thật (gõ từng ký tự, có lúc ngừng).
- * Chỉ báo thành công khi ô soạn đóng lại sau khi bấm gửi. Không ném lỗi. `sleepFn` chỉ dùng cho test.
- * @returns {Promise<{ok:boolean, message?:string}>}
+ * Chỉ báo thành công khi ô soạn đóng lại sau khi bấm gửi. Sau đó tìm chính câu vừa gửi trong danh sách bình luận:
+ * thấy thì `confirmed: true` kèm `commentId` (để mở thẳng tới bình luận bằng link ...&lc=<id>). Không ném lỗi. `sleepFn` chỉ dùng cho test.
+ * Lưu ý: YouTube vẫn hiện bình luận bị giữ ẩn cho chính người viết, nên `confirmed` nghĩa là YouTube đã nhận, chưa chắc người khác thấy.
+ * @returns {Promise<{ok:boolean, message?:string, confirmed?:boolean, commentId?:string}>}
  */
 export async function postComment(page, text, rng = Math.random, sleepFn = sleep) {
   try {
@@ -288,7 +312,11 @@ export async function postComment(page, text, rng = Math.random, sleepFn = sleep
       const still = await findFirst(page, COMMENT_EDITOR_SELECTORS);
       let visible = false;
       try { visible = !!still && (await still.isVisible()); } catch { visible = false; }
-      if (!visible) { try { await page.evaluate(() => window.scrollTo({ top: 0, behavior: "smooth" })); } catch { /* bỏ qua */ } return { ok: true }; }
+      if (!visible) {
+        const seen = await findPostedComment(page, body, sleepFn);
+        try { await page.evaluate(() => window.scrollTo({ top: 0, behavior: "smooth" })); } catch { /* bỏ qua */ }
+        return { ok: true, confirmed: seen.found, commentId: seen.commentId };
+      }
     }
     return { ok: false, message: "YouTube chưa nhận bình luận (ô soạn không đóng sau khi bấm gửi)" };
   } catch (err) {

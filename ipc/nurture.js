@@ -3,7 +3,8 @@
 // import file này ở lần gọi đầu tiên tới một kênh của nhóm. `ctx` là những thứ dùng chung do
 // electron-main.js cấp (buildIpcContext); `ipcMain` trong ctx chỉ có handle().
 
-import { BrowserWindow, app } from "electron";
+import { BrowserWindow, app, shell } from "electron";
+import { videoIdFromInput, fetchVideoInfo } from "../sheet/nurture-video-info.js";
 import { getAssistantService } from "../assistant/service.js";
 import { makeCommentWriter } from "../assistant/comment.js";
 import { connectProfile, closeProfile } from "../sheet/gpm-client.js";
@@ -15,7 +16,7 @@ import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment, readVi
 import { withGpmProfileLock } from "../sheet/gpm-lock.js";
 
 export function register(ctx) {
-  const { ipcMain } = ctx;
+  const { ipcMain, YTDLP_PATH } = ctx;
   const writeAiComment = makeCommentWriter(getAssistantService(ctx), () => app.getPath("userData"));
 
   // ============================================================================
@@ -43,7 +44,9 @@ export function register(ctx) {
       const settings = nurtureStore.loadSettings();
       const profiles = nurtureStore.loadProfiles();
       const runs = nurtureStore.loadRuns();
-      return { ok: true, settings, profiles, runs, running: nurtureRunning };
+      // 200 bình luận gần nhất, mới trước, cho bảng "Bình luận đã đăng".
+      const comments = nurtureStore.loadComments().slice(-200).reverse();
+      return { ok: true, settings, profiles, runs, comments, running: nurtureRunning };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
     }
@@ -62,10 +65,29 @@ export function register(ctx) {
   // nurture:try-comment — viết THỬ một bình luận cho tiêu đề người dùng dán vào, để xem trước giọng văn. Không mở trình duyệt, không đăng gì.
   ipcMain.handle("nurture:try-comment", async (_event, { video } = {}) => {
     try {
-      const v = video && typeof video === "object" ? video : {};
+      let v = video && typeof video === "object" ? video : {};
+      // Dán link thì đọc video bằng yt-dlp để AI có đủ tiêu đề, mô tả, bình luận mẫu như lúc chạy thật.
+      const linkId = videoIdFromInput(v.title);
+      if (linkId) {
+        const info = await fetchVideoInfo({ ytdlpPath: YTDLP_PATH, videoId: linkId });
+        if (!info.ok) return { ok: false, error: info.message };
+        v = info.video;
+      }
       const clean = (x, n) => String(x == null ? "" : x).slice(0, n);
       const r = await writeAiComment({ title: clean(v.title, 300), channel: clean(v.channel, 120), description: clean(v.description, 900), comments: (Array.isArray(v.comments) ? v.comments : []).slice(0, 6).map((c) => clean(c, 200)) });
-      return r && r.ok ? { ok: true, text: r.text, style: r.style } : { ok: false, error: (r && r.message) || "AI không viết được" };
+      return r && r.ok ? { ok: true, text: r.text, style: r.style, title: linkId ? clean(v.title, 300) : "" } : { ok: false, error: (r && r.message) || "AI không viết được" };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
+
+  // nurture:open-comment — mở video (tới đúng bình luận nếu có id) bằng trình duyệt mặc định của máy, để tự xem người ngoài có thấy không.
+  ipcMain.handle("nurture:open-comment", async (_event, { videoId, commentId } = {}) => {
+    try {
+      if (!/^[\w-]{11}$/.test(String(videoId || ""))) return { ok: false, error: "Không rõ video." };
+      const lc = /^[\w.-]{1,80}$/.test(String(commentId || "")) ? "&lc=" + commentId : "";
+      await shell.openExternal("https://www.youtube.com/watch?v=" + videoId + lc);
+      return { ok: true };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
     }
@@ -124,6 +146,7 @@ export function register(ctx) {
         dislikeVideo,
         trySuggestionComment,
         readVideoContext, postComment, writeAiComment,
+        commentedVideoIds: nurtureStore.commentedVideoIds, recordComment: nurtureStore.appendComment,
         totalsForDay: nurtureStore.totalsForDay,
         loadRuns: () => nurtureStore.loadRuns(),
       };

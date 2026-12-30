@@ -1,10 +1,11 @@
 /**
  * Kho dữ liệu cho menu "Nuôi kênh" (spec §6.1).
  *
- * Ba file JSON trong thư mục dữ liệu `.channel-nurture/`:
+ * Bốn file JSON trong thư mục dữ liệu `.channel-nurture/`:
  *   - settings.json : cấu hình chạy (số luồng, ngân sách like/comment, adapter bình luận)
  *   - profiles.json : một bản ghi cho mỗi GPM profile (nguồn video, kết quả lần chạy gần nhất)
  *   - runs.json     : lịch sử 50 lần chạy gần nhất (dùng tính ngân sách theo ngày)
+ *   - comments.json : các bình luận đã đăng (để xem lại, và để không bình luận hai lần dưới một video)
  *
  * Thư mục dữ liệu: `.channel-nurture/` (env NURTURE_DATA_DIR để test).
  * Module này chỉ đọc/ghi đĩa, không gọi mạng.
@@ -17,6 +18,8 @@ import { createRequire } from "node:module";
 
 // Lịch sử chạy chỉ giữ 50 lần gần nhất (spec §6.1).
 export const MAX_RUNS = 50;
+// Lịch sử bình luận giữ 2000 câu gần nhất.
+export const MAX_COMMENTS = 2000;
 
 /** Cấu hình mặc định (spec §6.1). */
 export const DEFAULT_NURTURE_SETTINGS = {
@@ -92,6 +95,7 @@ export function getDataDir() {
 const settingsFile = () => path.join(getDataDir(), "settings.json");
 const profilesFile = () => path.join(getDataDir(), "profiles.json");
 const runsFile = () => path.join(getDataDir(), "runs.json");
+const commentsFile = () => path.join(getDataDir(), "comments.json");
 
 // ---- đọc/ghi JSON ----
 
@@ -352,4 +356,42 @@ export function totalsForDay(runs, profileId, dayKey) {
     commented += count(r.commented);
   }
   return { liked, commented };
+}
+
+// ---- comments ----
+
+/** Các bình luận đã đăng, cũ trước mới sau (file thiếu/hỏng -> mảng rỗng). */
+export function loadComments() {
+  const raw = readJson(commentsFile(), []);
+  return Array.isArray(raw) ? raw.filter((c) => c && typeof c === "object") : [];
+}
+
+/**
+ * Ghi thêm một bình luận vừa đăng; chỉ giữ MAX_COMMENTS câu gần nhất. Trả về bản ghi đã lưu.
+ * @param {{profileId?:string, gpmProfileId?:string, profileName?:string, videoId?:string, title?:string, channel?:string, text?:string, style?:string, commentId?:string, confirmed?:boolean, at?:string}} comment
+ */
+export function appendComment(comment) {
+  const src = comment && typeof comment === "object" ? comment : {};
+  const str = (v, n) => String(v === undefined || v === null ? "" : v).slice(0, n);
+  const rec = {
+    at: typeof src.at === "string" && src.at ? src.at : new Date().toISOString(),
+    profileId: str(src.profileId, 80),
+    gpmProfileId: str(src.gpmProfileId, 80),
+    profileName: str(src.profileName, 120),
+    videoId: str(src.videoId, 20),
+    title: str(src.title, 300),
+    channel: str(src.channel, 120),
+    text: str(src.text, 500),
+    style: str(src.style, 40),
+    // id bình luận trên YouTube (mở bằng link ...&lc=<id>) và việc đã thấy nó hiện ra ngay sau khi gửi hay chưa
+    commentId: str(src.commentId, 80),
+    confirmed: src.confirmed === true,
+  };
+  writeJson(commentsFile(), [...loadComments(), rec].slice(-MAX_COMMENTS));
+  return rec;
+}
+
+/** Id các video đã có profile của mình bình luận. */
+export function commentedVideoIds() {
+  return [...new Set(loadComments().map((c) => String(c.videoId || "")).filter(Boolean))];
 }

@@ -73,6 +73,7 @@
       st.settings = r.settings || null;
       st.profiles = Array.isArray(r.profiles) ? r.profiles : [];
       st.runs = Array.isArray(r.runs) ? r.runs : [];
+      st.comments = Array.isArray(r.comments) ? r.comments : [];
       st.busy = !!r.running;
     } catch (e) {
       toast(cleanError(e), "error");
@@ -227,6 +228,7 @@
     if (st.curGpmId) body.appendChild(renderEditor());
     wrap.appendChild(body);
     wrap.appendChild(renderSettings());
+    wrap.appendChild(renderComments());
     wrap.appendChild(renderLog());
     st.root.replaceChildren(wrap);
   }
@@ -247,7 +249,8 @@
     const np = nurtureProfileForGpm(gpmId);
     const src = (np && np.source && typeof np.source === "object") ? np.source : {};
     const nCh = Array.isArray(src.channels) ? src.channels.length : 0, nKw = Array.isArray(src.keywords) ? src.keywords.length : 0, nVid = Array.isArray(src.videos) ? src.videos.length : 0;
-    const run = st.runs.find((r) => String(r.gpmProfileId || r.profileId) === String(gpmId) || (np && String(r.profileId) === String(np.id))) || null;
+    // runs.json xếp cũ trước mới sau -> phải lấy lần chạy CUỐI của profile, không phải lần đầu.
+    const run = st.runs.slice().reverse().find((r) => String(r.gpmProfileId || r.profileId) === String(gpmId) || (np && String(r.profileId) === String(np.id))) || null;
     const lastAt = (run && run.at) || (np && np.lastRunAt) || "";
     const errors = run && Array.isArray(run.errors) ? run.errors.length : 0;
     return { np, nCh, nKw, nVid, hasSource: nCh + nKw + nVid > 0, run, lastAt, errors };
@@ -501,21 +504,22 @@
 
   /** Viết thử: dán một tiêu đề video, xem AI sẽ bình luận thế nào. Không mở trình duyệt, không đăng gì. */
   function renderTryComment() {
-    const t = st.tryC || (st.tryC = { title: "", busy: false, out: [], error: "" });
-    const inp = el("input", { type: "text", class: "nn-try-inp", value: t.title, placeholder: "Dán tiêu đề một video bất kỳ để xem AI viết thử", "aria-label": "Tiêu đề video để viết thử", oninput: (e) => { t.title = e.target.value; } });
+    const t = st.tryC || (st.tryC = { title: "", busy: false, out: [], error: "", video: "" });
+    const inp = el("input", { type: "text", class: "nn-try-inp", value: t.title, placeholder: "Dán link (hoặc tiêu đề) một video để xem AI viết thử", "aria-label": "Link hoặc tiêu đề video để viết thử", oninput: (e) => { t.title = e.target.value; } });
     const go = async () => {
       if (t.busy || !t.title.trim()) return;
       t.busy = true; t.error = ""; render();
       try {
         const r = await api().tryComment({ title: t.title.trim() });
-        if (r && r.ok) t.out.unshift(r.text); else t.error = (r && r.error) || "AI không viết được";
+        if (r && r.ok) { t.out.unshift(r.text); t.video = r.title || ""; } else t.error = (r && r.error) || "AI không viết được";
         if (t.out.length > 5) t.out.length = 5;
       } catch (e) { t.error = cleanError(e); }
       t.busy = false; render();
     };
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     return el("div", { class: "nn-try" },
-      el("div", { class: "nn-try-row" }, inp, el("button", { class: "btn btn-secondary", type: "button", disabled: t.busy, text: t.busy ? "AI đang viết…" : t.out.length ? "Viết câu khác" : "Viết thử", onclick: go })),
+      el("div", { class: "nn-try-row" }, inp, el("button", { class: "btn btn-secondary", type: "button", disabled: t.busy, text: t.busy ? (/youtu\.?be/i.test(t.title) ? "Đang đọc video…" : "AI đang viết…") : t.out.length ? "Viết câu khác" : "Viết thử", onclick: go })),
+      el("div", { class: "nn-muted nn-try-hint", text: t.video ? "Video: " + t.video : "Dán link thì AI đọc cả mô tả và bình luận có sẵn như lúc chạy thật (mất khoảng 15 giây). Dán tiêu đề thì nhanh hơn nhưng AI chỉ biết tiêu đề." }),
       t.error ? el("div", { class: "nn-muted nn-bad", text: t.error }) : null,
       t.out.length ? el("ul", { class: "nn-try-out" }, t.out.map((x) => el("li", { text: x }))) : null);
   }
@@ -631,6 +635,24 @@
     det.addEventListener("toggle", () => { st.settingsOpen = det.open; });
     det.append(el("summary", {}, el("b", { text: "Cách chạy" }), el("span", { class: "nn-muted", text: " — số video, thời gian xem, tỉ lệ like và bình luận. Áp dụng cho mọi profile." })), pane);
     return det;
+  }
+
+  /** Các bình luận app đã đăng (mới trước): câu đã viết, profile nào, dưới video nào. Đây cũng là danh sách video app sẽ không bình luận lại. */
+  function renderComments() {
+    const list = st.comments || [];
+    const section = el("div", { class: "card-section nn-cmt-section" },
+      el("div", { class: "card-section-title", text: "💬 Bình luận đã đăng (" + list.length + ")" }),
+      el("p", { class: "nn-muted nn-cmt-note", text: "Mỗi video chỉ nhận một bình luận từ các profile của bạn: video đã có trong danh sách này thì những profile khác sẽ bỏ qua. YouTube có thể giữ ẩn bình luận mà vẫn hiện cho chính người viết; muốn chắc người ngoài thấy thì bấm Mở bình luận." }));
+    if (!list.length) { section.appendChild(el("div", { class: "nn-empty", text: "Chưa đăng bình luận nào." })); return section; }
+    const open = async (c) => { try { const r = await api().openComment(c.videoId, c.commentId || ""); if (!r || !r.ok) toast((r && r.error) || "Không mở được", "error"); } catch (e) { toast(cleanError(e), "error"); } };
+    section.appendChild(el("ul", { class: "nn-cmt-list" }, list.map((c) => el("li", { class: "nn-cmt" },
+      el("div", { class: "nn-cmt-line" },
+        el("div", { class: "nn-cmt-text", text: c.text || "(bấm câu gợi ý có sẵn của YouTube)" }),
+        c.text && c.confirmed === false ? el("span", { class: "nn-cmt-warn", title: "App đã bấm gửi và YouTube đóng ô soạn, nhưng không thấy câu này hiện ra trong danh sách bình luận ngay sau đó.", text: "chưa thấy hiện" }) : null,
+        c.videoId ? el("button", { type: "button", class: "nn-cmt-open", title: "Mở bằng trình duyệt của máy (không phải profile đã bình luận) để xem người ngoài có thấy bình luận không", text: c.commentId ? "Mở bình luận" : "Mở video", onclick: () => open(c) }) : null),
+      el("div", { class: "nn-muted nn-cmt-meta", title: c.videoId ? "youtube.com/watch?v=" + c.videoId : "" },
+        (c.profileName || c.gpmProfileId || c.profileId || "?") + " · " + fmtDate(c.at) + " · dưới video: " + (c.title || c.videoId || "không rõ") + (c.channel ? " (" + c.channel + ")" : ""))))));
+    return section;
   }
 
   function renderLog() {

@@ -193,6 +193,7 @@ export function register(ctx) {
           connectProfile, closeProfile, withProfileLock: withGpmProfileLock, collectCandidates, watchVideo,
           planInteractions, likeVideo, dislikeVideo, trySuggestionComment,
           readVideoContext, postComment, writeAiComment,
+          commentedVideoIds: nurtureStore.commentedVideoIds, recordComment: nurtureStore.appendComment,
           totalsForDay: nurtureStore.totalsForDay, loadRuns: () => nurtureStore.loadRuns(),
         },
         onProgress: (p) => { try { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("nurture:progress", p); } catch { /* bỏ qua */ } },

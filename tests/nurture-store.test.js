@@ -188,3 +188,16 @@ test("totalsForDay trả 0 khi không có dữ liệu hoặc thiếu profileId",
   assert.deepEqual(store.totalsForDay(null, "p", "2026-12-02"), { liked: 0, commented: 0 });
   assert.deepEqual(store.totalsForDay([{ at: "2026-12-02T01:00:00", profileId: "p", liked: 1 }], "", "2026-12-02"), { liked: 0, commented: 0 });
 });
+
+test("appendComment lưu bình luận đã đăng; commentedVideoIds trả các video đã bình luận, không trùng", async () => {
+  const { appendComment, loadComments, commentedVideoIds } = await import("../sheet/nurture-store.js");
+  const before = loadComments().length;
+  const rec = appendComment({ profileId: "p1", profileName: "Kênh A", videoId: "abcdefghijk", title: "T", text: "ninh lâu thật" });
+  appendComment({ profileId: "p2", videoId: "abcdefghijk", text: "x" });
+  appendComment({ profileId: "p2", videoId: "", text: "không rõ video" });
+  assert.match(rec.at, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(loadComments().length, before + 3);
+  assert.equal(loadComments().at(-3).text, "ninh lâu thật");
+  assert.deepEqual(commentedVideoIds().filter((id) => id === "abcdefghijk"), ["abcdefghijk"]);
+  assert.ok(!commentedVideoIds().includes(""));
+});

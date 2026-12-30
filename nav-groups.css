@@ -180,4 +180,17 @@ html[data-theme="light"] .nn-settings { background: #fff; }
 .nn-try-row { display: flex; gap: 10px; }
 .nn-try-inp { flex: 1; min-width: 0; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
 .nn-try-out { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.nn-cmt-note { margin: 0 0 10px; max-width: 900px; line-height: 1.55; }
+.nn-cmt-list { margin: 0; padding: 0; list-style: none; max-height: 360px; overflow-y: auto; }
+.nn-cmt { padding: 8px 4px; border-bottom: 1px solid var(--border-subtle); }
+.nn-cmt:last-child { border-bottom: 0; }
+.nn-cmt-text { font-size: 13.5px; line-height: 1.5; color: var(--text-primary); overflow-wrap: anywhere; }
+.nn-cmt-line { display: flex; align-items: baseline; gap: 10px; }
+.nn-cmt-line .nn-cmt-text { flex: 1; min-width: 0; }
+.nn-cmt-warn { flex: none; padding: 1px 8px; font-size: 11.5px; color: var(--accent-warning, #b7791f); border: 1px solid currentColor; border-radius: 999px; }
+.nn-cmt-open { flex: none; padding: 2px 0; font: inherit; font-size: 12.5px; color: var(--accent-primary); background: none; border: 0; cursor: pointer; }
+.nn-cmt-open:hover { text-decoration: underline; }
+.nn-cmt-open:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; border-radius: 4px; }
+.nn-try-hint { margin-top: 6px; font-size: 12px; }
+.nn-cmt-meta { margin-top: 2px; font-size: 12px; overflow-wrap: anywhere; }
 .nn-try-out li { padding: 8px 12px; font-size: 13.5px; background: var(--bg-tertiary); border-radius: 10px 10px 10px 2px; width: fit-content; max-width: 100%; }

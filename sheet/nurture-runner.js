@@ -7,7 +7,7 @@
  * Toàn bộ phần chạm browser/mạng đi qua `deps` (inject để test không cần GPM/trình duyệt thật):
  *   { connectProfile, closeProfile, withProfileLock, collectCandidates, watchVideo,
  *     planInteractions, likeVideo, dislikeVideo, trySuggestionComment, totalsForDay, loadRuns,
- *     now?, sleep? }
+ *     readVideoContext?, postComment?, writeAiComment?, commentedVideoIds?, recordComment?, now?, sleep? }
  * `deps.sleep(ms)` là tuỳ chọn — chỉ dùng để test không phải chờ thật (mặc định `interruptibleSleep`).
  */
 
@@ -71,6 +71,10 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
 
   // Dừng sạch ngay khi đã bị hủy trước khi chạy — không chạm vào deps (ruling).
   if (aborted()) return { results: [], stopped: true };
+
+  // Video đã có profile nhà mình bình luận (lịch sử + trong lượt này). Dùng chung cho mọi profile đang chạy.
+  const taken = new Set();
+  try { if (typeof deps.commentedVideoIds === "function") for (const id of deps.commentedVideoIds() || []) if (id) taken.add(String(id)); } catch { /* không đọc được lịch sử thì coi như chưa có */ }
 
   const limit = pLimit(cfg.concurrency || 1);
 
@@ -185,20 +189,25 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
             if (r && r.ok && !r.already) result.disliked++;
           }
 
-          if (plan.comment) {
+          if (plan.comment && videoId && taken.has(videoId)) {
+            // Hai profile của cùng một người bình luận dưới một video là dấu vết dễ bị gom lại nhất -> bỏ qua.
+            emitStatus("comment-skipped", { videoId, message: "bỏ bình luận: video này đã có một profile của bạn bình luận" });
+          } else if (plan.comment) {
+            // Giữ chỗ NGAY (trước mọi await) để profile chạy song song không cùng bình luận video này.
+            if (videoId) taken.add(videoId);
             emitStatus("commenting", { videoId });
-            let r;
+            let r, vctx = null, written = null;
             try {
               if (cfg.aiComment && typeof deps.writeAiComment === "function" && typeof deps.readVideoContext === "function" && typeof deps.postComment === "function") {
                 // AI viết theo nội dung video: đọc trang -> nhờ AI viết -> gõ và gửi. Bước nào hỏng thì bỏ bình luận này, không dừng lượt xem.
-                const vctx = await deps.readVideoContext(page);
+                vctx = await deps.readVideoContext(page);
                 if (!vctx || !vctx.title) r = { ok: false, message: "không đọc được nội dung video" };
                 else if (vctx.commentsOff) r = { ok: false, message: "video tắt bình luận" };
                 else {
-                  const w = await deps.writeAiComment(vctx, signal);
-                  if (!w || !w.ok) r = { ok: false, message: (w && w.message) || "AI không viết được bình luận" };
+                  written = await deps.writeAiComment(vctx, signal);
+                  if (!written || !written.ok) r = { ok: false, message: (written && written.message) || "AI không viết được bình luận" };
                   else if (aborted()) r = { ok: false, message: "đã dừng" };
-                  else { r = await deps.postComment(page, w.text, Math.random); if (r && r.ok) r = { ...r, text: w.text }; }
+                  else { r = await deps.postComment(page, written.text, Math.random); if (r && r.ok) r = { ...r, text: written.text }; }
                 }
               } else {
                 r = await deps.trySuggestionComment(page, cfg.commentAdapter, Math.random);
@@ -206,9 +215,23 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
             } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
             if (r && r.ok) {
               result.commented++; runComments++; remainingCommentsToday--;
-              emitStatus("commented", { videoId, message: r.text ? "đã bình luận: " + r.text : "đã bình luận" });
-            } else if (cfg.aiComment || (cfg.commentAdapter && cfg.commentAdapter.enabled)) {
-              emitStatus("comment-skipped", { videoId, message: "bỏ bình luận: " + ((r && r.message) || "không rõ lý do") });
+              emitStatus("commented", { videoId, message: (r.text ? "đã bình luận: " + r.text : "đã bình luận") + (r.text && r.confirmed === false ? " (đã gửi nhưng chưa thấy hiện trong danh sách)" : "") });
+              // Ghi lịch sử: để xem lại AI đã viết gì dưới tên kênh, và để lần sau không bình luận lại video này.
+              if (typeof deps.recordComment === "function") {
+                try {
+                  deps.recordComment({
+                    profileId: pid, gpmProfileId: gpmId, profileName: String(profile?.name || ""), videoId,
+                    title: (vctx && vctx.title) || "", channel: (vctx && vctx.channel) || "",
+                    text: r.text || "", style: (written && written.style) || "",
+                    commentId: r.commentId || "", confirmed: r.confirmed === true,
+                  });
+                } catch { /* không ghi được lịch sử thì lượt chạy vẫn tiếp tục */ }
+              }
+            } else {
+              if (videoId) taken.delete(videoId); // chưa đăng được -> nhả chỗ
+              if (cfg.aiComment || (cfg.commentAdapter && cfg.commentAdapter.enabled)) {
+                emitStatus("comment-skipped", { videoId, message: "bỏ bình luận: " + ((r && r.message) || "không rõ lý do") });
+              }
             }
           }
         };
