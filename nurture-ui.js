@@ -75,6 +75,7 @@
       st.runs = Array.isArray(r.runs) ? r.runs : [];
       st.comments = Array.isArray(r.comments) ? r.comments : [];
       st.auto = r.auto && typeof r.auto === "object" ? r.auto : null;
+      st.health = r.health && typeof r.health === "object" ? r.health : null;
       st.busy = !!r.running;
     } catch (e) {
       toast(cleanError(e), "error");
@@ -233,8 +234,10 @@
     wrap.appendChild(el("div", { class: "nn-head" },
       el("h2", { text: "Nuôi kênh" }),
       el("p", { text: "Mỗi dòng là một profile: đã có nguồn video chưa, proxy có không, lần chạy gần nhất ra sao. Tick các profile cần chạy rồi bấm Chạy." })));
+    wrap.appendChild(renderSummary());
     wrap.appendChild(renderRunbar());
     wrap.appendChild(renderAutoBar());
+    wrap.appendChild(renderGroupSources());
     const body = el("div", { class: "nn-body" + (st.curGpmId ? " has-panel" : "") });
     body.appendChild(renderTable());
     if (st.curGpmId) body.appendChild(renderEditor());
@@ -243,6 +246,74 @@
     wrap.appendChild(renderComments());
     wrap.appendChild(renderLog());
     st.root.replaceChildren(wrap);
+  }
+
+  /**
+   * Nhìn một lần là biết: hôm nay chạy được bao nhiêu, có gì phải tự tay xử lý, profile nào bị bỏ quên.
+   * Bấm vào một ô thì bảng lọc theo ô đó. Nguồn AI hỏng liên tiếp thì có dòng cảnh báo riêng.
+   */
+  function renderSummary() {
+    const h = st.health || {}, t = h.today || {}, ai = h.ai || {};
+    const infos = st.gpm.map((p) => rowInfo(String(p.profileId || p.id)));
+    const ready = infos.filter((i) => i.hasSource).length, act = infos.filter((i) => i.issue && i.issue.action).length, stale = infos.filter((i) => i.stale).length;
+    const tile = (num, label, view, cls) => el(view ? "button" : "div", { class: "nn-sum-tile" + (cls ? " " + cls : ""), ...(view ? { type: "button", title: "Lọc bảng theo mục này", onclick: () => { st.view = view; render(); } } : {}) },
+      el("b", { text: String(num) }), el("span", { text: label }));
+    const box = el("div", { class: "nn-sum" },
+      tile((t.ran || 0) + " / " + ready, "profile có nguồn đã chạy hôm nay", "ready"),
+      tile(t.liked || 0, "like hôm nay"),
+      tile(t.commented || 0, "bình luận hôm nay"),
+      tile(act, "cần bạn xử lý", "action", act ? "bad" : ""),
+      tile(stale, "quá 3 ngày chưa chạy", "stale", stale ? "warn" : ""));
+    if ((ai.failStreak || 0) < 2) return box;
+    return el("div", {}, box, el("div", { class: "nn-ai-alert", role: "alert" },
+      el("b", { text: "Nguồn AI đang hỏng: " + ai.failStreak + " lần liên tiếp không viết được bình luận" + (ai.lastErrorAt ? " (gần nhất " + fmtDate(ai.lastErrorAt) + ")" : "") + ". " }),
+      "Các profile vẫn xem và like bình thường nhưng không bình luận. Lý do: " + (ai.lastError || "không rõ") + ". Kiểm tra nguồn AI ở Cài đặt chung, rồi bấm Viết thử trong Cách chạy để xác nhận đã ổn."));
+  }
+
+  /**
+   * Nguồn video mặc định theo nhóm GPM: đặt một lần cho cả nhóm, profile nào trong nhóm chưa có nguồn riêng thì dùng,
+   * kể cả profile thêm vào nhóm sau này. Đây là cách gán nguồn cho hàng chục profile mà không phải mở từng cái.
+   */
+  function renderGroupSources() {
+    const gs = (st.settings && st.settings.groupSources) || {};
+    const edits = st.groupEdits || (st.groupEdits = {});
+    const set = Object.keys(gs).length;
+    const body = el("div", { class: "nn-grp-body" });
+    if (!st.groups.length) body.appendChild(el("div", { class: "nn-muted", text: "Chưa đọc được nhóm nào từ GPM Login." }));
+    for (const g of st.groups) {
+      const gid = String(g.id || g), cur = gs[gid] || { channels: [], keywords: [] };
+      const members = st.gpm.filter((p) => String(p.groupId) === gid);
+      const using = members.filter((p) => rowInfo(String(p.profileId || p.id)).fromGroup).length, own = members.filter((p) => { const i = rowInfo(String(p.profileId || p.id)); return i.hasSource && !i.fromGroup; }).length;
+      const e = edits[gid] || (edits[gid] = { channels: cur.channels.join("\n"), keywords: cur.keywords.join("\n"), busy: false });
+      const chTa = el("textarea", { class: "nn-grp-ta", rows: "3", placeholder: "Mỗi dòng một kênh đối thủ: @handle hoặc link kênh", "aria-label": "Kênh đối thủ của nhóm " + toText(g.name || gid), oninput: (ev) => { e.channels = ev.target.value; } });
+      chTa.value = e.channels;
+      const kwTa = el("textarea", { class: "nn-grp-ta", rows: "3", placeholder: "Mỗi dòng một từ khóa tìm kiếm", "aria-label": "Từ khóa của nhóm " + toText(g.name || gid), oninput: (ev) => { e.keywords = ev.target.value; } });
+      kwTa.value = e.keywords;
+      const split = (v) => v.split("\n").map((x) => x.trim()).filter(Boolean);
+      const save = async () => {
+        e.busy = true; render();
+        try {
+          const r = await api().saveGroupSource(gid, split(e.channels), split(e.keywords));
+          if (!r || !r.ok) throw new Error((r && r.error) || "Không lưu được");
+          delete edits[gid];
+          toast(r.applied ? "Đã lưu và áp cho " + r.applied + " profile trong nhóm." : "Đã lưu nguồn của nhóm.");
+          await load();
+        } catch (err) { e.busy = false; toast(cleanError(err), "error"); }
+        render();
+      };
+      body.appendChild(el("div", { class: "nn-grp" },
+        el("div", { class: "nn-grp-head" }, el("b", { text: toText(g.name || gid) }),
+          el("span", { class: "nn-muted", text: members.length + " profile · " + using + " đang dùng nguồn nhóm" + (own ? " · " + own + " có nguồn riêng (giữ nguyên)" : "") })),
+        el("div", { class: "nn-grp-row" },
+          el("label", { class: "nn-grp-f" }, "Kênh đối thủ", chTa), el("label", { class: "nn-grp-f" }, "Từ khóa", kwTa),
+          el("button", { class: "btn btn-primary nn-grp-save", type: "button", disabled: e.busy, text: e.busy ? "Đang lưu…" : "Lưu cho cả nhóm", onclick: save }))));
+    }
+    const d = el("details", { class: "nn-settings nn-grp-box" },
+      el("summary", {}, el("b", { text: "Nguồn video theo nhóm" }), el("span", { class: "nn-muted", text: " — đặt một lần cho cả nhóm GPM; profile chưa có nguồn riêng trong nhóm tự nhận, kể cả profile thêm sau." + (set ? " Đang đặt cho " + set + " nhóm." : "") })),
+      body);
+    if (st.groupOpen) d.setAttribute("open", "");
+    d.addEventListener("toggle", () => { st.groupOpen = d.open; });
+    return d;
   }
 
   function renderRunbar() {
@@ -311,10 +382,17 @@
     const run = st.runs.slice().reverse().find((r) => String(r.gpmProfileId || r.profileId) === String(gpmId) || (np && String(r.profileId) === String(np.id))) || null;
     const lastAt = (run && run.at) || (np && np.lastRunAt) || "";
     const errors = run && Array.isArray(run.errors) ? run.errors.length : 0;
-    return { np, nCh, nKw, nVid, hasSource: nCh + nKw + nVid > 0, run, lastAt, errors };
+    const hasSource = nCh + nKw + nVid > 0;
+    // Vấn đề của lần chạy gần nhất, đã xếp loại (tiến trình chính tính); profile có nguồn mà quá 3 ngày chưa chạy thì coi là bị bỏ quên.
+    const issue = (st.health && st.health.issues && st.health.issues[String(gpmId)]) || null;
+    const stale = hasSource && (!lastAt || Date.now() - Date.parse(lastAt) > STALE_MS);
+    return { np, nCh, nKw, nVid, hasSource, run, lastAt, errors, issue, stale, fromGroup: !!(np && np.sourceFromGroup) };
   }
-  const VIEWS = [["all", "Tất cả"], ["ready", "Đã có nguồn"], ["nosource", "Chưa có nguồn"], ["never", "Chưa chạy lần nào"], ["error", "Lần trước có lỗi"]];
+  const VIEWS = [["all", "Tất cả"], ["action", "Cần bạn xử lý"], ["stale", "Quá 3 ngày chưa chạy"], ["ready", "Đã có nguồn"], ["nosource", "Chưa có nguồn"], ["never", "Chưa chạy lần nào"], ["error", "Lần trước có lỗi"]];
+  const STALE_MS = 3 * 86400000;
   function inView(view, info) {
+    if (view === "action") return !!(info.issue && info.issue.action);
+    if (view === "stale") return info.stale;
     if (view === "ready") return info.hasSource;
     if (view === "nosource") return !info.hasSource;
     if (view === "never") return !info.lastAt;
@@ -372,7 +450,7 @@
     const card = el("div", { class: "card-section nn-table-card" });
     const infos = st.gpm.map((p) => rowInfo(String(p.profileId || p.id)));
     card.appendChild(el("div", { class: "pxm-chips nn-chips" }, VIEWS.map(([key, label]) => el("button", {
-      type: "button", class: "pxm-chip" + (st.view === key ? " on" : "") + (key === "nosource" || key === "error" ? " warn" : ""), "aria-pressed": String(st.view === key),
+      type: "button", class: "pxm-chip" + (st.view === key ? " on" : "") + (key === "nosource" || key === "error" || key === "action" || key === "stale" ? " warn" : ""), "aria-pressed": String(st.view === key),
       onclick: () => { st.view = key; render(); },
     }, el("b", { text: String(infos.filter((i) => inView(key, i)).length) }), " " + label))));
 
@@ -431,10 +509,11 @@
       const tr = el("tr", { class: (st.curGpmId === pid ? "nn-current " : "") + (st.selected.has(pid) ? "nn-picked" : "") },
         el("td", { class: "nn-col-check" }, cb),
         el("td", {}, el("div", { class: "nn-name", text: toText(p.name || pid) }), el("div", { class: "nn-muted", text: gObj ? toText(gObj.name) : "" })),
-        el("td", {}, info.hasSource ? el("span", { text: srcBits.join(" · ") }) : el("span", { class: "pxm-badge warn", text: "Chưa có nguồn" })),
+        el("td", {}, info.hasSource ? el("span", { title: info.fromGroup ? "Nguồn lấy từ nguồn mặc định của nhóm. Bấm Sửa nguồn để đặt nguồn riêng cho profile này." : "", text: srcBits.join(" · ") + (info.fromGroup ? " · theo nhóm" : "") }) : el("span", { class: "pxm-badge warn", text: "Chưa có nguồn" })),
         el("td", {}, isMissingProxy(p) ? el("span", { class: "pxm-badge warn", title: "Profile này chưa gắn proxy trong GPM", text: "Chưa có proxy" }) : el("span", { class: "nn-muted", text: "có" })),
         el("td", {}, info.lastAt
-          ? [el("div", { text: fmtDate(info.lastAt) }), r ? el("div", { class: "nn-muted" + (info.errors ? " nn-bad" : ""), text: "xem " + (r.watched || 0) + (r.liked ? " · like " + r.liked : "") + (r.commented ? " · bình luận " + r.commented : "") + (info.errors ? " · " + info.errors + " lỗi" : "") }) : null]
+          ? [el("div", { text: fmtDate(info.lastAt) }), r ? el("div", { class: "nn-muted" + (info.errors ? " nn-bad" : ""), text: "xem " + (r.watched || 0) + (r.liked ? " · like " + r.liked : "") + (r.commented ? " · bình luận " + r.commented : "") + (info.errors && !info.issue ? " · " + info.errors + " lỗi" : "") }) : null,
+             info.issue ? el("div", { class: "nn-issue" + (info.issue.action ? " act" : ""), title: info.issue.fix + "\n\n" + info.issue.message, text: info.issue.label }) : null]
           : el("span", { class: "nn-muted", text: "chưa chạy" }),
           autoNext(pid)),
         el("td", { class: "nn-col-act" }, el("button", { class: "btn btn-secondary nn-mini", type: "button", text: info.hasSource ? "Sửa nguồn" : "Thêm nguồn", onclick: (e) => { e.stopPropagation(); st.curGpmId = pid; render(); } })));
@@ -521,7 +600,7 @@
       else if (hasCh) type = "channels";
       else if (hasKw) type = "keywords";
       const newSource = { ...source, type, channels: ch, keywords: kw };
-      saveProfile({ ...nurtureP, gpmProfileId: pid, name: gpmProfile.name || pid, source: newSource }).then(renderProfileList);
+      saveProfile({ ...nurtureP, gpmProfileId: pid, name: gpmProfile.name || pid, source: newSource, sourceFromGroup: false }).then(renderProfileList);
     };
     channelsTa.addEventListener("blur", saveSource);
     keywordsTa.addEventListener("blur", saveSource);
@@ -559,7 +638,7 @@
             const g = st.gpm.find((x) => String(x.profileId || x.id) === id); if (!g) continue;
             const cur = nurtureProfileForGpm(id) || { id: null, gpmProfileId: id, groupId: g.groupId == null ? null : g.groupId, createdAt: new Date().toISOString(), lastRunAt: null, lastResult: null };
             const curSrc = (cur.source && typeof cur.source === "object") ? cur.source : {};
-            if (await saveProfile({ ...cur, gpmProfileId: id, name: g.name || id, source: { ...curSrc, type, channels: ch, keywords: kw } })) done++;
+            if (await saveProfile({ ...cur, gpmProfileId: id, name: g.name || id, sourceFromGroup: false, source: { ...curSrc, type, channels: ch, keywords: kw } })) done++;
           }
           toast("Đã chép nguồn cho " + done + " / " + others.length + " profile.");
           render();

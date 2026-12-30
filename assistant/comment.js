@@ -9,7 +9,8 @@ const SCHEMA = { type: "object", properties: { comment: { type: "string", descri
 
 /**
  * @param {{provider:object, config:object, video:object, signal?:AbortSignal, workDir?:string, rng?:()=>number}} o
- * @returns {Promise<{ok:true, text:string, style:string}|{ok:false, message:string}>}
+ *   `fault: true` = chính nguồn AI hỏng (khác với AI viết ra câu không đạt).
+ * @returns {Promise<{ok:true, text:string, style:string}|{ok:false, message:string, fault?:boolean}>}
  */
 export async function writeComment({ provider, config, video, signal, workDir, rng = Math.random }) {
   if (!video || !String(video.title || "").trim()) return { ok: false, message: "không đọc được tiêu đề video" };
@@ -37,7 +38,7 @@ export async function writeComment({ provider, config, video, signal, workDir, r
       shouldStop: () => !!accepted || submits >= MAX_SUBMITS,
     });
   } catch (err) {
-    if (!accepted) return { ok: false, message: "AI lỗi: " + String(provider.explain ? provider.explain(err) : (err && err.message) || err).split("\n")[0] };
+    if (!accepted) return { ok: false, fault: true, message: "AI lỗi: " + String(provider.explain ? provider.explain(err) : (err && err.message) || err).split("\n")[0] };
   }
   if (accepted) return { ok: true, text: accepted, style: pick.style.id + "/" + pick.habit.id };
   return { ok: false, message: lastReason ? "AI viết chưa đạt: " + lastReason : "AI không nộp bình luận nào" };
@@ -48,16 +49,23 @@ export async function writeComment({ provider, config, video, signal, workDir, r
  * (nhiều profile chạy song song thì xếp hàng), không bao giờ ném lỗi.
  * @param {{ready:()=>object}} svc  getAssistantService(ctx)
  * @param {()=>string} workDir
+ * @param {(r:object)=>void} [onResult]  gọi sau mỗi lần viết (để theo dõi nguồn AI còn sống không)
  */
-export function makeCommentWriter(svc, workDir) {
+export function makeCommentWriter(svc, workDir, onResult) {
   let chain = Promise.resolve();
   return (video, signal) => {
     const job = chain.then(async () => {
       if (signal && signal.aborted) return { ok: false, message: "đã dừng" };
+      let r;
       const rd = svc.ready();
-      if (!rd.ok) return { ok: false, message: rd.error };
-      try { return await writeComment({ provider: rd.provider, config: rd.cfg, video, signal, workDir: workDir() }); }
-      catch (e) { return { ok: false, message: String((e && e.message) || e) }; }
+      if (!rd.ok) r = { ok: false, fault: true, message: rd.error };
+      else {
+        try { r = await writeComment({ provider: rd.provider, config: rd.cfg, video, signal, workDir: workDir() }); }
+        catch (e) { r = { ok: false, fault: true, message: String((e && e.message) || e) }; }
+      }
+      if (signal && signal.aborted) return r; // bị dừng giữa chừng: không tính là AI hỏng
+      try { if (typeof onResult === "function") onResult(r); } catch { /* chỉ là theo dõi */ }
+      return r;
     });
     chain = job.catch(() => {});
     return job;

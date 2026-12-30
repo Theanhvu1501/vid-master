@@ -180,6 +180,25 @@ html[data-theme="light"] .nn-settings { background: #fff; }
 .nn-try-row { display: flex; gap: 10px; }
 .nn-try-inp { flex: 1; min-width: 0; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); }
 .nn-try-out { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.nn-sum { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+.nn-sum-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 150px; padding: 10px 14px; font: inherit; text-align: left; color: var(--text-secondary); background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-lg); }
+html[data-theme="light"] .nn-sum-tile { background: #fff; }
+button.nn-sum-tile { cursor: pointer; }
+button.nn-sum-tile:hover { border-color: var(--accent-primary); }
+button.nn-sum-tile:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.nn-sum-tile b { font-size: 20px; line-height: 1.2; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.nn-sum-tile span { font-size: 12.5px; }
+.nn-sum-tile.bad b { color: var(--accent-danger, #e53e3e); }
+.nn-sum-tile.warn b { color: #b45309; }
+.nn-ai-alert { margin: 0 0 12px; padding: 10px 14px; font-size: 13px; line-height: 1.55; color: var(--text-primary); background: rgba(229, 62, 62, .08); border: 1px solid var(--accent-danger, #e53e3e); border-radius: var(--radius-lg); }
+.nn-issue { margin-top: 2px; font-size: 12px; color: #b45309; cursor: help; }
+.nn-issue.act { color: var(--accent-danger, #e53e3e); font-weight: 600; }
+.nn-grp-box { margin: 0 0 12px; }
+.nn-grp-body { display: flex; flex-direction: column; gap: 14px; padding: 0 16px 16px; }
+.nn-grp-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 8px; font-size: 13.5px; }
+.nn-grp-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.nn-grp-f { display: flex; flex: 1; min-width: 240px; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--text-secondary); }
+.nn-grp-ta { width: 100%; padding: 7px 10px; font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-sm); resize: vertical; }
 .nn-auto { margin: 12px 0; padding: 12px 16px; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-lg); }
 html[data-theme="light"] .nn-auto { background: #fff; }
 .nn-auto.on { border-color: var(--accent-primary); }

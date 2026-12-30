@@ -17,6 +17,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
 import { normalizeAuto } from "./nurture-schedule.js";
+import { normalizeGroupSources } from "./nurture-groups.js";
 
 // Lịch sử chạy chỉ giữ 50 lần gần nhất (spec §6.1).
 export const MAX_RUNS = 50;
@@ -48,6 +49,8 @@ export const DEFAULT_NURTURE_SETTINGS = {
   autoRunsPerDay: 1,
   autoStartHour: 8,
   autoEndHour: 23,
+  // Nguồn video mặc định theo nhóm GPM: { [groupId]: { channels:[], keywords:[] } } (sheet/nurture-groups.js).
+  groupSources: {},
   // Bình luận do AI viết theo nội dung video (nguồn AI ở Cài đặt chung). Tắt thì quay về cách bấm câu gợi ý (commentAdapter).
   aiComment: true,
   gpmHost: "127.0.0.1:19995",
@@ -105,6 +108,7 @@ const settingsFile = () => path.join(getDataDir(), "settings.json");
 const profilesFile = () => path.join(getDataDir(), "profiles.json");
 const runsFile = () => path.join(getDataDir(), "runs.json");
 const dailyFile = () => path.join(getDataDir(), "daily.json");
+const aiHealthFile = () => path.join(getDataDir(), "ai-health.json");
 const commentsFile = () => path.join(getDataDir(), "comments.json");
 
 // ---- đọc/ghi JSON ----
@@ -194,6 +198,7 @@ export function normalizeSettings(settings) {
     autoRunsPerDay: auto.runsPerDay,
     autoStartHour: auto.startHour,
     autoEndHour: auto.endHour,
+    groupSources: normalizeGroupSources(s.groupSources),
     aiComment: s.aiComment !== false,
     gpmHost: typeof s.gpmHost === "string" && s.gpmHost.trim() ? s.gpmHost.trim() : d.gpmHost,
     commentAdapter: {
@@ -288,6 +293,7 @@ export function upsertProfile(profile) {
     name: String(src.name || "").trim(),
     groupId: src.groupId === undefined ? null : src.groupId,
     source: src.source && typeof src.source === "object" ? src.source : {},
+    sourceFromGroup: src.sourceFromGroup === true,
     createdAt: src.createdAt || now,
     lastRunAt: src.lastRunAt || null,
     lastResult: src.lastResult || null,
@@ -347,7 +353,8 @@ export function appendRun(run) {
   const next = [...loadRuns(), rec].slice(-MAX_RUNS);
   saveRuns(next);
   // Sổ ngày ghi riêng: runs.json chỉ giữ 50 lần chạy của MỌI profile nên không đủ để đếm ngân sách khi chạy nhiều profile.
-  try { addDaily(rec.profileId, { liked: rec.liked, commented: rec.commented }, rec.at); } catch (e) { console.error("nurture-store: ghi sổ ngày lỗi:", e && e.message); }
+  // Chỉ lượt chạy trọn (có xem video, không lỗi, không bị dừng) mới tính là "đã chạy" trong ngày; like/bình luận thì luôn cộng.
+  try { addDaily(rec.profileId, { liked: rec.liked, commented: rec.commented, runs: rec.watched > 0 && !rec.errors.length && !rec.stopped ? 1 : 0 }, rec.at); } catch (e) { console.error("nurture-store: ghi sổ ngày lỗi:", e && e.message); }
   return next;
 }
 
@@ -371,15 +378,21 @@ function loadDaily() {
 }
 
 /** Cộng số like/bình luận một profile vừa làm vào sổ của ngày chứa `at`. */
-export function addDaily(profileId, { liked = 0, commented = 0 } = {}, at = Date.now()) {
+export function addDaily(profileId, { liked = 0, commented = 0, runs = 0 } = {}, at = Date.now()) {
   const pid = String(profileId === undefined || profileId === null ? "" : profileId).trim();
-  if (!pid || (!count(liked) && !count(commented))) return;
+  if (!pid || (!count(liked) && !count(commented) && !count(runs))) return;
   const all = loadDaily(), day = dayKeyOf(at);
   const dayRec = all[day] && typeof all[day] === "object" ? all[day] : (all[day] = {});
   const cur = dayRec[pid] && typeof dayRec[pid] === "object" ? dayRec[pid] : {};
-  dayRec[pid] = { liked: count(cur.liked) + count(liked), commented: count(cur.commented) + count(commented) };
+  dayRec[pid] = { runs: count(cur.runs) + count(runs), liked: count(cur.liked) + count(liked), commented: count(cur.commented) + count(commented) };
   const keep = Object.keys(all).sort().slice(-DAILY_KEEP_DAYS);
   writeJson(dailyFile(), Object.fromEntries(keep.map((k) => [k, all[k]])));
+}
+
+/** Sổ của một ngày: { [profileId]: { runs, liked, commented } }. */
+export function dailyRecord(dayKey = dayKeyOf()) {
+  const rec = loadDaily()[String(dayKey || "").slice(0, 10)];
+  return rec && typeof rec === "object" ? rec : {};
 }
 
 /**
@@ -455,4 +468,26 @@ export function appendComment(comment) {
 /** Id các video đã có profile của mình bình luận. */
 export function commentedVideoIds() {
   return [...new Set(loadComments().map((c) => String(c.videoId || "")).filter(Boolean))];
+}
+
+// ---- sức khỏe nguồn AI ----
+
+/** Tình trạng nguồn AI viết bình luận: số lần hỏng liên tiếp và lý do gần nhất. */
+export function loadAiHealth() {
+  const r = readJson(aiHealthFile(), {});
+  const o = r && typeof r === "object" ? r : {};
+  return { failStreak: count(o.failStreak), lastError: String(o.lastError || ""), lastErrorAt: String(o.lastErrorAt || ""), lastOkAt: String(o.lastOkAt || "") };
+}
+
+/**
+ * Ghi kết quả một lần nhờ AI viết bình luận. Chỉ tính là "hỏng" khi NGUỒN AI có vấn đề (chưa cấu hình, chưa đăng nhập,
+ * hết hạn mức, lỗi mạng) — AI viết ra câu bị bộ lọc loại thì nguồn vẫn sống, không tính.
+ */
+export function noteAiResult({ ok, fault, message } = {}, at = new Date().toISOString()) {
+  const h = loadAiHealth();
+  if (ok) { h.failStreak = 0; h.lastOkAt = at; }
+  else if (fault) { h.failStreak += 1; h.lastError = String(message || "").slice(0, 300); h.lastErrorAt = at; }
+  else return h;
+  writeJson(aiHealthFile(), h);
+  return h;
 }

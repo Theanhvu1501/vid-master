@@ -52,7 +52,7 @@ test("writeComment: viết mãi không đạt, AI lỗi hoặc thiếu tiêu đ�
 });
 
 test("makeCommentWriter: nguồn AI chưa sẵn sàng thì báo lý do; nhiều lời gọi cùng lúc được xếp hàng", async () => {
-  assert.deepEqual(await makeCommentWriter({ ready: () => ({ ok: false, error: "chưa có khóa" }) }, () => ".")(video), { ok: false, message: "chưa có khóa" });
+  assert.deepEqual(await makeCommentWriter({ ready: () => ({ ok: false, error: "chưa có khóa" }) }, () => ".")(video), { ok: false, fault: true, message: "chưa có khóa" });
   let active = 0, peak = 0;
   const slow = { createSession: () => ({}), runTurn: async ({ tools }) => { active++; peak = Math.max(peak, active); await new Promise((r) => setTimeout(r, 15)); await tools[0].run({ comment: "ninh lâu vậy tốn gas ghê" }); active--; } };
   const w = makeCommentWriter({ ready: () => ({ ok: true, provider: slow, cfg: {} }) }, () => ".");

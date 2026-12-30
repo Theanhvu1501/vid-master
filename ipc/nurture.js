@@ -12,14 +12,16 @@ import * as nurtureStore from "../sheet/nurture-store.js";
 import { runNurture } from "../sheet/nurture-runner.js";
 import { collectCandidates } from "../sheet/nurture-collect.js";
 import { watchVideo } from "../sheet/watch-session.js";
-import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment, readVideoContext, postComment } from "../sheet/interactions.js";
+import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment, readVideoContext, postComment, checkSignedIn } from "../sheet/interactions.js";
+import { syncGroupSources } from "../sheet/nurture-groups.js";
+import { issuesOf, daySummary } from "../sheet/nurture-health.js";
 import { withGpmProfileLock, isGpmProfileBusy } from "../sheet/gpm-lock.js";
 import { planAuto } from "../sheet/nurture-schedule.js";
 import * as onboardStore from "../sheet/onboard-store.js";
 
 export function register(ctx) {
   const { ipcMain, YTDLP_PATH } = ctx;
-  const writeAiComment = makeCommentWriter(getAssistantService(ctx), () => app.getPath("userData"));
+  const writeAiComment = makeCommentWriter(getAssistantService(ctx), () => app.getPath("userData"), (r) => nurtureStore.noteAiResult(r));
 
   // ============================================================================
   // ==================== Nuôi kênh (nurture) IPC ===============================
@@ -52,7 +54,8 @@ export function register(ctx) {
       const comments = nurtureStore.loadComments().slice(-200).reverse();
       const plan = await autoPlan();
       const auto = { excluded: plan.excluded, missing: plan.missing, gpmDown: plan.gpmDown, enabled: settings.autoRun, running: nurtureRunning && runningAuto, pausedUntil: autoPausedUntil > Date.now() ? autoPausedUntil : 0, eligible: plan.eligible, due: plan.due.length, next: plan.next, nextByGpm: plan.nextByGpm };
-      return { ok: true, settings, profiles, runs, comments, auto, running: nurtureRunning };
+      const health = { issues: issuesOf(profiles), today: daySummary(nurtureStore.dailyRecord()), ai: nurtureStore.loadAiHealth() };
+      return { ok: true, settings, profiles, runs, comments, auto, health, running: nurtureRunning };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
     }
@@ -100,6 +103,22 @@ export function register(ctx) {
     }
   });
 
+  // nurture:save-group-source — đặt (hoặc xóa, khi để trống) nguồn video mặc định của một nhóm GPM rồi áp ngay cho các profile trong nhóm.
+  ipcMain.handle("nurture:save-group-source", async (_event, { groupId, channels, keywords } = {}) => {
+    try {
+      const gid = String(groupId == null ? "" : groupId).trim();
+      if (!gid) return { ok: false, error: "Thiếu nhóm." };
+      const cur = nurtureStore.loadSettings();
+      const settings = nurtureStore.saveSettings({ groupSources: { ...cur.groupSources, [gid]: { channels, keywords } } });
+      const list = await listGpmProfilesFull(settings.gpmHost || "127.0.0.1:19995");
+      gpmKnown = { at: Date.now(), ids: new Set(list.map((p) => String(p.profileId || p.id))) };
+      const applied = applyGroupSources(list);
+      return { ok: true, settings, profiles: nurtureStore.loadProfiles(), applied };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
+
   // nurture:save-profile — thêm hoặc cập nhật một profile
   ipcMain.handle("nurture:save-profile", async (_event, { profile } = {}) => {
     try {
@@ -142,7 +161,7 @@ export function register(ctx) {
         likeVideo,
         dislikeVideo,
         trySuggestionComment,
-        readVideoContext, postComment, writeAiComment,
+        readVideoContext, postComment, writeAiComment, checkSignedIn,
         commentedVideoIds: nurtureStore.commentedVideoIds, recordComment: nurtureStore.appendComment,
         totalsForDay: (_runs, pid, day) => nurtureStore.budgetUsed(pid, day),
         loadRuns: () => nurtureStore.loadRuns(),
@@ -249,8 +268,18 @@ export function register(ctx) {
     try {
       const list = await listGpmProfilesFull(nurtureStore.loadSettings().gpmHost || "127.0.0.1:19995");
       gpmKnown = { at: Date.now(), ids: new Set(list.map((p) => String(p.profileId || p.id))) };
+      applyGroupSources(list);
       return gpmKnown.ids;
     } catch { gpmKnown = { at: 0, ids: null }; return null; }
+  }
+
+  /** Cho các profile trong nhóm nhận nguồn mặc định của nhóm (và cập nhật/bỏ khi nguồn nhóm đổi). Trả số bản ghi đã đổi. */
+  function applyGroupSources(gpmProfiles) {
+    try {
+      const changes = syncGroupSources({ gpmProfiles, nurtureProfiles: nurtureStore.loadProfiles(), groupSources: nurtureStore.loadSettings().groupSources });
+      for (const c of changes) nurtureStore.upsertProfile(c);
+      return changes.length;
+    } catch (e) { console.error("[nurture] áp nguồn theo nhóm lỗi:", e && e.message); return 0; }
   }
 
   async function autoPlan(now = Date.now()) {

@@ -212,6 +212,22 @@ export async function trySuggestionComment(page, adapter, rng = Math.random) {
   }
 }
 
+/**
+ * Profile có đang đăng nhập YouTube không (xem trên trang YouTube đang mở).
+ * true = thấy ảnh đại diện tài khoản; false = thấy nút "Đăng nhập"; null = không rõ (trang chưa vẽ xong, bố cục lạ).
+ */
+export async function checkSignedIn(page) {
+  try {
+    const r = await page.evaluate(() => ({
+      avatar: !!document.querySelector("ytd-masthead #avatar-btn, button#avatar-btn"),
+      signin: !!document.querySelector('ytd-masthead a[href*="ServiceLogin"]'),
+    }));
+    if (r && r.avatar) return true;
+    if (r && r.signin) return false;
+    return null;
+  } catch { return null; }
+}
+
 // ── Bình luận do AI viết (sheet/nurture-comment.js soạn đề, assistant/comment.js gọi AI) ──────────────
 
 const COMMENT_BOX_SELECTORS = ["ytd-comments #simplebox-placeholder", "ytd-comments #placeholder-area", "#simplebox-placeholder"];

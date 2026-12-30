@@ -7,7 +7,7 @@
  * Toàn bộ phần chạm browser/mạng đi qua `deps` (inject để test không cần GPM/trình duyệt thật):
  *   { connectProfile, closeProfile, withProfileLock, collectCandidates, watchVideo,
  *     planInteractions, likeVideo, dislikeVideo, trySuggestionComment, totalsForDay, loadRuns,
- *     readVideoContext?, postComment?, writeAiComment?, commentedVideoIds?, recordComment?, now?, sleep? }
+ *     readVideoContext?, postComment?, writeAiComment?, commentedVideoIds?, recordComment?, checkSignedIn?, now?, sleep? }
  * `deps.sleep(ms)` là tuỳ chọn — chỉ dùng để test không phải chờ thật (mặc định `interruptibleSleep`).
  */
 
@@ -167,6 +167,7 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
         let runLikes = 0;
         let runComments = 0;
         let runSuggested = 0;
+        let loggedOut = false;
 
         // Quyết định + thực hiện like/dislike/comment, trừ ngân sách run + ngày khi thành công.
         const interact = async (video = {}) => {
@@ -262,10 +263,16 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
             suggestedChance: canSuggest ? cfg.suggestedChance : 0,
             // Tương tác video chính khi vẫn còn ở trang video chính, trước khi watchVideo
             // có thể chuyển sang video gợi ý.
-            onWatched: async () => { if (!aborted()) await interact(video); },
+            onWatched: async () => {
+              if (aborted()) return;
+              // Video đầu tiên: xem profile còn đăng nhập không. Đã đăng xuất thì xem tiếp cũng không nuôi được gì -> dừng profile này và báo.
+              if (i === 0 && typeof deps.checkSignedIn === "function" && (await deps.checkSignedIn(page)) === false) { loggedOut = true; return; }
+              await interact(video);
+            },
           }, Math.random);
 
           result.watched++;
+          if (loggedOut) throw new Error("Profile đã đăng xuất khỏi YouTube. Mở profile trong GPM, đăng nhập lại rồi chạy tiếp.");
 
           // Video gợi ý là watch thêm: không cộng `total`, tối đa `maxSuggestedPerRun`, không chain.
           // Phải xem tiếp video gợi ý (không phải chỉ đứng vài giây) rồi mới tương tác.

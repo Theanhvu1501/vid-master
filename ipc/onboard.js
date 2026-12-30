@@ -28,7 +28,7 @@ import * as nurtureStore from "../sheet/nurture-store.js";
 import { runNurture } from "../sheet/nurture-runner.js";
 import { collectCandidates } from "../sheet/nurture-collect.js";
 import { watchVideo } from "../sheet/watch-session.js";
-import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment, readVideoContext, postComment } from "../sheet/interactions.js";
+import { planInteractions, likeVideo, dislikeVideo, trySuggestionComment, readVideoContext, postComment, checkSignedIn } from "../sheet/interactions.js";
 import * as store from "../sheet/onboard-store.js";
 import { runCreate, runNurtureSession, finalize, RetryLater } from "../sheet/onboard-runner.js";
 import { getAssistantService } from "../assistant/service.js";
@@ -53,7 +53,7 @@ const MAX_LOG = 400;
 export function register(ctx) {
   const { ipcMain, getConfigDir, gpmHostOf, loadSheetSettings, webConfigured, webStore, YTDLP_PATH } = ctx;
   const svc = getAssistantService(ctx);
-  const writeAiComment = makeCommentWriter(svc, () => app.getPath("userData"));
+  const writeAiComment = makeCommentWriter(svc, () => app.getPath("userData"), (r) => nurtureStore.noteAiResult(r));
   const box = {
     available: () => safeStorage.isEncryptionAvailable(),
     encrypt: (t) => safeStorage.encryptString(t).toString("base64"),
@@ -192,7 +192,7 @@ export function register(ctx) {
         deps: {
           connectProfile, closeProfile, withProfileLock: withGpmProfileLock, collectCandidates, watchVideo,
           planInteractions, likeVideo, dislikeVideo, trySuggestionComment,
-          readVideoContext, postComment, writeAiComment,
+          readVideoContext, postComment, writeAiComment, checkSignedIn,
           commentedVideoIds: nurtureStore.commentedVideoIds, recordComment: nurtureStore.appendComment,
           totalsForDay: (_runs, pid, day) => nurtureStore.budgetUsed(pid, day), loadRuns: () => nurtureStore.loadRuns(),
         },
