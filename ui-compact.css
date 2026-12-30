@@ -307,3 +307,23 @@ html body .content .btn-danger { color: #fff; background: #DC2626; border: 1px s
 .pfx-switch input:checked + i { background: #1E3A5F; }
 .pfx-switch input:focus-visible + i { outline: 2px solid #1E3A5F; outline-offset: 2px; }
 .pfx-spin { border-color: rgba(30, 58, 95, .25); border-top-color: #1E3A5F; }
+
+/* ---------- 6. Bỏ tiêu đề trang (tên trang đã có ở thanh trên cùng), thẳng hàng ô nhập và nút ---------- */
+/* Tiêu đề chỉ có tên trang: ẩn hẳn. Tiêu đề có nút: chỉ giữ hàng nút. */
+.content .tab-header:not(:has(button)), .content .cv-head, .content .nn-head, #automation .auto-desc { display: none !important; }
+.content .tab-header:has(button) { margin: 0 0 8px; padding: 0; border: 0; justify-content: flex-end; min-height: 0; }
+.content .tab-header:has(button) :is(.cv-title, .tr-title, h2, .cv-sub), .content .sw-head-title, .content .bt-head > div:first-child:not(.bt-actions), .content .cd-title { display: none !important; }
+.content :is(.sw-head, .bt-head, .cd-head) { justify-content: flex-end; margin-bottom: 8px; }
+/* Mọi ô nhập, ô chọn, nút đứng trên cùng một hàng: không lề riêng, canh giữa theo chiều dọc */
+.pfd :is(input, select, button, textarea) { margin: 0 !important; }
+.content :is(.pfd-filters, .pfd-bar, .pfd-form, .aic-inline, .nn-toolbar, .nn-row, .cv-toolbar-actions, .tr-toolbar-actions, .input-group, .folder-input-group, .file-input-group, .action-buttons, .onb-addrow, .bt-actions, .cd-head-r) { align-items: center; }
+.content :is(.aic-inline, .nn-toolbar, .input-group, .folder-input-group, .file-input-group, .action-buttons, .onb-addrow) > :is(input, select, button) { margin-top: 0 !important; margin-bottom: 0 !important; }
+.content .form-group label { display: block; min-height: 18px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.content .form-group label:has(input[type="checkbox"], input[type="radio"]) { display: inline-flex; align-items: center; gap: 6px; min-height: 0; white-space: normal; }
+.cd-seg button { height: 26px; }
+.content :is(.form-row, .form-row-3, .form-row-4, .form-grid, .onb-grid) { align-items: start; gap: 8px 10px; }
+.content .folder-select { display: flex; align-items: center; gap: 6px; }
+.content .folder-select > :is(input, button, .btn), .content .folder-input-wrap input { margin: 0 !important; }
+.pfd label, .content :is(.aic-inline, .nn-toolbar, .pfd-form) > label { margin: 0 !important; }
+.content .composer-icon-btn { height: 32px; }
+.aic-wrap > .card-section, .aic-wrap > .aic-card { margin-bottom: 8px; }

@@ -230,11 +230,13 @@ export async function waitUploadComplete(
   let sawProgress = false;
   let lastPct = null;
   let lastChangeAt = start;
+  let lastText = null; // dòng trạng thái Studio hiện gần nhất, để lỗi nói rõ đang kẹt ở đâu
   while (true) {
     const el = (await findAny(page, SEL.uploadProgressLabel)).el;
     if (el) {
       const txt = (await el.innerText().catch(() => "")) || "";
       const m = txt.match(/(\d+)\s*%/);
+      lastText = txt.replace(/\s+/g, " ").trim().slice(0, 120);
       if (m) {
         const pct = Number(m[1]);
         if (pct >= 100) return; // đã 100%
@@ -258,7 +260,8 @@ export async function waitUploadComplete(
     }
     if (!sawProgress && now - start > startTimeoutMs) {
       throw new Error(
-        `Không thấy tiến độ upload sau ${Math.round(startTimeoutMs / 60000)} phút — kiểm tra dialog Studio / file / mạng.`,
+        `Không thấy tiến độ upload sau ${Math.round(startTimeoutMs / 60000)} phút — kiểm tra dialog Studio / file / mạng.`
+          + (lastText === null ? " (Studio không hiện dòng trạng thái upload nào.)" : ` (Studio đang hiện: "${lastText}")`),
       );
     }
     await sleep(intervalMs);
