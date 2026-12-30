@@ -201,3 +201,19 @@ test("fetchVideoInfo: lấy tiêu đề, kênh, mô tả, bình luận từ yt-d
   assert.equal((await fetchVideoInfo({ ytdlpPath: "yt", videoId: "jNQXAC9IVRw", execFile: (_b, _a, _o, cb) => cb(new Error("x"), "") })).ok, false);
   assert.equal((await fetchVideoInfo({ ytdlpPath: "yt", videoId: "../etc", execFile: () => { throw new Error("không được gọi"); } })).ok, false);
 });
+
+// ---- profile mới: mấy ngày đầu chỉ xem và like
+test("runner: profile mới thêm chưa đủ số ngày thì không bình luận; đủ ngày hoặc đặt 0 thì bình luận", async () => {
+  const NOW = Date.UTC(2026, 11, 30, 5, 0), day = 86400000;
+  const run = async (createdAt, extra = {}) => {
+    const plans = [], events = [];
+    const out = await runNurture({ profiles: [{ ...two[0], createdAt }], settings: { ...settings, ...extra }, gpmHost: "h", onProgress: (e) => events.push(e), deps: okAi({
+      now: () => NOW, planInteractions: (c) => { plans.push(c); return { like: false, dislike: false, comment: c.remainingCommentsToday > 0 }; },
+    }) });
+    return { commented: out.results[0].commented, left: plans[0].remainingCommentsToday, warming: events.some((e) => e.status === "warming") };
+  };
+  assert.deepEqual(await run(new Date(NOW - 1 * day).toISOString()), { commented: 0, left: 0, warming: true });
+  assert.deepEqual(await run(new Date(NOW - 4 * day).toISOString()), { commented: 1, left: 5, warming: false });
+  assert.deepEqual(await run(new Date(NOW - 1 * day).toISOString(), { commentAfterDays: 0 }), { commented: 1, left: 5, warming: false });
+  assert.deepEqual(await run(undefined), { commented: 1, left: 5, warming: false });
+});

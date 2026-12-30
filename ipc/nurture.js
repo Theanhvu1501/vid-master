@@ -147,7 +147,7 @@ export function register(ctx) {
         trySuggestionComment,
         readVideoContext, postComment, writeAiComment,
         commentedVideoIds: nurtureStore.commentedVideoIds, recordComment: nurtureStore.appendComment,
-        totalsForDay: nurtureStore.totalsForDay,
+        totalsForDay: (_runs, pid, day) => nurtureStore.budgetUsed(pid, day),
         loadRuns: () => nurtureStore.loadRuns(),
       };
 

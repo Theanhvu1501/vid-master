@@ -14,7 +14,7 @@
 import pLimit from "p-limit";
 import { normalizeSource, buildNurtureQueue } from "./nurture-queue.js";
 import { interruptibleSleep } from "./watch-session.js";
-import { normalizeSettings } from "./nurture-store.js";
+import { normalizeSettings, dayKeyOf } from "./nurture-store.js";
 
 const STAGGER_MIN_MS = 3000;
 const STAGGER_MAX_MS = 10000;
@@ -30,10 +30,12 @@ const videoIdFromUrl = (url) => {
   return m ? m[1] : "";
 };
 
-/** `YYYY-MM-DD` của thời điểm hiện tại (hoặc của `deps.now()`). */
+/** Thời điểm hiện tại (ms), hoặc của `deps.now()` khi test. */
+const nowMs = (now) => (typeof now === "function" ? now() : Date.now());
+
+/** `YYYY-MM-DD` hôm nay theo giờ máy. */
 function todayKeyOf(now) {
-  const n = typeof now === "function" ? now() : Date.now();
-  return new Date(n).toISOString().slice(0, 10);
+  return dayKeyOf(nowMs(now));
 }
 
 /** Tên GPM profile để khoá/connect — thiếu `gpmProfileId` thì lấy `id`. */
@@ -120,6 +122,14 @@ export async function runNurture({ profiles, settings = {}, gpmHost, deps = {}, 
         : { liked: 0, commented: 0 };
       let remainingLikesToday = Math.max(0, cfg.maxLikesPerDay - count(totals.liked));
       let remainingCommentsToday = Math.max(0, cfg.maxCommentsPerDay - count(totals.commented));
+
+      // Profile mới thêm vào Nuôi kênh: mấy ngày đầu chỉ xem và like. Tài khoản vừa tạo mà bình luận ngay rất dễ bị để ý.
+      const ageMs = nowMs(deps.now) - Date.parse(String(profile?.createdAt || ""));
+      if (cfg.commentAfterDays > 0 && Number.isFinite(ageMs) && ageMs < cfg.commentAfterDays * 86400000) {
+        remainingCommentsToday = 0;
+        const left = Math.max(1, Math.ceil(cfg.commentAfterDays - ageMs / 86400000));
+        emitStatus("warming", { message: `profile mới: chỉ xem và like, còn ${left} ngày nữa mới bình luận` });
+      }
 
       emitStatus("connecting");
 

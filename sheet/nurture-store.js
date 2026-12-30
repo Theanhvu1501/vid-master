@@ -1,10 +1,11 @@
 /**
  * Kho dữ liệu cho menu "Nuôi kênh" (spec §6.1).
  *
- * Bốn file JSON trong thư mục dữ liệu `.channel-nurture/`:
+ * Năm file JSON trong thư mục dữ liệu `.channel-nurture/`:
  *   - settings.json : cấu hình chạy (số luồng, ngân sách like/comment, adapter bình luận)
  *   - profiles.json : một bản ghi cho mỗi GPM profile (nguồn video, kết quả lần chạy gần nhất)
  *   - runs.json     : lịch sử 50 lần chạy gần nhất (dùng tính ngân sách theo ngày)
+ *   - daily.json    : số like/bình luận mỗi profile đã làm theo từng ngày (ngân sách ngày; không bị cắt như runs.json)
  *   - comments.json : các bình luận đã đăng (để xem lại, và để không bình luận hai lần dưới một video)
  *
  * Thư mục dữ liệu: `.channel-nurture/` (env NURTURE_DATA_DIR để test).
@@ -38,6 +39,8 @@ export const DEFAULT_NURTURE_SETTINGS = {
   maxLikesPerDay: 10,
   maxCommentsPerDay: 3,
   maxSuggestedPerRun: 1,
+  // Profile mới thêm vào Nuôi kênh chỉ xem và like trong N ngày đầu, sau đó mới bình luận (0 = bình luận ngay).
+  commentAfterDays: 3,
   keepBrowserOpen: false,
   // Bình luận do AI viết theo nội dung video (nguồn AI ở Cài đặt chung). Tắt thì quay về cách bấm câu gợi ý (commentAdapter).
   aiComment: true,
@@ -95,6 +98,7 @@ export function getDataDir() {
 const settingsFile = () => path.join(getDataDir(), "settings.json");
 const profilesFile = () => path.join(getDataDir(), "profiles.json");
 const runsFile = () => path.join(getDataDir(), "runs.json");
+const dailyFile = () => path.join(getDataDir(), "daily.json");
 const commentsFile = () => path.join(getDataDir(), "comments.json");
 
 // ---- đọc/ghi JSON ----
@@ -177,6 +181,7 @@ export function normalizeSettings(settings) {
     maxLikesPerDay: numIn(s.maxLikesPerDay, d.maxLikesPerDay, { min: 0, integer: true }),
     maxCommentsPerDay: numIn(s.maxCommentsPerDay, d.maxCommentsPerDay, { min: 0, integer: true }),
     maxSuggestedPerRun: numIn(s.maxSuggestedPerRun, d.maxSuggestedPerRun, { min: 0, integer: true }),
+    commentAfterDays: numIn(s.commentAfterDays, d.commentAfterDays, { min: 0, max: 365, integer: true }),
     keepBrowserOpen: s.keepBrowserOpen === true,
     aiComment: s.aiComment !== false,
     gpmHost: typeof s.gpmHost === "string" && s.gpmHost.trim() ? s.gpmHost.trim() : d.gpmHost,
@@ -330,12 +335,57 @@ export function appendRun(run) {
   };
   const next = [...loadRuns(), rec].slice(-MAX_RUNS);
   saveRuns(next);
+  // Sổ ngày ghi riêng: runs.json chỉ giữ 50 lần chạy của MỌI profile nên không đủ để đếm ngân sách khi chạy nhiều profile.
+  try { addDaily(rec.profileId, { liked: rec.liked, commented: rec.commented }, rec.at); } catch (e) { console.error("nurture-store: ghi sổ ngày lỗi:", e && e.message); }
   return next;
 }
 
 /**
- * Tổng số like/comment của một profile trong một ngày — dùng tính ngân sách ngày.
- * Ngày lấy theo `at.slice(0, 10)` (YYYY-MM-DD), so khớp `profileId`.
+ * Ngày `YYYY-MM-DD` theo GIỜ MÁY (không phải UTC) của một thời điểm (Date, số ms, hoặc chuỗi ISO).
+ * Ngân sách "mỗi ngày" phải sang ngày mới lúc nửa đêm ở chỗ người dùng, không phải 7 giờ sáng giờ Việt Nam.
+ */
+export function dayKeyOf(when = Date.now()) {
+  const d = when instanceof Date ? when : new Date(when);
+  if (Number.isNaN(d.getTime())) return String(when || "").slice(0, 10);
+  const p = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+}
+
+// Sổ ngày giữ 14 ngày gần nhất.
+const DAILY_KEEP_DAYS = 14;
+
+function loadDaily() {
+  const raw = readJson(dailyFile(), {});
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+}
+
+/** Cộng số like/bình luận một profile vừa làm vào sổ của ngày chứa `at`. */
+export function addDaily(profileId, { liked = 0, commented = 0 } = {}, at = Date.now()) {
+  const pid = String(profileId === undefined || profileId === null ? "" : profileId).trim();
+  if (!pid || (!count(liked) && !count(commented))) return;
+  const all = loadDaily(), day = dayKeyOf(at);
+  const dayRec = all[day] && typeof all[day] === "object" ? all[day] : (all[day] = {});
+  const cur = dayRec[pid] && typeof dayRec[pid] === "object" ? dayRec[pid] : {};
+  dayRec[pid] = { liked: count(cur.liked) + count(liked), commented: count(cur.commented) + count(commented) };
+  const keep = Object.keys(all).sort().slice(-DAILY_KEEP_DAYS);
+  writeJson(dailyFile(), Object.fromEntries(keep.map((k) => [k, all[k]])));
+}
+
+/**
+ * Số like/bình luận một profile đã làm trong ngày `dayKey` — nguồn tính ngân sách ngày.
+ * Lấy số lớn hơn giữa sổ ngày và runs.json, để những lần chạy có trước khi có sổ ngày vẫn được tính.
+ * @returns {{ liked: number, commented: number }}
+ */
+export function budgetUsed(profileId, dayKey) {
+  const pid = String(profileId === undefined || profileId === null ? "" : profileId).trim();
+  const fromRuns = totalsForDay(loadRuns(), pid, dayKey);
+  const rec = (loadDaily()[String(dayKey || "").slice(0, 10)] || {})[pid] || {};
+  return { liked: Math.max(fromRuns.liked, count(rec.liked)), commented: Math.max(fromRuns.commented, count(rec.commented)) };
+}
+
+/**
+ * Tổng số like/comment của một profile trong một ngày, tính từ danh sách lần chạy.
+ * Ngày lấy theo giờ máy (`dayKeyOf(at)`), so khớp `profileId`.
  *
  * @param {Array} runs - danh sách lần chạy (thường là kết quả `loadRuns()`)
  * @param {string} profileId - id profile cần tính
@@ -351,7 +401,7 @@ export function totalsForDay(runs, profileId, dayKey) {
   for (const r of Array.isArray(runs) ? runs : []) {
     if (!r || typeof r !== "object") continue;
     if (String(r.profileId === undefined || r.profileId === null ? "" : r.profileId).trim() !== pid) continue;
-    if (String(r.at || "").slice(0, 10) !== day) continue;
+    if (dayKeyOf(r.at) !== day) continue;
     liked += count(r.liked);
     commented += count(r.commented);
   }

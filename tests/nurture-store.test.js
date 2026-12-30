@@ -201,3 +201,33 @@ test("appendComment lưu bình luận đã đăng; commentedVideoIds trả các 
   assert.deepEqual(commentedVideoIds().filter((id) => id === "abcdefghijk"), ["abcdefghijk"]);
   assert.ok(!commentedVideoIds().includes(""));
 });
+
+test("dayKeyOf lấy ngày theo giờ máy, không phải UTC", () => {
+  const d = new Date(2026, 11, 30, 0, 30); // 00:30 ngày 30/12 giờ máy
+  assert.equal(store.dayKeyOf(d), "2026-12-30");
+  assert.equal(store.dayKeyOf(d.getTime()), "2026-12-30");
+  assert.equal(store.dayKeyOf(d.toISOString()), "2026-12-30");
+  assert.equal(store.dayKeyOf(new Date(2026, 11, 29, 23, 59)), "2026-12-29");
+});
+
+test("budgetUsed vẫn đếm đủ khi runs.json đã bị cắt vì chạy nhiều profile", () => {
+  const at = new Date(2026, 5, 15, 9, 0).toISOString();
+  store.appendRun({ at, profileId: "bud", liked: 2, commented: 1 });
+  store.appendRun({ at, profileId: "bud", liked: 1, commented: 1 });
+  for (let i = 0; i < 60; i++) store.appendRun({ at, profileId: "khac" + i, liked: 1 }); // đẩy 2 lần chạy trên ra khỏi runs.json
+  assert.deepEqual(store.totalsForDay(store.loadRuns(), "bud", "2026-06-15"), { liked: 0, commented: 0 });
+  assert.deepEqual(store.budgetUsed("bud", "2026-06-15"), { liked: 3, commented: 2 });
+  assert.deepEqual(store.budgetUsed("bud", "2026-06-16"), { liked: 0, commented: 0 });
+});
+
+test("budgetUsed tính cả lần chạy có trước khi có sổ ngày (chỉ nằm trong runs.json)", () => {
+  const at = new Date(2026, 6, 1, 9, 0).toISOString();
+  store.saveRuns([{ at, profileId: "cu", liked: 4, commented: 2 }]);
+  assert.deepEqual(store.budgetUsed("cu", "2026-07-01"), { liked: 4, commented: 2 });
+});
+
+test("normalizeSettings: profile mới bình luận sau 3 ngày theo mặc định, đặt 0 để bình luận ngay", () => {
+  assert.equal(store.normalizeSettings({}).commentAfterDays, 3);
+  assert.equal(store.normalizeSettings({ commentAfterDays: 0 }).commentAfterDays, 0);
+  assert.equal(store.normalizeSettings({ commentAfterDays: -5 }).commentAfterDays, 0);
+});

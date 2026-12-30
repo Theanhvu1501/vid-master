@@ -175,12 +175,12 @@
    * Runner gửi `{ type:"nurture", status, message, profileId, gpmProfileId, videoId, ... }`
    * — dùng `status`/`message` (runner KHÔNG gửi `done`/`finished`).
    */
-  function formatNurtureEvent(data) {
+  function formatNurtureEvent(data, nameOf) {
     const d = data || {};
     const status = d.status || d.type || "progress";
     const bits = [status];
     const pid = d.profileId || d.gpmProfileId || "";
-    if (pid) bits.push(pid);
+    if (pid) bits.push(typeof nameOf === "function" ? nameOf(pid) : pid);
     if (d.videoId) bits.push(d.videoId);
     if (d.message) {
       bits.push(String(d.message));
@@ -200,6 +200,15 @@
    */
   function isMissingProxy(profile) {
     return !((profile || {}).hasProxy);
+  }
+
+  /** Tên dễ đọc của một profile từ id Nuôi kênh hoặc id GPM; không tìm ra thì trả lại chính id. */
+  function profileLabel(id) {
+    const k = String(id || "");
+    const np = st.profiles.find((p) => String(p.id) === k || String(p.gpmProfileId) === k);
+    if (np && np.name) return np.name;
+    const g = st.gpm.find((p) => String(p.id) === (np ? String(np.gpmProfileId) : k));
+    return (g && g.name) || k;
   }
 
   function nurtureProfileForGpm(gpmId) {
@@ -586,6 +595,10 @@
       if (Number.isFinite(v)) saveSettings({ maxCommentsPerDay: Math.max(0, Math.floor(v)) });
     }, { min: 0, step: 1 });
     maxCommentsDayInp.style.width = "80px";
+    const cmtAfterInp = numberInput(s.commentAfterDays == null ? 3 : s.commentAfterDays, (v) => {
+      if (Number.isFinite(v)) saveSettings({ commentAfterDays: Math.max(0, Math.floor(v)) });
+    }, { min: 0, step: 1, title: "Profile mới thêm vào Nuôi kênh (kể cả kênh vừa tạo tự động) chỉ xem và like trong số ngày này, sau đó mới bình luận. 0 = bình luận ngay." });
+    cmtAfterInp.style.width = "80px";
 
     const aiChk = el("input", { type: "checkbox", checked: s.aiComment !== false, onchange: async () => { await saveSettings({ aiComment: aiChk.checked }); render(); } });
     const intSection = el("div", { class: "card-section nn-section" },
@@ -603,7 +616,8 @@
         el("label", { class: "nn-field" }, "Like tối đa mỗi lần chạy", maxLikesRunInp),
         el("label", { class: "nn-field" }, "Bình luận tối đa mỗi lần chạy", maxCommentsRunInp),
         el("label", { class: "nn-field" }, "Like tối đa mỗi ngày", maxLikesDayInp),
-        el("label", { class: "nn-field" }, "Bình luận tối đa mỗi ngày", maxCommentsDayInp)));
+        el("label", { class: "nn-field" }, "Bình luận tối đa mỗi ngày", maxCommentsDayInp),
+        el("label", { class: "nn-field" }, "Profile mới: bình luận sau (ngày)", cmtAfterInp)));
     pane.appendChild(intSection);
 
     // Comment adapter
@@ -684,7 +698,7 @@
       const ok = !(r.errors && r.errors.length);
       const line = el("div", { class: "nn-log-entry" + (ok ? "" : " err") });
       line.appendChild(el("span", { class: "nn-time", text: fmtDate(r.at) }));
-      line.appendChild(el("span", { text: " profile " + (r.gpmProfileId || r.profileId || "?") }));
+      line.appendChild(el("span", { title: String(r.gpmProfileId || r.profileId || ""), text: " " + profileLabel(r.gpmProfileId || r.profileId || "?") }));
       line.appendChild(el("span", { text: " — xem " + (r.watched || 0) }));
       if (r.liked) line.appendChild(el("span", { text: " · like " + r.liked }));
       if (r.commented) line.appendChild(el("span", { text: " · cmt " + r.commented }));
@@ -743,7 +757,7 @@
           const status = data.status || data.type || "progress";
           st.log.unshift({
             t: data.at || new Date().toISOString(),
-            text: formatNurtureEvent(data),
+            text: formatNurtureEvent(data, profileLabel),
             err: status === "error",
           });
           if (st.log.length > 200) st.log.length = 200;

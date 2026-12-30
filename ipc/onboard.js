@@ -194,7 +194,7 @@ export function register(ctx) {
           planInteractions, likeVideo, dislikeVideo, trySuggestionComment,
           readVideoContext, postComment, writeAiComment,
           commentedVideoIds: nurtureStore.commentedVideoIds, recordComment: nurtureStore.appendComment,
-          totalsForDay: nurtureStore.totalsForDay, loadRuns: () => nurtureStore.loadRuns(),
+          totalsForDay: (_runs, pid, day) => nurtureStore.budgetUsed(pid, day), loadRuns: () => nurtureStore.loadRuns(),
         },
         onProgress: (p) => { try { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("nurture:progress", p); } catch { /* bỏ qua */ } },
       });
