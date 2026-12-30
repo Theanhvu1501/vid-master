@@ -48,6 +48,7 @@
 
   // ------------------------------------------------------------------ state
   const st = {
+    ytCheck: { running: false }, ytErrors: {}, ytUnsub: null, channelChecks: {},
     root: null,
     settings: null,
     profiles: [],
@@ -326,7 +327,37 @@
       noSource ? el("span", { class: "nn-run-count warn", text: noSource + " profile trong đó chưa có nguồn video." }) : null,
       el("div", { class: "nn-run" },
         el("button", { class: "btn btn-success", disabled: st.busy || !picked, onclick: doRun, text: st.busy ? "Đang chạy…" : picked ? "▶ Chạy " + picked + " profile" : "▶ Chạy" }),
-        st.busy ? el("button", { class: "btn btn-danger", onclick: doStop, text: "■ Dừng" }) : null));
+        st.busy ? el("button", { class: "btn btn-danger", onclick: doStop, text: "■ Dừng" }) : null,
+        st.ytCheck.running
+          ? [el("span", { class: "nn-run-count", text: "Đang kiểm kênh: " + (st.ytCheck.index || 1) + "/" + st.ytCheck.total + (st.ytCheck.name ? " (" + st.ytCheck.name + ")" : "") }),
+             el("button", { class: "btn btn-danger", onclick: () => window.electronAPI.shared.channelCheckStop(), text: "Dừng kiểm" })]
+          : el("button", { class: "btn btn-secondary", disabled: st.busy || !picked, title: "Mở lần lượt các profile đã tick, vào YouTube Studio xem đã có kênh chưa. Chỉ xem, không bấm gì.", onclick: doCheckChannels, text: picked ? "Kiểm kênh YouTube (" + picked + ")" : "Kiểm kênh YouTube" })));
+  }
+
+  async function doCheckChannels() {
+    const ids = [...st.selected];
+    if (!ids.length || st.ytCheck.running || st.busy) return;
+    if (typeof window.appConfirm === "function" && !(await window.appConfirm("Kiểm kênh YouTube của " + ids.length + " profile đã tick?\n\nApp mở lần lượt từng profile, vào YouTube Studio xem đã có kênh chưa rồi đóng lại. Chỉ xem, không bấm hay tạo gì. Mỗi profile mất khoảng 10 giây. Profile nào đang mở sẵn trong GPM sẽ bị đóng rồi mở lại."))) return;
+    st.ytErrors = {};
+    const r = await window.electronAPI.shared.channelCheck(ids).catch((e) => ({ ok: false, error: cleanError(e) }));
+    if (r && r.ok) st.ytCheck = r.state; else toast((r && r.error) || "Không bắt đầu kiểm được", "error");
+    render();
+  }
+  function onChannelCheckEvent(e) {
+    if (!e) return;
+    st.ytCheck = e.state || { running: false };
+    if (e.type === "checked" && e.result) {
+      if (e.result.status === "error") st.ytErrors[e.profileId] = e.result.error || "không mở được profile";
+      else st.channelChecks = { ...(st.channelChecks || {}), [e.profileId]: { status: e.result.status, channelId: e.result.channelId, channelName: e.result.channelName, checkedAt: e.result.checkedAt } };
+    }
+    if (!st.root || !st.root.isConnected) return;
+    // Trang Quản lý profile cũng nghe sự kiện này: chỉ trang đang hiện mới báo, để không báo hai lần.
+    if (e.type === "finished" && st.root.offsetParent !== null) {
+      const d = e.done || {}, bits = [d.has ? d.has + " có kênh" : "", d.none ? d.none + " chưa có kênh" : "", d.loggedout ? d.loggedout + " đã đăng xuất" : "", d.unknown ? d.unknown + " không rõ" : "", d.error ? d.error + " không mở được" : ""].filter(Boolean);
+      toast(e.error ? "Kiểm kênh dừng vì lỗi: " + e.error : (e.stopped ? "Đã dừng kiểm kênh. " : "Kiểm kênh xong: ") + (bits.join(", ") || "chưa kiểm được profile nào") + ".", e.error || d.error ? "error" : "success");
+    }
+    const f = document.activeElement;
+    if (f && st.root.contains(f) && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)) renderProfileList(); else render();
   }
 
   /** Giờ:phút của một thời điểm; khác ngày hôm nay thì ghi thêm "ngày mai" hoặc ngày/tháng. */
@@ -388,9 +419,11 @@
     // Vấn đề của lần chạy gần nhất, đã xếp loại (tiến trình chính tính); profile có nguồn mà quá 3 ngày chưa chạy thì coi là bị bỏ quên.
     const issue = (st.health && st.health.issues && st.health.issues[String(gpmId)]) || null;
     const stale = hasSource && (!lastAt || Date.now() - Date.parse(lastAt) > STALE_MS);
-    return { np, nCh, nKw, nVid, hasSource, run, lastAt, errors, issue, stale, fromGroup: !!(np && np.sourceFromGroup) };
+    const ytRec = (st.channelChecks || {})[String(gpmId)];
+    return { np, nCh, nKw, nVid, hasSource, run, lastAt, errors, issue, stale, yt: ytRec ? ytRec.status : "", fromGroup: !!(np && np.sourceFromGroup) };
   }
-  const VIEWS = [["all", "Tất cả"], ["action", "Cần bạn xử lý"], ["stale", "Quá 3 ngày chưa chạy"], ["ready", "Đã có nguồn"], ["nosource", "Chưa có nguồn"], ["never", "Chưa chạy lần nào"], ["error", "Lần trước có lỗi"]];
+  const VIEWS = [["all", "Tất cả"], ["action", "Cần bạn xử lý"], ["stale", "Quá 3 ngày chưa chạy"], ["ready", "Đã có nguồn"], ["nosource", "Chưa có nguồn"], ["never", "Chưa chạy lần nào"], ["error", "Lần trước có lỗi"],
+    ["ythas", "Có kênh"], ["ytnone", "Chưa có kênh"], ["ytout", "Đã đăng xuất"], ["ytunchecked", "Chưa kiểm kênh"]];
   const STALE_MS = 3 * 86400000;
   function inView(view, info) {
     if (view === "action") return !!(info.issue && info.issue.action);
@@ -399,6 +432,10 @@
     if (view === "nosource") return !info.hasSource;
     if (view === "never") return !info.lastAt;
     if (view === "error") return info.errors > 0;
+    if (view === "ythas") return info.yt === "has";
+    if (view === "ytnone") return info.yt === "none";
+    if (view === "ytout") return info.yt === "loggedout";
+    if (view === "ytunchecked") return !info.yt;
     return true;
   }
 
@@ -452,7 +489,7 @@
     const card = el("div", { class: "card-section nn-table-card" });
     const infos = st.gpm.map((p) => rowInfo(String(p.profileId || p.id)));
     card.appendChild(el("div", { class: "pxm-chips nn-chips" }, VIEWS.map(([key, label]) => el("button", {
-      type: "button", class: "pxm-chip" + (st.view === key ? " on" : "") + (key === "nosource" || key === "error" || key === "action" || key === "stale" ? " warn" : ""), "aria-pressed": String(st.view === key),
+      type: "button", class: "pxm-chip" + (st.view === key ? " on" : "") + (key === "nosource" || key === "error" || key === "action" || key === "stale" || key === "ytnone" || key === "ytout" ? " warn" : ""), "aria-pressed": String(st.view === key),
       onclick: () => { st.view = key; render(); },
     }, el("b", { text: String(infos.filter((i) => inView(key, i)).length) }), " " + label))));
 
@@ -471,7 +508,7 @@
     const tbody = el("tbody", { id: "nurture-profile-list" });
     populateProfileList(tbody);
     card.appendChild(el("div", { class: "cv-table-wrap" }, el("table", { class: "cv-table nn-table" },
-      el("thead", {}, el("tr", {}, el("th", { class: "nn-col-check" }), el("th", { text: "Profile" }), el("th", { text: "Nguồn video" }), el("th", { text: "Proxy" }), el("th", { text: "Lần chạy gần nhất" }), el("th", {}))),
+      el("thead", {}, el("tr", {}, el("th", { class: "nn-col-check" }), el("th", { text: "Profile" }), el("th", { text: "Kênh YouTube" }), el("th", { text: "Nguồn video" }), el("th", { text: "Proxy" }), el("th", { text: "Lần chạy gần nhất" }), el("th", {}))),
       tbody)));
     return card;
   }
@@ -498,7 +535,7 @@
     tbody.replaceChildren();
     const shown = visibleProfiles();
     if (!shown.length) {
-      tbody.appendChild(el("tr", {}, el("td", { colspan: "6", class: "nn-empty", text: st.gpm.length ? "Không có profile nào khớp bộ lọc." : "Chưa đọc được profile nào từ GPM Login. Kiểm tra GPM đã mở và địa chỉ ở phần Cách chạy bên dưới." })));
+      tbody.appendChild(el("tr", {}, el("td", { colspan: "7", class: "nn-empty", text: st.gpm.length ? "Không có profile nào khớp bộ lọc." : "Chưa đọc được profile nào từ GPM Login. Kiểm tra GPM đã mở và địa chỉ ở phần Cách chạy bên dưới." })));
       return;
     }
     for (const p of shown) {
@@ -506,9 +543,13 @@
       const gObj = st.groups.find((g) => String(g.id || g) === String(p.groupId));
       // Kết quả kiểm kênh YouTube gần nhất (làm ở trang Quản lý profile): có kênh / chưa có kênh / đã đăng xuất.
       const ytLabel = (id) => {
-        const c = (st.channelChecks || {})[id]; if (!c || c.status === "unknown") return null;
-        const t = c.status === "has" ? "có kênh" + (c.channelName ? ": " + c.channelName : "") : c.status === "none" ? "chưa có kênh YouTube" : "đã đăng xuất (lần kiểm kênh gần nhất)";
-        return el("div", { class: "nn-muted" + (c.status === "has" ? "" : " nn-bad"), title: "Kết quả kiểm kênh ngày " + new Date(c.checkedAt).toLocaleDateString("vi-VN") + ". Kiểm lại ở Profile > Quản lý profile.", text: t });
+        if (st.ytCheck.running && st.ytCheck.name === toText(p.name || pid)) return el("span", { class: "pxm-badge", text: "Đang kiểm…" });
+        const c = (st.channelChecks || {})[id], err = st.ytErrors[id];
+        if (!c) return [el("span", { class: "nn-muted", text: "chưa kiểm" }), err ? el("div", { class: "nn-muted nn-bad", title: err, text: "không mở được profile" }) : null];
+        const b = c.status === "has" ? ["Có kênh", "ok"] : c.status === "none" ? ["Chưa có kênh", "warn"] : c.status === "loggedout" ? ["Đã đăng xuất", "bad"] : ["Không rõ", ""];
+        const when = c.checkedAt ? "kiểm " + new Date(c.checkedAt).toLocaleDateString("vi-VN") : "";
+        return [el("span", { class: "pxm-badge " + b[1], text: b[0] }), el("div", { class: "nn-muted", text: [c.channelName, when].filter(Boolean).join(" · ") }),
+          err ? el("div", { class: "nn-muted nn-bad", title: err, text: "lượt kiểm vừa rồi không mở được profile" }) : null];
       };
       const cb = el("input", { type: "checkbox", checked: st.selected.has(pid), "aria-label": "Chọn chạy " + toText(p.name || pid),
         onclick: (e) => { e.stopPropagation(); if (e.target.checked) st.selected.add(pid); else st.selected.delete(pid); render(); } });
@@ -516,7 +557,8 @@
       const r = info.run;
       const tr = el("tr", { class: (st.curGpmId === pid ? "nn-current " : "") + (st.selected.has(pid) ? "nn-picked" : "") },
         el("td", { class: "nn-col-check" }, cb),
-        el("td", {}, el("div", { class: "nn-name", text: toText(p.name || pid) }), el("div", { class: "nn-muted", text: gObj ? toText(gObj.name) : "" }), ytLabel(pid)),
+        el("td", {}, el("div", { class: "nn-name", text: toText(p.name || pid) }), el("div", { class: "nn-muted", text: gObj ? toText(gObj.name) : "" })),
+        el("td", {}, ytLabel(pid)),
         el("td", {}, info.hasSource ? el("span", { title: info.fromGroup ? "Nguồn lấy từ nguồn mặc định của nhóm. Bấm Sửa nguồn để đặt nguồn riêng cho profile này." : "", text: srcBits.join(" · ") + (info.fromGroup ? " · theo nhóm" : "") }) : el("span", { class: "pxm-badge warn", text: "Chưa có nguồn" })),
         el("td", {}, isMissingProxy(p) ? el("span", { class: "pxm-badge warn", title: "Profile này chưa gắn proxy trong GPM", text: "Chưa có proxy" }) : el("span", { class: "nn-muted", text: "có" })),
         el("td", {}, info.lastAt
@@ -892,6 +934,7 @@
   // ------------------------------------------------------------------ mount
   function mount(root) {
     st.root = root;
+    if (!st.ytUnsub && window.electronAPI.shared && window.electronAPI.shared.onChannelCheck) st.ytUnsub = window.electronAPI.shared.onChannelCheck(onChannelCheckEvent);
     if (st.progressUnsub) { try { st.progressUnsub(); } catch { /* ignore */ } }
     try {
       const a = api();
