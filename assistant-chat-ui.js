@@ -140,8 +140,9 @@
 
   function setBusy(b) {
     st.busy = b;
-    st.sendBtn.textContent = b ? "Dừng" : "Gửi";
-    st.sendBtn.className = b ? "btn btn-secondary asc-send" : "btn btn-primary asc-send";
+    st.sendBtn.replaceChildren(b ? svg(["M7 7h10v10H7z"], 16) : svg(["M12 19V5", "M5 12l7-7 7 7"], 18));
+    st.sendBtn.className = b ? "asc-send asc-send-stop" : "asc-send";
+    st.sendBtn.title = b ? "Dừng" : "Gửi (Enter)"; st.sendBtn.setAttribute("aria-label", b ? "Dừng trợ lý" : "Gửi tin nhắn");
     st.sendBtn.disabled = !b && !canSend();
   }
 
@@ -243,8 +244,9 @@
   function welcome() {
     return el("div", { class: "asc-welcome" },
       el("div", { class: "asc-welcome-title", text: "Hỏi về các kênh của bạn, hoặc nhờ làm hộ" }),
-      el("p", { class: "asc-welcome-sub", text: "Trợ lý xem được kênh, hàng đợi tạo kênh, proxy, Twitch, kênh đối thủ và trend trong app. Việc nào làm thay đổi dữ liệu, trợ lý sẽ hiện nút để bạn đồng ý trước." }),
-      el("div", { class: "asc-suggest" }, SUGGEST.map((s) => el("button", { type: "button", class: "asc-chip", text: s, onclick: () => send(s) }))));
+      el("p", { class: "asc-welcome-sub", text: "Trợ lý đọc được kênh, hàng đợi tạo kênh, proxy, đối thủ và trend. Việc gì đổi dữ liệu sẽ hỏi bạn trước." }),
+      el("div", { class: "asc-suggest-label", text: "Thử hỏi" }),
+      el("div", { class: "asc-suggest" }, SUGGEST.map((s) => el("button", { type: "button", class: "asc-chip", onclick: () => send(s) }, el("span", { text: s }), svg(["M5 12h14", "M13 6l6 6-6 6"], 15)))));
   }
 
   function autoGrow() { const i = st.input; i.style.height = "auto"; i.style.height = Math.min(180, i.scrollHeight) + "px"; if (!st.busy) st.sendBtn.disabled = !canSend(); }
@@ -260,8 +262,8 @@
   function build() {
     st.thread = el("div", { class: "asc-thread", "aria-live": "polite" });
     st.scroller = el("div", { class: "asc-scroll" }, st.thread);
-    st.input = el("textarea", { class: "asc-input", rows: "1", placeholder: "Nhập câu hỏi, dán ảnh bằng Ctrl+V… (Enter để gửi)", "aria-label": "Tin nhắn gửi trợ lý" });
-    st.sendBtn = el("button", { type: "button", class: "btn btn-primary asc-send", text: "Gửi", disabled: true });
+    st.input = el("textarea", { class: "asc-input", rows: "1", placeholder: "Hỏi trợ lý…", "aria-label": "Tin nhắn gửi trợ lý" });
+    st.sendBtn = el("button", { type: "button", class: "asc-send", title: "Gửi (Enter)", "aria-label": "Gửi tin nhắn", disabled: true }, svg(["M12 19V5", "M5 12l7-7 7 7"], 18));
     st.source = el("span", { class: "asc-source" });
     st.attach = el("div", { class: "asc-attach", hidden: true });
     st.hint = el("div", { class: "asc-hint", role: "status", hidden: true });
@@ -291,12 +293,14 @@
     st.root.append(wrap);
     wrap.append(
       el("div", { class: "asc-head" },
-        el("div", null, el("h2", { class: "asc-title", text: "Trợ lý AI" }), st.source),
+        el("div", { class: "asc-avatar" }, svg([ICON], 18)),
+        el("div", { class: "asc-head-text" }, el("h2", { class: "asc-title", text: "Trợ lý AI" }), st.source),
         acts),
       st.scroller,
       st.attach, st.hint,
-      el("div", { class: "asc-composer" }, attachBtn, picker, st.input, st.sendBtn),
-      el("div", { class: "asc-foot", text: "Câu hỏi, ảnh bạn gửi và dữ liệu trợ lý đọc (tên kênh, tình trạng, tiêu đề video) được gửi tới nguồn AI bạn đã chọn. Đừng dán mật khẩu hay mã 2FA vào đây." }));
+      el("div", { class: "asc-composer" }, picker, st.input,
+        el("div", { class: "asc-composer-bar" }, attachBtn, el("span", { class: "asc-keys", text: "Enter gửi · Shift+Enter xuống dòng · Ctrl+V dán ảnh" }), st.sendBtn)),
+      el("div", { class: "asc-foot", title: "Câu hỏi, ảnh bạn gửi và dữ liệu trợ lý đọc (tên kênh, tình trạng, tiêu đề video) được gửi tới nguồn AI bạn đã chọn.", text: "Chat được gửi tới nguồn AI bạn chọn. Đừng dán mật khẩu, mã 2FA." }));
     API().onChatEvent(onEvent);
   }
 

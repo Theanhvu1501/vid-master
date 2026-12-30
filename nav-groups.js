@@ -99,8 +99,7 @@
       const lab = el("span", "nav-sub-label", it.label);
       s.append(lab);
       // Mô tả và tên cũ luôn có trong DOM; cửa sổ hẹp (thanh ngang) thì CSS ẩn bớt, khi đó vẫn xem được qua title.
-      if (it.aka) s.append(el("span", "nav-sub-aka", "Tên cũ: " + it.aka));
-      if (it.desc) { s.append(el("span", "nav-sub-desc", it.desc)); s.title = it.desc; }
+if (it.desc) { s.append(el("span", "nav-sub-desc", it.desc)); s.title = it.desc; }
       s.addEventListener("click", () => { if (!on) b.click(); });
       list.append(s);
     }

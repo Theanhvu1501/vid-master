@@ -245,3 +245,40 @@ html[data-theme="light"] .pfm-stat { background: #fff; }
 .pfm-editing { background: color-mix(in srgb, var(--accent-primary, #2563eb) 6%, transparent); }
 .aic-wrap select.pfm-group { width: 220px; flex: 0 0 auto; }
 .pfm-table .onb-acts { flex-wrap: nowrap; justify-content: flex-end; align-items: center; }
+
+/* Khung chat trợ lý, bản làm lại: đầu khung có biểu tượng, ô soạn là một khối bo tròn (chữ ở trên, nút ở dưới), bong bóng người dùng màu nhấn */
+.asc-head { align-items: center; gap: 10px; }
+.asc-head > div.asc-avatar { flex: none; display: flex; flex-direction: row; align-items: center; justify-content: center; width: 34px; height: 34px; color: #fff; background: var(--accent-primary); border-radius: 50%; }
+.asc-head-text { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.asc-source { display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.asc-source::before { content: ""; flex: none; width: 7px; height: 7px; background: var(--accent-success); border-radius: 50%; }
+.asc-source-bad::before { background: var(--accent-danger); }
+.asc-panel { width: min(440px, calc(100vw - 32px)); height: min(700px, calc(100vh - 44px)); border-radius: 16px; }
+.asc-panel .asc-head { padding: 12px 10px 12px 14px; background: var(--bg-primary); }
+.asc-panel .asc-scroll { padding: 16px 16px 8px; background: var(--bg-secondary); }
+.asc-user { color: #fff; background: var(--accent-primary); border: 0; border-radius: 16px 16px 4px 16px; }
+.asc-bot { padding: 10px 14px; background: var(--bg-primary); border: 1px solid var(--border-default); border-left: 1px solid var(--border-default); border-radius: 4px 16px 16px 16px; }
+.asc-welcome, .asc-panel .asc-welcome { margin-top: 8px; }
+.asc-welcome-title, .asc-panel .asc-welcome-title { font-size: 17px; line-height: 1.35; }
+.asc-welcome-sub { margin: 6px 0 18px; }
+.asc-suggest-label { margin-bottom: 8px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); text-align: left; }
+.asc-chip { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; background: var(--bg-primary); border-radius: 12px; }
+.asc-chip svg { flex: none; color: var(--text-muted); transition: transform var(--transition-fast), color var(--transition-fast); }
+.asc-chip:hover { background: var(--bg-primary); }
+.asc-chip:hover svg { color: var(--accent-primary); transform: translateX(2px); }
+.asc-composer, .asc-panel .asc-composer { flex-direction: column; align-items: stretch; gap: 2px; margin: 10px 12px 0; padding: 8px 8px 6px 12px; background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: 14px; transition: border-color var(--transition-fast), box-shadow var(--transition-fast); }
+.asc-composer:focus-within { border-color: var(--accent-primary); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .15); }
+.asc-input { flex: none; width: 100%; min-height: 26px; padding: 4px 0; background: none; border: 0; border-radius: 0; box-shadow: none; }
+.asc-input:focus { outline: none; box-shadow: none; }
+.asc-composer-bar { display: flex; align-items: center; gap: 8px; }
+.asc-attach-btn { width: 32px; height: 32px; margin-left: -6px; border: 0; }
+.asc-keys { flex: 1; min-width: 0; font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.asc-send { flex: none; display: flex; align-items: center; justify-content: center; width: 34px; min-width: 0; height: 34px; padding: 0; color: #fff; background: var(--accent-primary); border: 0; border-radius: 50%; cursor: pointer; transition: opacity var(--transition-fast), filter var(--transition-fast); }
+.asc-send:hover:not(:disabled) { filter: brightness(1.1); }
+.asc-send:disabled { color: var(--text-muted); background: var(--bg-tertiary); cursor: default; }
+.asc-send:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.asc-send-stop { background: var(--accent-danger); }
+.asc-foot, .asc-panel .asc-foot { margin: 8px 14px 10px; font-size: 11px; text-align: center; }
+.asc-panel .asc-wrap { background: var(--bg-secondary); }
+@media (prefers-reduced-motion: reduce) { .asc-chip svg, .asc-composer, .asc-send { transition: none; } }
+.asc-composer .asc-input, .asc-composer .asc-input:focus { background: transparent !important; border: 0 !important; box-shadow: none !important; outline: none !important; }

@@ -21,8 +21,8 @@
       { tab: "competitor-video", label: "Video đối thủ", desc: "Kênh đối thủ đang đăng gì, video nào nhiều lượt xem." },
     ] },
     { id: "create-channel", label: "Tạo & nuôi kênh", items: [
-      { section: "Tạo kênh mới — chọn theo thứ bạn đang có", tab: "onboard", label: "Từ tài khoản Gmail", aka: "Tạo kênh tự động", desc: "Mới chỉ có Gmail. App làm hết: tạo profile, đăng nhập, tạo kênh, AI đặt tên và mô tả, rồi nuôi kênh." },
-      { tab: "ai-channel", label: "Từ profile đã đăng nhập", aka: "Tạo kênh bằng AI", desc: "Profile GPM đã đăng nhập sẵn. AI soạn tên, mô tả, tag; bạn xem và sửa rồi app mới ghi lên YouTube." },
+      { section: "Tạo kênh mới — chọn theo thứ bạn đang có", tab: "onboard", label: "Từ tài khoản Gmail", desc: "Mới chỉ có Gmail. App làm hết: tạo profile, đăng nhập, tạo kênh, AI đặt tên và mô tả, rồi nuôi kênh." },
+      { tab: "ai-channel", label: "Từ profile đã đăng nhập", desc: "Profile GPM đã đăng nhập sẵn. AI soạn tên, mô tả, tag; bạn xem và sửa rồi app mới ghi lên YouTube." },
       { tab: "automation", sub: "createchannel", label: "Từ file Excel", desc: "Bạn tự soạn tên và mô tả trong Excel, app điền lên YouTube. Không dùng AI." },
       { section: "Nuôi kênh", tab: "channel-nurture", label: "Nuôi kênh", desc: "Cho profile tự xem, like, bình luận như người thật để YouTube coi là kênh hoạt động bình thường." },
     ] },
