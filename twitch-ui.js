@@ -71,8 +71,23 @@
       opts.map(([v, t]) => el("option", { value: v, text: t, selected: String(s[key]) === String(v) }))), hint);
 
     const scan = el("div", { class: "card-section aic-card" }, el("h3", { class: "cv-sec-title", text: "1. Quét kênh đang live" }));
+    // Ô danh mục: gõ vài chữ là hiện danh mục gần giống của Twitch kèm số người đang xem, chọn một cái trong danh sách.
+    const catList = el("datalist", { id: "twi-cat-list" });
+    let catTimer = null, catSeq = 0;
+    const suggest = (q) => {
+      clearTimeout(catTimer);
+      if (q.trim().length < 2) { catList.replaceChildren(); return; }
+      catTimer = setTimeout(async () => {
+        const seq = ++catSeq;
+        const r = await API().twitch.searchCategories(q).catch(() => null);
+        if (seq !== catSeq || !r || !r.ok) return;
+        catList.replaceChildren(...r.categories.map((c) => el("option", { value: c.name, label: c.viewers ? c.viewers.toLocaleString("vi-VN") + " người đang xem" : "không ai đang live" })));
+      }, 300);
+    };
+    const catInput = el("input", { type: "text", list: "twi-cat-list", value: s.category, placeholder: "vd: Just Chatting (trống = tất cả)", disabled: busy,
+      oninput: (e) => suggest(e.target.value), onchange: (e) => saveSettings({ category: e.target.value }) });
     scan.append(el("div", { class: "onb-grid" },
-      text("Danh mục / game", "category", "vd: Just Chatting (trống = tất cả)", "Gõ đúng tên danh mục như trên Twitch. Để trống thì quét mọi kênh đang live."),
+      field("Danh mục / game", [catInput, catList], "Gõ vài chữ rồi chọn trong danh sách gợi ý. Danh mục trên Twitch là tên game hoặc chủ đề bằng tiếng Anh. Để trống thì quét mọi kênh đang live."),
       text("Ngôn ngữ", "language", "vd: en, ja (trống = tất cả)", "Mã ngôn ngữ của buổi live: en, ja, ko, vi…"),
       num("Người xem ít nhất", "minViewers"),
       num("Người xem nhiều nhất", "maxViewers", "0 = không giới hạn"),

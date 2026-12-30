@@ -74,6 +74,23 @@ export async function findCategory(input, opts) {
 }
 
 /**
+ * Tìm danh mục gần giống chữ người dùng gõ (Twitch tự tìm gần đúng), đông người xem trước.
+ * @returns {Promise<{ name, slug, viewers:number }[]>}
+ */
+export async function searchCategories(input, opts) {
+  const text = String(input || "").trim();
+  if (!text) return [];
+  const d = await gql("query($q:String!){ searchCategories(query:$q, first:25){ edges{ node{ name slug viewersCount } } } }", { q: text }, opts);
+  const out = [], seen = new Set();
+  for (const e of (d.searchCategories && d.searchCategories.edges) || []) {
+    const n = e && e.node;
+    if (!n || !n.slug || seen.has(n.slug)) continue;
+    seen.add(n.slug); out.push({ name: n.name || n.slug, slug: n.slug, viewers: Number(n.viewersCount) || 0 });
+  }
+  return out.sort((a, b) => b.viewers - a.viewers);
+}
+
+/**
  * Danh sách kênh đang live, đông người xem trước. Lọc theo ngôn ngữ và số người xem ngay tại đây.
  * @param {{ categorySlug?:string, language?:string, minViewers?:number, maxViewers?:number, limit?:number }} f
  */

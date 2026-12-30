@@ -205,6 +205,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     stop: () => ipcRenderer.invoke("twitch:stop"),
     openFolder: () => ipcRenderer.invoke("twitch:open-folder"),
     setProxies: (text) => ipcRenderer.invoke("twitch:set-proxies", { text }),
+    searchCategories: (query) => ipcRenderer.invoke("twitch:search-categories", { query }),
     onEvent: (cb) => { const h = (_e, d) => cb(d); ipcRenderer.on("twitch:event", h); return () => ipcRenderer.removeListener("twitch:event", h); },
   },
   onboard: {

@@ -50,9 +50,14 @@ export function register(ctx) {
   async function scan(signal) {
     const s = state.settings;
     let categorySlug = "";
+    // Danh mục gần giống đang có người xem, để gợi ý khi chữ người dùng gõ không ra kênh nào.
+    const similar = async () => {
+      const list = (await api.searchCategories(s.category, { signal }).catch(() => [])).filter((c) => c.viewers > 0).slice(0, 5);
+      return list.length ? ` Danh mục gần giống đang có người xem: ${list.map((c) => `${c.name} (${c.viewers})`).join(", ")}.` : ` Twitch không có danh mục nào gần giống "${s.category}" đang có người xem.`;
+    };
     if (s.category) {
       const cat = await api.findCategory(s.category, { signal });
-      if (!cat) throw new Error(`không tìm thấy danh mục "${s.category}" trên Twitch (gõ đúng tên game, ví dụ Just Chatting)`);
+      if (!cat) throw new Error(`không tìm thấy danh mục "${s.category}" trên Twitch.` + await similar());
       categorySlug = cat.slug; log(`Danh mục: ${cat.name}`);
     }
     log("Lấy danh sách kênh đang live…");
@@ -60,7 +65,7 @@ export function register(ctx) {
     if (!live.length) {
       state.channels = []; state.scannedAt = Date.now();
       const conds = [s.category ? `danh mục "${s.category}"` : "", s.language ? `ngôn ngữ "${s.language}"` : "", s.minViewers ? `từ ${s.minViewers} người xem` : "", s.maxViewers ? `tối đa ${s.maxViewers} người xem` : ""].filter(Boolean);
-      log(`⚠️ Lúc này không có kênh nào đang live` + (conds.length ? ` khớp ${conds.join(", ")}` : "") + `. Chưa tải gì cả. Thử đổi danh mục, bỏ trống ngôn ngữ, hoặc quét lại vào giờ khác.`);
+      log(`⚠️ Lúc này không có kênh nào đang live` + (conds.length ? ` khớp ${conds.join(", ")}` : "") + `. Chưa tải gì cả. Thử đổi danh mục, bỏ trống ngôn ngữ, hoặc quét lại vào giờ khác.` + (s.category ? await similar() : ""));
       return;
     }
     log(`Có ${live.length} kênh đang live khớp điều kiện. Đọc phần About từng kênh…`);
@@ -125,6 +130,11 @@ export function register(ctx) {
       store.saveProxies(box, r.proxies); proxies = r.proxies; changed();
       return { ok: true, state: publicState() };
     } catch (err) { return fail(err); }
+  });
+
+  // Gợi ý danh mục khi đang gõ: Twitch tìm gần đúng, kèm số người đang xem.
+  ipcMain.handle("twitch:search-categories", async (_e, { query } = {}) => {
+    try { return { ok: true, categories: (await api.searchCategories(query)).slice(0, 12) }; } catch (err) { return fail(err); }
   });
 
   ipcMain.handle("twitch:scan", async () => { try { return begin("scan", scan); } catch (err) { return fail(err); } });

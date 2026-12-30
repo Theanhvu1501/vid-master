@@ -39,7 +39,7 @@ export const IPC_GROUPS = [
   {
     name: "twitch",
     file: "./twitch.js",
-    channels: ["twitch:get-state", "twitch:save-settings", "twitch:scan", "twitch:download", "twitch:run-all", "twitch:stop", "twitch:open-folder", "twitch:set-proxies"],
+    channels: ["twitch:get-state", "twitch:save-settings", "twitch:scan", "twitch:download", "twitch:run-all", "twitch:stop", "twitch:open-folder", "twitch:set-proxies", "twitch:search-categories"],
   },
   {
     name: "shared",
