@@ -61,19 +61,32 @@ export function register(ctx) {
       categorySlug = cat.slug; log(`Danh mục: ${cat.name}`);
     }
     const wantLive = s.scanSource !== "offline", wantOff = s.scanSource !== "live";
-    let onAir = [], off = [];
-    if (wantLive) {
-      log("Lấy danh sách kênh đang live…");
-      onAir = await api.listLive({ categorySlug, language: s.language, minViewers: s.minViewers, maxViewers: s.maxViewers, limit: s.scanLimit }, { signal });
-    }
+    const collect = async (slug) => {
+      let onAir = [], off = [];
+      if (wantLive) {
+        log("Lấy danh sách kênh đang live…");
+        onAir = await api.listLive({ categorySlug: slug, language: s.language, minViewers: s.minViewers, maxViewers: s.maxViewers, limit: s.scanLimit }, { signal });
+      }
+      if (wantOff && slug) {
+        log("Lấy kênh có buổi live cũ trong danh mục (không cần đang live)…");
+        off = await api.listVideoChannels({ categorySlug: slug, language: s.language, limit: s.scanLimit }, { signal });
+      }
+      const merged = store.mergeScanLists(onAir, off, s.scanLimit);
+      if (wantOff && slug) log(`Đang live: ${merged.filter((c) => !c.offline).length} kênh, không live: ${merged.filter((c) => c.offline).length} kênh.`);
+      return merged;
+    };
     if (!wantLive && !categorySlug) throw new Error("kênh không live chỉ tìm được theo danh mục: điền ô Danh mục / game rồi quét lại");
     if (wantOff && !categorySlug) log("⚠️ Kênh không live chỉ tìm được theo danh mục: điền ô Danh mục / game để lấy cả những kênh này.");
-    else if (wantOff) {
-      log("Lấy kênh có buổi live cũ trong danh mục (không cần đang live)…");
-      off = await api.listVideoChannels({ categorySlug, language: s.language, limit: s.scanLimit }, { signal });
+    let live = await collect(categorySlug);
+    // Danh mục gõ đúng tên nhưng trống (vd "Animals" là danh mục cũ, danh mục thật là "Animals, Aquariums, and Zoos"):
+    // thử lại một lần với danh mục gần giống đông người xem nhất.
+    if (!live.length && categorySlug) {
+      const near = (await api.searchCategories(s.category, { signal }).catch(() => [])).find((c) => c.viewers > 0 && c.slug !== categorySlug);
+      if (near) {
+        log(`Danh mục "${s.category}" không có kênh nào khớp. Thử danh mục gần giống: ${near.name} (${near.viewers} người xem)…`);
+        live = await collect(near.slug);
+      }
     }
-    const live = store.mergeScanLists(onAir, off, s.scanLimit);
-    if (wantOff && categorySlug) log(`Đang live: ${live.filter((c) => !c.offline).length} kênh, không live: ${live.filter((c) => c.offline).length} kênh.`);
     if (!live.length) {
       state.channels = []; state.scannedAt = Date.now();
       const conds = [s.category ? `danh mục "${s.category}"` : "", s.language ? `ngôn ngữ "${s.language}"` : "", s.minViewers ? `từ ${s.minViewers} người xem` : "", s.maxViewers ? `tối đa ${s.maxViewers} người xem` : ""].filter(Boolean);
