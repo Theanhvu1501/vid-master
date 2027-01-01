@@ -411,3 +411,20 @@ html body .content :is(.cv-wrap, .aic-wrap, .nn-wrap) > .tab-header + * { margin
 html body .content .onb-checks { margin-bottom: 0; }
 html body .content .sw-head { top: 12px; height: 32px; margin: 0; }
 html body .content :is(.cv-wrap, .aic-wrap, .nn-wrap) > :is(.cv-head, .nn-head, .cv-toolbar) + * { margin-top: 0 !important; }
+
+/* ---------------------------------------------------------------------------
+   11. Trang dạng form (Tải video, Cắt, Ghép, Pexels...): thẻ giãn hết chiều ngang, nút chạy sát thẻ
+   Lưới cũ dùng auto-fit nhưng có phần tử trải hết hàng nên cột trống không tự co -> thẻ chỉ rộng ~348px, thừa nửa trang.
+   Ở đây đặt số cột đúng bằng số thẻ (2, 3; từ 4 thẻ trở lên thì 4 cột).
+   --------------------------------------------------------------------------- */
+html body .content :is(#download, #stock-download, #video-snow, #bg-video, #trim, #cut-bg, #thumb, #get-url, #concat).active { column-gap: 8px; }
+html body .content :is(#download, #stock-download, #video-snow, #bg-video, #trim, #cut-bg, #thumb, #get-url, #concat).active:has(> :nth-child(2 of .card-section:not(.span-all))) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+html body .content :is(#download, #stock-download, #video-snow, #bg-video, #trim, #cut-bg, #thumb, #get-url, #concat).active:has(> :nth-child(3 of .card-section:not(.span-all))) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+html body .content :is(#download, #stock-download, #video-snow, #bg-video, #trim, #cut-bg, #thumb, #get-url, #concat).active:has(> :nth-child(4 of .card-section:not(.span-all))) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) {
+  html body .content :is(#download, #stock-download, #video-snow, #bg-video, #trim, #cut-bg, #thumb, #get-url, #concat).active:has(> :nth-child(3 of .card-section:not(.span-all))) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* Nút chạy: bỏ đường kẻ và khoảng trống phía trên, nằm ngay dưới thẻ */
+html body .content .tab-content > .action-buttons { margin-top: 0 !important; padding-top: 0 !important; border-top: 0 !important; }
+/* Ô chú ý còn lại (Tải video): gọn một dòng */
+html body .content .info-box { padding: 6px 10px !important; }
