@@ -40,6 +40,7 @@ import * as twitchStore from "../sheet/twitch-store.js";
 import { downloadVodRotating } from "../sheet/twitch-download.js";
 import { fillBackgrounds, backgroundsNeeded, countBackgrounds } from "../sheet/twitch-backgrounds.js";
 import path from "path";
+import { featureAllowed } from "../sheet/feature-gate.js";
 
 const nodeRequire = createRequire(import.meta.url);
 const Plan = nodeRequire("../sheet/onboard-plan.cjs");
@@ -313,6 +314,7 @@ export function register(ctx) {
 
   async function tick() {
     if (current || !state.active) return;
+    if (!featureAllowed("onboard")) return; // không được cấp tab Onboard: hàng đợi đứng yên (không xóa việc)
     const now = Date.now();
     const next = Plan.pickNext({ jobs: state.jobs, settings: state.settings, nextStartAt: state.nextStartAt, now });
     if (next.type === "idle") {

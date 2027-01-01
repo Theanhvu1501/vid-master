@@ -29,6 +29,7 @@ import { createUploadQueue } from "./sheet/upload-queue.js";
 import * as veo3Adapter from "./sheet/veo3-adapter.js";
 import { createNoticeService } from "./sheet/notice-window.js";
 import { registerLazyIpcGroups } from "./ipc/lazy-groups.js";
+import { setFeatureProvider } from "./sheet/feature-gate.js";
 import { createChannelKeyStore } from "./sheet/ai-keys.js";
 import { optimizeVideo, buildThumbPrompt } from "./sheet/ai-optimize.js";
 import { createThumbAccountPool, drawWithAccounts, classifyDrawError } from "./sheet/ai-thumb-pool.js";
@@ -2633,11 +2634,13 @@ ipcMain.handle("account:copy-machine-id", () => {
     return { ok: false };
   }
 });
-ipcMain.handle("permissions:get", () => {
+const permissionPayload = () => {
   const appFeatures = sessionMgr.getAppFeatures();
   const enforced = appFeatures !== null;
   return { enforced, appFeatures: enforced ? appFeatures : [], knownKeys: sessionMgr.getAppFeatureKeys() };
-});
+};
+ipcMain.handle("permissions:get", permissionPayload);
+setFeatureProvider(permissionPayload); // việc chạy ngầm cũng theo quyền (sheet/feature-gate.js)
 ipcMain.handle("account:logout", async () => {
   // Người dùng đã xác nhận ở hộp "Xác nhận đăng xuất" theo style của app trong cửa sổ chính (confirmLogout) nên KHÔNG hỏi lại lần nữa:
   // trước đây hộp này bị hỏi hai lần (một hộp theo style, một hộp mặc định của hệ điều hành).

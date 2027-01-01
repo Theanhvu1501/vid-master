@@ -17,6 +17,7 @@ import { syncGroupSources } from "../sheet/nurture-groups.js";
 import { issuesOf, daySummary } from "../sheet/nurture-health.js";
 import { withGpmProfileLock, isGpmProfileBusy } from "../sheet/gpm-lock.js";
 import { planAuto } from "../sheet/nurture-schedule.js";
+import { featureAllowed } from "../sheet/feature-gate.js";
 import * as onboardStore from "../sheet/onboard-store.js";
 import { loadChannelChecks, saveChannelCheck } from "../sheet/channel-check-store.js";
 import { checkChannelOnPage } from "../sheet/channel-check.js";
@@ -303,6 +304,7 @@ export function register(ctx) {
     try {
       const settings = nurtureStore.loadSettings();
       if (!settings.autoRun || nurtureRunning || Date.now() < autoPausedUntil) return;
+      if (!featureAllowed("channel-nurture")) return; // tài khoản không được cấp tab Nuôi kênh: lịch tự chạy cũng nghỉ
       const plan = await autoPlan();
       if (plan.gpmDown || nurtureRunning) return; // GPM chưa mở, hoặc có người vừa bấm Chạy trong lúc chờ GPM trả lời
       const batch = plan.due.slice(0, settings.concurrency || 1);

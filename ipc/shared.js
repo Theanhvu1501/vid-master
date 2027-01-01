@@ -11,6 +11,7 @@ import { safeStorage, BrowserWindow } from "electron";
 import { connectProfile, closeProfile } from "../sheet/gpm-client.js";
 import { withGpmProfileLock } from "../sheet/gpm-lock.js";
 import { runChannelCheck, planAutoCheck } from "../sheet/channel-check.js";
+import { featureAllowed } from "../sheet/feature-gate.js";
 import { buildProfileChannel } from "../sheet/profile-channel.js";
 import { ensureChannelFolders } from "../sheet/channel-folders.js";
 import * as nurtureStore from "../sheet/nurture-store.js";
@@ -92,6 +93,7 @@ export function register(ctx) {
     try {
       const cfg = autoCfg();
       if (!cfg.on || chk) return;
+      if (!featureAllowed("profiles")) return; // không được cấp tab Quản lý profile: không tự kiểm kênh
       const peek = planAutoCheck({ profiles: [], checks: {}, now: Date.now(), hour: cfg.hour, lastDay: cfg.lastDay });
       if (!peek.run) return;
       const host = gpmHostOf(loadSheetSettings().gpmHost);

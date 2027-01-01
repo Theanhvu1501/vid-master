@@ -7,6 +7,7 @@
 import { loadProfiles, loadSchedule, saveSchedule } from "./trend-store.js";
 import { runAutoScan as defaultRunScan, ProfileAlreadyScanningError } from "./trend-research.js";
 import { usesFixedHours, isDueByHours, autoScanEnabled } from "./trend-schedule.js";
+import { featureAllowed } from "./feature-gate.js";
 
 /** Check interval: 5 minutes */
 const CHECK_INTERVAL_MS = 5 * 60 * 1000;
@@ -272,7 +273,7 @@ export function startScheduler({
   // Initial check after 30 seconds (don't block app startup)
   startupTimerId = setTimeout(() => {
     startupTimerId = null;
-    runTick(tickOptions);
+    if (featureAllowed("trend-research")) runTick(tickOptions); // không được cấp tab Nghiên cứu Trend: không tự quét
   }, STARTUP_DELAY_MS);
 
   // Optionally unref so this timer doesn't keep Node alive during shutdown
@@ -282,7 +283,7 @@ export function startScheduler({
 
   // Regular interval every 5 minutes
   intervalId = setInterval(() => {
-    runTick(tickOptions);
+    if (featureAllowed("trend-research")) runTick(tickOptions); // không được cấp tab Nghiên cứu Trend: không tự quét
   }, CHECK_INTERVAL_MS);
 
   // Optionally unref so this interval doesn't keep Node alive during shutdown
