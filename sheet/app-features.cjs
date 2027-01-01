@@ -7,8 +7,10 @@
   "use strict";
 
   /**
-   * Map 17 tab-id sang "app:<id>" permission key.
-   * Tab không có trong map (vd: "normalize") luôn được hiển thị (không gated).
+   * Map 26 tab-id sang "app:<id>" permission key (17 tab đợt 1 + 9 tab đợt 2).
+   * Tab không có trong map luôn được hiển thị (không gated).
+   * Tab đợt 2 chỉ bị khóa khi server báo (payload.knownKeys) là nó có quản key đó: server cũ chưa biết 9 key này
+   * nên không cấp được cho ai -> khóa theo server cũ thì mọi người mất tab.
    */
   const TAB_PERMISSIONS = Object.freeze({
     "channel-stats": "app:channel-stats",
@@ -28,7 +30,19 @@
     "concat": "app:concat",
     "thumb": "app:thumb",
     "automation": "app:automation",
+    "competitor-video": "app:competitor-video",
+    "twitch": "app:twitch",
+    "normalize": "app:normalize",
+    "onboard": "app:onboard",
+    "ai-channel": "app:ai-channel",
+    "channel-nurture": "app:channel-nurture",
+    "shared-settings": "app:shared-settings",
+    "profiles": "app:profiles",
+    "proxy-pool": "app:proxy-pool",
   });
+
+  /** 17 key đợt 1: server nào cũng biết, luôn kiểm tra. */
+  const V1_KEYS = Object.freeze(Object.values(TAB_PERMISSIONS).slice(0, 17));
 
   /**
    * Kiểm tra xem payload có hợp lệ không.
@@ -52,6 +66,7 @@
    * - Payload không hợp lệ (garbage) → true (fail open)
    * - enforced=false → true (fail open, server cũ hoặc unknown)
    * - Tab không có trong TAB_PERMISSIONS → true (không gated, luôn hiển thị)
+   * - Tab đợt 2 mà server không liệt kê key trong payload.knownKeys (server cũ) → true
    * - enforced=true + key có trong appFeatures → true
    * - enforced=true + key không có trong appFeatures → false
    */
@@ -61,6 +76,8 @@
     // Tab không gated
     const permKey = TAB_PERMISSIONS[tabId];
     if (!permKey) return true;
+    // Key đợt 2: chỉ kiểm tra khi server nói rõ là nó quản key này
+    if (!V1_KEYS.includes(permKey) && !(Array.isArray(payload.knownKeys) && payload.knownKeys.includes(permKey))) return true;
     // Check key
     return payload.appFeatures.includes(permKey);
   }
@@ -126,6 +143,7 @@
 
   return {
     TAB_PERMISSIONS,
+    V1_KEYS,
     isTabAllowed,
     visibleTabs,
     computeHidden,

@@ -657,16 +657,17 @@ async function forceLogout(message) {
 async function checkLicensePeriodically() {
   try {
     const featuresBefore = sessionMgr.getAppFeatures();
+    const keysBefore = sessionMgr.getAppFeatureKeys();
     const r = await sessionMgr.verify();
     if (r.state === "invalid") await forceLogout(r.message);
     else if (r.state === "need-online") console.log("⚠️ " + r.message);
     else if (r.state === "valid" || r.state === "offline") {
       // So sánh appFeatures trước/sau; thông báo nếu đổi
       const featuresAfter = sessionMgr.getAppFeatures();
-      if (appFeaturesChanged(featuresBefore, featuresAfter)) {
+      if (appFeaturesChanged(featuresBefore, featuresAfter) || appFeaturesChanged(keysBefore, sessionMgr.getAppFeatureKeys())) {
         const enforced = featuresAfter !== null;
         if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send("permissions:changed", { enforced, appFeatures: enforced ? featuresAfter : [] });
+          mainWindow.webContents.send("permissions:changed", { enforced, appFeatures: enforced ? featuresAfter : [], knownKeys: sessionMgr.getAppFeatureKeys() });
         }
       }
     }
@@ -2635,7 +2636,7 @@ ipcMain.handle("account:copy-machine-id", () => {
 ipcMain.handle("permissions:get", () => {
   const appFeatures = sessionMgr.getAppFeatures();
   const enforced = appFeatures !== null;
-  return { enforced, appFeatures: enforced ? appFeatures : [] };
+  return { enforced, appFeatures: enforced ? appFeatures : [], knownKeys: sessionMgr.getAppFeatureKeys() };
 });
 ipcMain.handle("account:logout", async () => {
   // Người dùng đã xác nhận ở hộp "Xác nhận đăng xuất" theo style của app trong cửa sổ chính (confirmLogout) nên KHÔNG hỏi lại lần nữa:

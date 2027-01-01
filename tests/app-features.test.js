@@ -11,9 +11,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const AppFeatures = require("../sheet/app-features.cjs");
 
 // ===== TAB_PERMISSIONS tests =====
-test("TAB_PERMISSIONS: contains exactly 17 gated tabs", () => {
+test("TAB_PERMISSIONS: contains exactly 26 gated tabs", () => {
   const keys = Object.keys(AppFeatures.TAB_PERMISSIONS);
-  assert.equal(keys.length, 17);
+  assert.equal(keys.length, 26);
 });
 
 test("TAB_PERMISSIONS: maps tab IDs to app:* keys", () => {
@@ -56,8 +56,7 @@ test("isTabAllowed: returns true when enforced=false (fail open)", () => {
 });
 
 test("isTabAllowed: returns true for tab NOT in TAB_PERMISSIONS (ungated)", () => {
-  // "normalize" is not gated
-  assert.equal(AppFeatures.isTabAllowed("normalize", { enforced: true, appFeatures: [] }), true);
+  assert.equal(AppFeatures.isTabAllowed("khong-co-tab-nay", { enforced: true, appFeatures: [] }), true);
   assert.equal(AppFeatures.isTabAllowed("unknown-tab", { enforced: true, appFeatures: [] }), true);
 });
 
@@ -74,10 +73,27 @@ test("isTabAllowed: returns false when enforced=true and key NOT in appFeatures"
 });
 
 test("isTabAllowed: returns false for all gated tabs when enforced=true with empty appFeatures", () => {
-  const payload = { enforced: true, appFeatures: [] };
+  const payload = { enforced: true, appFeatures: [], knownKeys: Object.values(AppFeatures.TAB_PERMISSIONS) };
   for (const tabId of Object.keys(AppFeatures.TAB_PERMISSIONS)) {
     assert.equal(AppFeatures.isTabAllowed(tabId, payload), false, `${tabId} should be hidden`);
   }
+});
+
+test("isTabAllowed: 9 tab dot 2 chi bi khoa khi server bao la no quan key do (knownKeys)", () => {
+  const v2 = Object.entries(AppFeatures.TAB_PERMISSIONS).filter(([, k]) => !AppFeatures.V1_KEYS.includes(k));
+  assert.equal(v2.length, 9);
+  assert.equal(AppFeatures.V1_KEYS.length, 17);
+  for (const [tabId, key] of v2) {
+    // server cu: khong gui knownKeys -> tab van mo du tai khoan khong co key
+    assert.equal(AppFeatures.isTabAllowed(tabId, { enforced: true, appFeatures: [] }), true, `${tabId} mo voi server cu`);
+    assert.equal(AppFeatures.isTabAllowed(tabId, { enforced: true, appFeatures: [], knownKeys: "rac" }), true);
+    assert.equal(AppFeatures.isTabAllowed(tabId, { enforced: true, appFeatures: [], knownKeys: ["app:render"] }), true);
+    // server moi: co quan key -> theo goi cua tai khoan
+    assert.equal(AppFeatures.isTabAllowed(tabId, { enforced: true, appFeatures: [], knownKeys: [key] }), false, `${tabId} bi khoa`);
+    assert.equal(AppFeatures.isTabAllowed(tabId, { enforced: true, appFeatures: [key], knownKeys: [key] }), true);
+  }
+  // tab dot 1 khong phu thuoc knownKeys
+  assert.equal(AppFeatures.isTabAllowed("render", { enforced: true, appFeatures: [] }), false);
 });
 
 // ===== visibleTabs tests =====
@@ -88,14 +104,14 @@ test("visibleTabs: returns empty array for non-array input", () => {
 });
 
 test("visibleTabs: returns all tabs when payload is garbage (fail open)", () => {
-  const allTabs = ["render", "download", "normalize"];
+  const allTabs = ["render", "download", "tab-tu-do"];
   assert.deepEqual(AppFeatures.visibleTabs(allTabs, null), allTabs);
 });
 
 test("visibleTabs: filters out disallowed gated tabs", () => {
-  const allTabs = ["render", "download", "normalize"];
+  const allTabs = ["render", "download", "tab-tu-do"];
   const payload = { enforced: true, appFeatures: ["app:render"] };
-  assert.deepEqual(AppFeatures.visibleTabs(allTabs, payload), ["render", "normalize"]);
+  assert.deepEqual(AppFeatures.visibleTabs(allTabs, payload), ["render", "tab-tu-do"]);
 });
 
 test("visibleTabs: keeps all tabs when enforced=false", () => {
@@ -153,12 +169,12 @@ test("computeHidden: does NOT hide group when SOME tabs are visible", () => {
 
 test("computeHidden: handles ungated tabs (not in TAB_PERMISSIONS)", () => {
   const tabs = [
-    { tabId: "normalize", group: "process" }, // ungated
+    { tabId: "tab-tu-do", group: "process" }, // ungated
     { tabId: "trim", group: "process" },
   ];
   const payload = { enforced: true, appFeatures: [] };
   const result = AppFeatures.computeHidden(tabs, payload);
-  assert.ok(!result.hiddenTabs.has("normalize"), "normalize should NOT be hidden");
+  assert.ok(!result.hiddenTabs.has("tab-tu-do"), "tab-tu-do should NOT be hidden");
   assert.ok(result.hiddenTabs.has("trim"), "trim should be hidden");
   assert.ok(!result.hiddenGroups.has("process"), "process group has visible tab");
 });

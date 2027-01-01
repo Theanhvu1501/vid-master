@@ -97,6 +97,8 @@ export function createSessionManager({ fetchImpl = fetch, getBase, getMachineId,
     isLoggedIn: () => !!current,
     /** Trả danh sách appFeatures (string[]) hoặc null nếu chưa biết. null = fail OPEN (UI hiện tất cả tab). */
     getAppFeatures: () => current?.user?.appFeatures ?? null,
+    /** Các key quyền mà server đang quản (server mới gửi kèm). null = server cũ: app chỉ kiểm tra 17 key đợt 1. */
+    getAppFeatureKeys: () => normalizeAppFeatures(current?.user?.appFeatureKeys),
 
     /** Đăng nhập. Trả { ok:true, user } hoặc { ok:false, kind, message }. */
     async login(username, password) {
