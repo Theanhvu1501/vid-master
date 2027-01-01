@@ -428,3 +428,21 @@ html body .content :is(#download, #stock-download, #video-snow, #bg-video, #trim
 html body .content .tab-content > .action-buttons { margin-top: 0 !important; padding-top: 0 !important; border-top: 0 !important; }
 /* Ô chú ý còn lại (Tải video): gọn một dòng */
 html body .content .info-box { padding: 6px 10px !important; }
+
+/* ---------------------------------------------------------------------------
+   12. Kênh > Bảng cấu hình: nút "Link video" luôn hiện ở ô tên kênh + ngăn kéo danh sách link
+   --------------------------------------------------------------------------- */
+html body .content .cg-open.cg-links { float: none; margin: 0 0 0 8px; vertical-align: middle; width: auto; height: 22px; gap: 4px; padding: 0 7px; opacity: 1; font-size: 11.5px; font-weight: 600; color: #1E3A5F; background: #EEF2F7; border: 1px solid #CBD5E1; border-radius: 5px; white-space: nowrap; }
+html body .content .cg-open.cg-links:hover { background: #E2E8F0; color: #0F172A; }
+html body .vl-drawer { width: min(760px, 94vw); z-index: 945; }
+html body .vl-drawer .vl-drawer-body { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 12px 12px; }
+html body .vl-drawer .vl-sum { gap: 6px; margin-bottom: 8px; }
+html body .vl-drawer .vl-bar { margin-bottom: 8px; }
+html body .vl-drawer .vl-bar input { height: 32px; padding: 0 10px; font-size: 13px; background: #fff; border: 1px solid #CBD5E1; border-radius: 6px; }
+html body .vl-drawer .vl-acts { gap: 6px; margin-bottom: 6px; }
+html body .vl-drawer .sw-mini-btn { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; font-size: 12.5px; font-weight: 600; color: #0F172A; background: #DDE3EA; border: 1px solid #C3CCD8; border-radius: 6px; }
+html body .vl-drawer .sw-mini-btn:hover:not(:disabled) { background: #CFD7E1; }
+html body .vl-drawer .sw-mini-btn.vl-danger { color: #B91C1C; background: #fff; border-color: #FCA5A5; }
+html body .vl-drawer .vl-scope { font-size: 12px; margin-bottom: 8px; }
+html body .vl-drawer .vl-tbl { max-height: none; }
+html body .vl-drawer .vl-pager { margin-top: 8px; }
