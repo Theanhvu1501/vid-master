@@ -1,6 +1,6 @@
 {
   "name": "vid-master",
-  "version": "1.5.17",
+  "version": "1.5.18",
   "main": "electron-main.js",
   "type": "module",
   "scripts": {
